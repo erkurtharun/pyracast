@@ -6,7 +6,7 @@ from rest_framework import serializers
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from pyracast.accounts.authorization import Reader, WorkspaceAccess, access_of, confirm_access
+from pyracast.accounts.authorization import Authority, WorkspaceAccess, access_of, authorize
 from pyracast.api import errors
 from pyracast.api.serializers import FiniteFloat, InputSerializer
 from pyracast.change_requests.queries import outage_proposal, own_pending_outages
@@ -93,8 +93,10 @@ class IncidentConflict(serializers.Serializer[dict[str, Any]]):
     current = IncidentListOutput()
 
 
-def outage_rows(reader: Reader, plant_id: int, rows: list[PlantIncident]) -> list[dict[str, Any]]:
-    pending = own_pending_outages(reader, plant_id, [row.pk for row in rows])
+def outage_rows(
+    authority: Authority, plant_id: int, rows: list[PlantIncident]
+) -> list[dict[str, Any]]:
+    pending = own_pending_outages(authority, plant_id, [row.pk for row in rows])
     return cast(
         list[dict[str, Any]],
         IncidentListOutput(rows, many=True, context={"pending": pending}).data,
@@ -107,7 +109,7 @@ def current_on_conflict(access: WorkspaceAccess, tenant_id: int) -> AbstractCont
     return errors.current_on_conflict(
         operations.StaleIncidentError,
         lambda stale: outage_rows(
-            confirm_access(access, tenant_id), stale.current.plant_id, [stale.current]
+            authorize(access, tenant_id), stale.current.plant_id, [stale.current]
         )[0],
     )
 
@@ -135,11 +137,11 @@ class IncidentsView(ScopedView[PlantIncident]):
     )
     def get(self, request: Request, **_kwargs: Any) -> Response:
         plant = self.plant()
-        reader = confirm_access(access_of(request._request), self.kwargs["tenant_id"])
+        authority = authorize(access_of(request._request), self.kwargs["tenant_id"])
         rows = PlantIncident.objects.filter(plant=plant).order_by("-starts_at", "-id")
         page = cast(list[PlantIncident], self.paginate_queryset(rows))
-        response = self.get_paginated_response(outage_rows(reader, plant.pk, page))
-        response.data.update(outage_proposal(reader, plant))
+        response = self.get_paginated_response(outage_rows(authority, plant.pk, page))
+        response.data.update(outage_proposal(authority, plant))
         return response
 
     @extend_schema(

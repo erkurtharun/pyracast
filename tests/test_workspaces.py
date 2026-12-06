@@ -12,7 +12,7 @@ from django.db import IntegrityError, close_old_connections, connection, connect
 from django.test import Client, override_settings
 from django.utils import timezone
 
-from pyracast.accounts.authorization import tenant_membership
+from pyracast.accounts.authorization import Member, authorize_change
 from pyracast.accounts.invitations import (
     accept_workspace_invitation,
     invitation_digest,
@@ -98,9 +98,9 @@ def test_platform_reassignment_requires_active_member_and_matching_admin(
         )
     for rejected in (administrator, platform):
         with pytest.raises(PermissionDenied), transaction.atomic():
-            tenant_membership(rejected, tenant.pk, role=WorkspaceRole.ADMIN, lock=True)
+            authorize_change(Member(rejected), tenant.pk, role=WorkspaceRole.ADMIN)
     with transaction.atomic():
-        tenant_membership(viewer, tenant.pk, role=WorkspaceRole.ADMIN, lock=True)
+        authorize_change(Member(viewer), tenant.pk, role=WorkspaceRole.ADMIN)
 
 
 @override_settings(
@@ -111,8 +111,8 @@ def test_invitation_requires_admin_and_verified_matching_email_and_is_single_use
 ) -> None:
     tenant, administrator, viewer = workspace
     with pytest.raises(PermissionDenied):
-        invite_workspace_member(viewer, tenant.pk, "new@example.com")
-    invitation = invite_workspace_member(administrator, tenant.pk, " New@Example.COM ")
+        invite_workspace_member(Member(viewer), tenant.pk, "new@example.com")
+    invitation = invite_workspace_member(Member(administrator), tenant.pk, " New@Example.COM ")
     token = invitation_token()
     assert invitation.email == "new@example.com"
     deliver_mail()
@@ -150,10 +150,10 @@ def test_reissuing_and_expiring_invitation_revokes_old_secret(
     workspace: tuple[Tenant, User, User],
 ) -> None:
     tenant, administrator, _ = workspace
-    invite_workspace_member(administrator, tenant.pk, "new@example.com")
+    invite_workspace_member(Member(administrator), tenant.pk, "new@example.com")
     old = invitation_token()
     WorkspaceInvitation.objects.update(created_at=timezone.now() - timedelta(minutes=2))
-    latest = invite_workspace_member(administrator, tenant.pk, "new@example.com")
+    latest = invite_workspace_member(Member(administrator), tenant.pk, "new@example.com")
     new = invitation_token()
     invited = User.objects.create_user(username="invited", email="new@example.com")
     EmailAddress.objects.create(user=invited, email=invited.email, verified=True)
@@ -173,7 +173,7 @@ def test_concurrent_invitation_acceptance_creates_one_viewer(
     workspace: tuple[Tenant, User, User],
 ) -> None:
     tenant, administrator, _ = workspace
-    invite_workspace_member(administrator, tenant.pk, "new@example.com")
+    invite_workspace_member(Member(administrator), tenant.pk, "new@example.com")
     token = invitation_token()
     invited = User.objects.create_user(username="invited", email="new@example.com")
     EmailAddress.objects.create(user=invited, email=invited.email, verified=True)
@@ -203,7 +203,7 @@ def test_invited_signup_waits_for_verification_without_creating_workspace(
     workspace: tuple[Tenant, User, User],
 ) -> None:
     tenant, administrator, _ = workspace
-    invite_workspace_member(administrator, tenant.pk, "new@example.com")
+    invite_workspace_member(Member(administrator), tenant.pk, "new@example.com")
     token = invitation_token()
     client = Client(enforce_csrf_checks=True)
     response = signup(
@@ -360,8 +360,8 @@ def test_workspace_invitation_api_is_scoped_and_never_returns_secrets(
     assert client.get(members_url).status_code == 403
     assert client.get(invitations_url).status_code == 403
     with transaction.atomic(), pytest.raises(PermissionDenied):
-        tenant_membership(
-            administrator, tenant.pk + wrong_tenant.pk + 1, role=WorkspaceRole.ADMIN, lock=True
+        authorize_change(
+            Member(administrator), tenant.pk + wrong_tenant.pk + 1, role=WorkspaceRole.ADMIN
         )
 
 
@@ -372,7 +372,7 @@ def test_transferring_admin_revokes_pending_grants_and_idempotent_assignment_pre
     workspace: tuple[Tenant, User, User],
 ) -> None:
     tenant, administrator, viewer = workspace
-    invite_workspace_member(administrator, tenant.pk, "new@example.com")
+    invite_workspace_member(Member(administrator), tenant.pk, "new@example.com")
     token = invitation_token()
     platform = platform_admin()
     reassign_workspace_admin(
@@ -398,7 +398,7 @@ def test_invitation_email_failure_has_explicit_unknown_outcome(
         raise OSError("secret transport details")
 
     monkeypatch.setattr("pyracast.notifications.outbox.send", fail)
-    invitation = invite_workspace_member(administrator, tenant.pk, "new@example.com")
+    invitation = invite_workspace_member(Member(administrator), tenant.pk, "new@example.com")
     deliver_mail()
     assert invitation.delivery_status == "pending"
     assert WorkspaceInvitation.objects.get().delivery_status == "uncertain"
@@ -412,7 +412,7 @@ def test_invitation_mail_uses_administrators_saved_language(
 ) -> None:
     tenant, administrator, _ = workspace
     UserLanguagePreference.objects.create(user=administrator, language="tr")
-    invite_workspace_member(administrator, tenant.pk, "new@example.com")
+    invite_workspace_member(Member(administrator), tenant.pk, "new@example.com")
     deliver_mail()
     assert mail.outbox[-1].subject == "Pyracast çalışma alanı daveti"  # noqa: RUF001 -- Turkish text.
     deliver_mail()
@@ -457,7 +457,7 @@ def test_workspace_invitation_hourly_limit_is_durable(
         ]
     )
     with pytest.raises(DomainError) as refusal:
-        invite_workspace_member(administrator, tenant.pk, "another@example.com")
+        invite_workspace_member(Member(administrator), tenant.pk, "another@example.com")
     assert (refusal.value.code, refusal.value.status) == ("invitation_rate_limited", 429)
     assert refusal.value.retry_after in {3599, 3600}
     assert WorkspaceInvitation.objects.count() == 20

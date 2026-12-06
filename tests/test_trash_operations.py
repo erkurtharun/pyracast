@@ -14,6 +14,7 @@ from django.db.models import QuerySet
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member, WorkspaceAccess
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.connections.models import SiteBinding
 from pyracast.errors import DomainError
@@ -100,7 +101,7 @@ def test_region_purge_removes_imported_reference_archive_and_preserves_other_own
             source_kind="estimated_actuals",
         )
         protected_records.append((region.pk, binding.pk, other_import.pk, job.pk, snapshot.pk))
-    trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     assert purge_expired(NOW + RETENTION) == {"regions": 1, "plants": 0}
     assert not Region.objects.filter(pk=system.region.pk).exists()
     assert not SiteBinding.objects.filter(pk=system.binding.pk).exists()
@@ -179,7 +180,7 @@ def test_region_trash_preserves_history_and_invalidates_pending_work(
     CollectionJob.objects.exclude(pk=source.job_id).update(
         status="running", lease_token=uuid.uuid4(), lease_expires_at=NOW + timedelta(minutes=5)
     )
-    region = trash_region(system.member, system.tenant.pk, system.region.pk)
+    region = trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     assert region.deleted_at == NOW
     assert region.status == "approved"
     assert region.approved_binding_id == system.binding.pk
@@ -208,7 +209,7 @@ def test_region_trash_preserves_history_and_invalidates_pending_work(
     schedule.refresh_from_db()
     assert schedule.enabled
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(days=1))
-    assert trash_region(system.member, system.tenant.pk, region.pk).deleted_at == NOW
+    assert trash_region(Member(system.member), system.tenant.pk, region.pk).deleted_at == NOW
     assert AuditEvent.objects.filter(region=region, action="region_trashed").count() == 1
 
 
@@ -217,7 +218,7 @@ def test_restore_is_idempotent_and_restarts_future_schedules(
 ) -> None:
     system, plant = make_plant(monkeypatch)
     _, schedule = linked_records(system, plant)
-    args = (system.member, system.tenant.pk, system.region.pk)
+    args = (Member(system.member), system.tenant.pk, system.region.pk)
     assert restore_region(*args).deleted_at is None
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(days=1))
     trash_region(*args)
@@ -237,7 +238,7 @@ def test_restore_allows_the_next_morning_collection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, _ = make_plant(monkeypatch)
-    args = (system.member, system.tenant.pk, system.region.pk)
+    args = (Member(system.member), system.tenant.pk, system.region.pk)
     trash_region(*args)
     restored_at = NOW.replace(hour=5, minute=39) + timedelta(days=1)
     monkeypatch.setattr(timezone, "now", lambda: restored_at)
@@ -253,7 +254,7 @@ def test_restore_after_the_morning_slot_schedules_that_days_forecast_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, _ = make_plant(monkeypatch)
-    args = (system.member, system.tenant.pk, system.region.pk)
+    args = (Member(system.member), system.tenant.pk, system.region.pk)
     morning = NOW.replace(hour=5, minute=40) + timedelta(days=2)
     trashed_at = morning - timedelta(minutes=1)
     restored_at = morning + timedelta(minutes=20)
@@ -281,7 +282,7 @@ def test_restore_deadline_is_strict_and_purge_boundary_is_inclusive(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    args = (system.member, system.tenant.pk, system.region.pk)
+    args = (Member(system.member), system.tenant.pk, system.region.pk)
     trash_region(*args)
     assert purge_expired(NOW + RETENTION - timedelta(microseconds=1)) == {"regions": 0, "plants": 0}
     monkeypatch.setattr(timezone, "now", lambda: NOW + RETENTION)
@@ -300,7 +301,7 @@ def test_purge_region_removes_owned_dependencies_and_preserves_shared_quota_ledg
     source, _ = linked_records(system, plant)
     region, binding = sibling(system)
     other_plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         region.pk,
         PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Other plant"),
@@ -322,7 +323,7 @@ def test_purge_region_removes_owned_dependencies_and_preserves_shared_quota_ledg
         RequestAttempt.objects.filter(binding=system.binding).values_list("pk", flat=True)
     )
     provider_audits = AuditEvent.objects.filter(provider_account=system.account).count()
-    trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     assert purge_expired(NOW + RETENTION) == {"regions": 1, "plants": 1}
     assert not Region.objects.filter(pk=system.region.pk).exists()
     assert not SiteBinding.objects.filter(pk=system.binding.pk).exists()
@@ -368,7 +369,7 @@ def test_purge_removes_a_calibration_that_compared_an_activation(
         completed_at=NOW,
         comparison_activation=CalibrationActivation.objects.get(plant=plant),
     )
-    trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     assert purge_expired(NOW + RETENTION) == {"regions": 1, "plants": 1}
     assert not CalibrationRun.objects.exists()
     assert not CalibrationActivation.objects.exists()
@@ -376,16 +377,16 @@ def test_purge_removes_a_calibration_that_compared_an_activation(
 
 @pytest.mark.parametrize("operation", [trash_region, restore_region])
 def test_lifecycle_requires_membership_and_exact_tenant_scope(
-    monkeypatch: pytest.MonkeyPatch, operation: Callable[[User, int, int], Region]
+    monkeypatch: pytest.MonkeyPatch, operation: Callable[[WorkspaceAccess, int, int], Region]
 ) -> None:
     system, _ = make_plant(monkeypatch)
     other = Tenant.objects.create(name="Other")
     user = User.objects.create_user(username="outsider")
     Membership.objects.create(user=user, tenant=other, role=WorkspaceRole.ADMIN)
     with pytest.raises(PermissionDenied):
-        operation(user, system.tenant.pk, system.region.pk)
+        operation(Member(user), system.tenant.pk, system.region.pk)
     with pytest.raises(Region.DoesNotExist):
-        operation(user, other.pk, system.region.pk)
+        operation(Member(user), other.pk, system.region.pk)
 
 
 def test_concurrent_trash_is_idempotent(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -396,7 +397,9 @@ def test_concurrent_trash_is_idempotent(monkeypatch: pytest.MonkeyPatch) -> None
         close_old_connections()
         try:
             barrier.wait(timeout=10)
-            return trash_region(system.member, system.tenant.pk, system.region.pk).deleted_at
+            return trash_region(
+                Member(system.member), system.tenant.pk, system.region.pk
+            ).deleted_at
         finally:
             connection.close()
 
@@ -408,7 +411,7 @@ def test_concurrent_trash_is_idempotent(monkeypatch: pytest.MonkeyPatch) -> None
 
 def test_concurrent_purge_removes_each_definition_once(monkeypatch: pytest.MonkeyPatch) -> None:
     system, _ = make_plant(monkeypatch)
-    trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     barrier = Barrier(2)
     original = Region.objects.select_for_update
 
@@ -436,8 +439,8 @@ def test_purge_validates_clock_and_bounds_each_batch(monkeypatch: pytest.MonkeyP
         purge_expired(NOW.replace(tzinfo=None))
     system, plant = make_plant(monkeypatch)
     region, _ = sibling(system)
-    trash_region(system.member, system.tenant.pk, system.region.pk)
-    trash_region(system.member, system.tenant.pk, region.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, region.pk)
     monkeypatch.setattr("pyracast.trash.PURGE_BATCH_SIZE", 1)
     assert purge_expired(NOW + RETENTION) == {"regions": 1, "plants": 1}
     assert Region.objects.filter(pk=region.pk).exists()
@@ -457,7 +460,7 @@ def json_columns() -> set[str]:
 def test_purge_selects_no_json_column(monkeypatch: pytest.MonkeyPatch) -> None:
     system, plant = make_plant(monkeypatch)
     linked_records(system, plant)
-    trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     with CaptureQueriesContext(connection) as queries:
         assert purge_expired(NOW + RETENTION) == {"regions": 1, "plants": 1}
     selected = [
@@ -476,7 +479,7 @@ def test_purge_deletes_archive_rows_in_bounded_statements(
     system, _ = make_plant(monkeypatch)
     for offset in range(3):
         snapshot_for(system, NOW.date() - timedelta(days=offset + 1))
-    trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     monkeypatch.setattr("pyracast.trash.PURGE_CHUNK_SIZE", 1, raising=False)
     with CaptureQueriesContext(connection) as queries:
         purge_expired(NOW + RETENTION)
@@ -495,7 +498,7 @@ def test_restore_and_purge_at_the_deadline_never_both_succeed(
 ) -> None:
     system, plant = make_plant(monkeypatch)
     source, _ = linked_records(system, plant)
-    trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     deadline = NOW + RETENTION
     monkeypatch.setattr(timezone, "now", lambda: deadline - timedelta(microseconds=1))
     if first == "partial_purge":
@@ -503,7 +506,7 @@ def test_restore_and_purge_at_the_deadline_never_both_succeed(
 
     def restore() -> str:
         try:
-            restore_region(system.member, system.tenant.pk, system.region.pk)
+            restore_region(Member(system.member), system.tenant.pk, system.region.pk)
             return "restored"
         except Region.DoesNotExist:
             return "missing"
@@ -538,7 +541,7 @@ def test_a_small_budget_purges_a_revised_observation_history_in_committed_steps(
 ) -> None:
     system, plant = make_plant(monkeypatch)
     chain = revised_observation(system, plant, 3)
-    trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     monkeypatch.setattr("pyracast.trash.PURGE_CHUNK_SIZE", 1)
     monkeypatch.setattr("pyracast.trash.PURGE_STATEMENT_BUDGET", 1)
     work = remaining_purge_work()
@@ -564,7 +567,7 @@ def test_an_interrupted_purge_of_a_plant_with_saved_recipient_choices_resumes_to
     schedule = group(system, ["holder@example.com"])
     chosen(schedule, holder, RecipientRole.BCC)
     chosen(schedule, system.member, RecipientRole.TO)
-    trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     monkeypatch.setattr("pyracast.trash.PURGE_CHUNK_SIZE", 1)
     monkeypatch.setattr("pyracast.trash.PURGE_STATEMENT_BUDGET", 1)
     work = remaining_purge_work()

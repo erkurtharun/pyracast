@@ -17,6 +17,7 @@ from django.core.management import CommandError, call_command
 from django.db import close_old_connections, connection
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Tenant
 from pyracast.calculation import calculate
 from pyracast.collection_window import INTRADAY_HISTORY_WINDOW
@@ -329,7 +330,7 @@ def test_a_reminder_at_approval_does_not_wait_for_a_collection_after_a_restore(
     system = restore_system(monkeypatch)
     restore(system, collections_before_reset(system).content)
     configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         expected_member_set=member_set(system.tenant.pk),
@@ -1165,7 +1166,7 @@ def test_restored_actuals_request_calibration_preparation_after_commit(
 ) -> None:
     system = restore_system(monkeypatch)
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),

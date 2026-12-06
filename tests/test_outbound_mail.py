@@ -19,6 +19,7 @@ from django.test import Client, override_settings
 from django.utils import timezone
 from psycopg import sql
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import (
     accept_workspace_invitation,
     invitation_digest,
@@ -87,7 +88,7 @@ def workspace() -> tuple[Tenant, User]:
 
 def invite(workspace: tuple[Tenant, User]) -> WorkspaceInvitation:
     tenant, administrator = workspace
-    return invite_workspace_member(administrator, tenant.pk, "guest@example.com")
+    return invite_workspace_member(Member(administrator), tenant.pk, "guest@example.com")
 
 
 def mailed_token(message: EmailMessage) -> str:
@@ -169,7 +170,7 @@ def test_an_invitation_closed_before_its_mail_is_sent_is_not_mailed(
 ) -> None:
     tenant, administrator = workspace
     invitation = invite(workspace)
-    revoke_workspace_invitation(administrator, tenant.pk, invitation.pk)
+    revoke_workspace_invitation(Member(administrator), tenant.pk, invitation.pk)
 
     assert deliver_mail() == 0
 
@@ -423,7 +424,7 @@ def test_uncertain_intents_are_counted_apart_from_failed_ones_and_listed_in_the_
 
     tenant, administrator = workspace
     invite(workspace)
-    invite_workspace_member(administrator, tenant.pk, "second@example.com")
+    invite_workspace_member(Member(administrator), tenant.pk, "second@example.com")
     unknown, refused = OutboundMail.objects.order_by("pk")
     transport.failure_after_acceptance = WorkerCrash()
     with pytest.raises(WorkerCrash):
@@ -632,7 +633,7 @@ def test_ended_intents_are_purged_after_a_week(
 
     finished_mail = next(entry for entry in RETENTION if entry.rows == "finished_mail")
     invite(workspace)
-    invite_workspace_member(workspace[1], workspace[0].pk, "second@example.com")
+    invite_workspace_member(Member(workspace[1]), workspace[0].pk, "second@example.com")
     finished = timezone.now()
     first, second = OutboundMail.objects.order_by("pk")
     deliver_mail(finished)

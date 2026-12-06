@@ -13,8 +13,8 @@ All routes live in `PlatformAdminSite.get_urls` (`pyracast.platform_admin.site`)
 - `GET|POST /admin/workspaces/new/` -> `new_workspace` -> `WorkspaceForm.apply`: name, optional administrator address, invitation language.
 - `GET /admin/workspaces/{id}/` -> `workspace` -> `workspace_context`: read-only page with Plants, Members, Invitations and Settings sections; every change is its own route and returns to the section it came from.
 - `GET|POST .../name/` -> `workspace_name` -> `WorkspaceRenameForm.apply`.
-- `GET|POST .../invitations/new/` -> `new_invitation` -> `InvitationForm.apply` -> `accounts.invitations.invite_workspace_member(platform=True)`; `POST .../invitations/{i}/reissue/` and `.../revocation/` -> `invitation_reissue`, `invitation_revocation` -> `reissue_workspace_invitation`, `revoke_workspace_invitation`.
-- `GET|POST .../members/{user}/removal/` -> `member_removal` (confirmation page) -> `accounts.operations.remove_workspace_member(platform=True)`.
+- `GET|POST .../invitations/new/` -> `new_invitation` -> `InvitationForm.apply` -> `accounts.invitations.invite_workspace_member(Platform(user))`; `POST .../invitations/{i}/reissue/` and `.../revocation/` -> `invitation_reissue`, `invitation_revocation` -> `reissue_workspace_invitation`, `revoke_workspace_invitation`.
+- `GET|POST .../members/{user}/removal/` -> `member_removal` (confirmation page) -> `accounts.operations.remove_workspace_member(Platform(user))`.
 - Elsewhere: `.../administrator/` (`workspace-admin-reassignment`), `.../plants/new/` (`site-onboarding`).
 - Labels: roles read "Workspace administrator" and "Member"; invitation delivery reads Sending, Sent, Not sent or Not known whether sent; the actions read "Withdraw" and "Remove from workspace"; an empty workspace list says only "No workspaces yet."
 - Templates: `tenants.html`, `workspace_new.html`, `tenant.html`, `workspace_name.html`, `invitation_new.html`, `member_removal.html` in `pyracast/regions/templates/admin/workspace/`.
@@ -58,7 +58,7 @@ sequenceDiagram
 
 ## Authorization
 
-- Console gate and confirmation as in `admin-console-access`; then each operation calls `authorize_workspace_admin(platform=True)`, which requires a platform administrator and locks the tenant row, with no membership. Creation and rename call `require_platform_admin` themselves. `/api/tenants/` routes never pass `platform`.
+- Console gate and confirmation as in `admin-console-access`; then each operation calls `authorize_change(Platform(user))`, which requires a platform administrator and locks the tenant row, with no membership. Creation and rename call `require_platform_admin` themselves. `/api/tenants/` routes never pass `platform`.
 - An administrator invitation needs platform authority and a workspace without administrator; the invitation form offers the role only then and defaults to it until one is invited.
 - Everything is visible across companies by design; there is no tenant scoping.
 

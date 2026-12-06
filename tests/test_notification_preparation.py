@@ -4,6 +4,7 @@ import pytest
 from django.core import mail
 from django.core.mail import EmailMessage
 
+from pyracast.accounts.authorization import Member
 from pyracast.connections.models import ProviderAccount
 from pyracast.forecasts.models import (
     CollectionJob,
@@ -88,7 +89,7 @@ def test_shared_recipients_and_retries_keep_the_same_prepared_content(
     facts = enroll_reminder(system, monkeypatch)
     old = issue(facts, TOMORROW, NOW, 50)
     configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         expected_member_set=member_set(system.tenant.pk),
@@ -147,7 +148,7 @@ def test_morning_waits_without_an_explicit_provider_schedule(
     system, _ = configured()
     enroll_reminder(system, monkeypatch)
     configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         expected_member_set=member_set(system.tenant.pk),
@@ -174,7 +175,7 @@ def test_notification_settings_remain_editable_after_provider_credentials_rotate
         credential_revision=2, authentication_failed_revision=2
     )
     schedule = configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         expected_member_set=member_set(system.tenant.pk),
@@ -232,7 +233,7 @@ def test_two_clocks_a_day_send_two_editions_each_naming_its_own_clock(
     facts = enroll_reminder(system, monkeypatch)
     issue(facts, TOMORROW, NOW, 50)
     configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         expected_member_set=member_set(system.tenant.pk),
@@ -255,7 +256,7 @@ def test_two_clocks_a_day_send_two_editions_each_naming_its_own_clock(
 
 def _schedule(system: System, recipients: list[str], times: list[str], now: datetime) -> None:
     configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         expected_member_set=member_set(system.tenant.pk),
@@ -311,7 +312,7 @@ def test_a_clock_before_the_schedule_took_effect_does_not_make_the_only_send_an_
     facts = enroll_reminder(system, monkeypatch)
     issue(facts, TOMORROW, NOW, 50)
     configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         expected_member_set=member_set(system.tenant.pk),

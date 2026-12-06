@@ -10,6 +10,7 @@ from django.db import close_old_connections, connections, transaction
 from django.test import Client
 
 from pyracast import trash
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.accounts.operations import reassign_workspace_admin
 from pyracast.forecasts.models import CollectionJob
@@ -52,7 +53,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def test_viewer_cannot_mutate_any_workspace_endpoint(method: str, suffix: str) -> None:
     system = make_system(approved=True)
     plant = operations.create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(production_start=plant_today(), mounting_type="fixed", name="PV"),
@@ -78,14 +79,14 @@ def mutation_calls(system: System, actor: User, plant: Plant) -> list[Callable[[
     tenant_id, region_id, plant_id = system.tenant.pk, system.region.pk, plant.pk
     return [
         lambda: submit_region(
-            actor,
+            Member(actor),
             tenant_id,
             name="New",
             latitude=41,
             longitude=30,
         ),
         lambda: request_location_change(
-            actor,
+            Member(actor),
             region_id,
             tenant_id,
             expected_revision=1,
@@ -93,7 +94,7 @@ def mutation_calls(system: System, actor: User, plant: Plant) -> list[Callable[[
             longitude=30,
         ),
         lambda: submit_site(
-            actor,
+            Member(actor),
             tenant_id,
             PlantParameters(production_start=plant_today(), mounting_type="fixed", name="New"),
             Values(1, 1),
@@ -101,21 +102,21 @@ def mutation_calls(system: System, actor: User, plant: Plant) -> list[Callable[[
             longitude=30,
         ),
         lambda: operations.create_plant(
-            actor,
+            Member(actor),
             tenant_id,
             region_id,
             PlantParameters(production_start=plant_today(), mounting_type="fixed", name="New"),
             Values(1, 1),
         ),
         lambda: operations.revise_plant(
-            actor,
+            Member(actor),
             tenant_id,
             region_id,
             plant_id,
             PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Changed"),
         ),
         lambda: import_observations(
-            actor,
+            Member(actor),
             tenant_id,
             region_id,
             plant_id,
@@ -123,12 +124,18 @@ def mutation_calls(system: System, actor: User, plant: Plant) -> list[Callable[[
             unit="MWh",
             observations=[ObservationInput(NOW - timedelta(hours=1), NOW, 1)],
         ),
-        lambda: save_incident(actor, tenant_id, region_id, plant_id),
+        lambda: save_incident(Member(actor), tenant_id, region_id, plant_id),
         lambda: finish_incident(
-            actor, tenant_id, region_id, plant_id, incident_id=1, expected_revision=1, cancel=True
+            Member(actor),
+            tenant_id,
+            region_id,
+            plant_id,
+            incident_id=1,
+            expected_revision=1,
+            cancel=True,
         ),
         lambda: configure_reminders(
-            actor,
+            Member(actor),
             tenant_id,
             region_id,
             expected_member_set=member_set(tenant_id),
@@ -138,8 +145,8 @@ def mutation_calls(system: System, actor: User, plant: Plant) -> list[Callable[[
             times=[],
             now=NOW,
         ),
-        lambda: trash.trash_region(actor, tenant_id, region_id),
-        lambda: trash.restore_region(actor, tenant_id, region_id),
+        lambda: trash.trash_region(Member(actor), tenant_id, region_id),
+        lambda: trash.restore_region(Member(actor), tenant_id, region_id),
     ]
 
 
@@ -147,7 +154,7 @@ def mutation_calls(system: System, actor: User, plant: Plant) -> list[Callable[[
 def test_application_mutations_require_current_workspace_administrator(identity: str) -> None:
     system = make_system(approved=True)
     plant = operations.create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(production_start=plant_today(), mounting_type="fixed", name="PV"),
@@ -222,7 +229,7 @@ def test_workspace_transfer_serializes_with_mutation_and_rechecks_waiting_writer
             writer_started.set()
             with pytest.raises(PermissionDenied):
                 request_location_change(
-                    system.member,
+                    Member(system.member),
                     system.region.pk,
                     system.tenant.pk,
                     expected_revision=1,

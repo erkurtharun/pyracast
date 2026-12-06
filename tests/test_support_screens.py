@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+from io import BytesIO
 from typing import Any
 from uuid import uuid4
 
@@ -6,8 +7,11 @@ import pytest
 from django.contrib.auth.models import User
 from django.db.models import Model
 from django.test import Client
+from openpyxl import load_workbook
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, OutboundMail, Tenant, WorkspaceInvitation
+from pyracast.api.permissions import ROUTE_POLICIES, TENANT
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.connections.operations import create_account
 from pyracast.forecasts.validation import validate_binding
@@ -15,6 +19,7 @@ from pyracast.incidents.models import PlantIncident
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.plants.approval import approve_region
 from pyracast.plants.capacity import Values
+from pyracast.plants.comparison_workbook import XLSX_MIME
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.operations import submit_region
@@ -36,9 +41,18 @@ def screens(monkeypatch: pytest.MonkeyPatch) -> WorkspaceScreens:
     return workspace_screens(monkeypatch)
 
 
+def workbook(content: bytes) -> list[tuple[str, list[tuple[Any, ...]]]]:
+    return [
+        (sheet.title, list(sheet.iter_rows(values_only=True)))
+        for sheet in load_workbook(BytesIO(content)).worksheets
+    ]
+
+
 def answer(client: Client, path: str, headers: dict[str, str] | None = None) -> Any:
     response = client.get(path, headers=headers)
     assert response.status_code == 200, (path, response.status_code, response.json().get("code"))
+    if response["Content-Type"] == XLSX_MIME:
+        return workbook(response.content)
     return response.json()
 
 
@@ -52,10 +66,21 @@ def rows(value: Any) -> Iterator[dict[str, Any]]:
             yield from rows(child)
 
 
+def tenant_read_routes() -> set[str]:
+    return {
+        route
+        for route, methods in ROUTE_POLICIES.items()
+        if route.startswith(TENANT) and "GET" in methods
+    }
+
+
 @pytest.mark.parametrize("promote_author", [False, True])
-def test_a_visit_reads_the_administrators_data_without_personal_fields_or_actions(
+def test_a_visit_reads_every_tenant_route_as_the_administrator_without_personal_fields_or_actions(
     screens: WorkspaceScreens, promote_author: bool
 ) -> None:
+    route_reads = screens.route_reads()
+    assert set(route_reads) == tenant_read_routes()
+    mine = screens.paths()["mine"]
     user = screens.admin
     if promote_author:
         Membership.objects.filter(tenant=screens.tenant, user=user).update(role="viewer")
@@ -74,10 +99,10 @@ def test_a_visit_reads_the_administrators_data_without_personal_fields_or_action
     }
     if promote_author:
         keys.update(unread=False, can_withdraw=False, pending_request_id=None)
-    for name, path in screens.paths().items():
+    for path in (path for paths in route_reads.values() for path in paths):
         expected = answer(admin, path)
         actual = answer(visitor, path, headers)
-        if name == "mine":
+        if path == mine:
             assert expected["count"] == (2 if promote_author else 0)
             assert actual == {"count": 0, "next": None, "previous": None, "results": []}
             continue
@@ -86,7 +111,7 @@ def test_a_visit_reads_the_administrators_data_without_personal_fields_or_action
                 if row[key] != keys[key]:
                     changed.add(key)
                     row[key] = keys[key]
-        assert actual == expected, name
+        assert actual == expected, path
     assert {"can_review", "review_fingerprint"} <= changed
     if promote_author:
         assert {"unread", "can_withdraw", "pending_request_id"} <= changed
@@ -175,8 +200,8 @@ def test_opening_change_requests_during_a_visit_does_not_mark_outcomes_seen(
         answer(member, path) for member in (viewer, admin) for path in customer_paths
     ] == before_answers
     assert customer_rows() == before_rows
-    assert list(reads().objects.filter(visit=visit).values_list("screen", "site_id")) == [
-        ("inbox", None),
+    assert list(reads().objects.filter(visit=visit).values_list("resource", "site_id")) == [
+        ("change-requests", None),
     ]
 
 
@@ -187,7 +212,7 @@ def test_a_visit_cannot_read_another_workspaces_objects(screens: WorkspaceScreen
     other = User.objects.create_user(username="foreign-workspace-admin")
     membership = Membership.objects.create(tenant=foreign, user=other, role="admin")
     region = submit_region(
-        other,
+        Member(other),
         foreign.pk,
         name="Foreign site",
         latitude=40,
@@ -202,7 +227,7 @@ def test_a_visit_cannot_read_another_workspaces_objects(screens: WorkspaceScreen
     validate_binding(visit.user, binding.pk, FakeAdapter(), NOW)
     approve_region(visit.user, region.pk, binding.pk, NOW)
     plant = create_plant(
-        other,
+        Member(other),
         foreign.pk,
         region.pk,
         PlantParameters(
@@ -228,7 +253,7 @@ def test_a_visit_cannot_read_another_workspaces_objects(screens: WorkspaceScreen
         expires_at=screens.invitation.expires_at,
     )
     trash = submit_region(
-        other,
+        Member(other),
         foreign.pk,
         name="Foreign bin site",
         latitude=41,

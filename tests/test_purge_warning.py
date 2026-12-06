@@ -11,6 +11,7 @@ from django.core.mail.backends.base import BaseEmailBackend
 from django.test import override_settings
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import (
     Membership,
     OutboundMail,
@@ -69,14 +70,14 @@ def trashed(name: str, deleted_at: datetime, *, language: str | None = None) -> 
     tenant = Tenant.objects.create(name=f"{name} workspace")
     admin = administrator(tenant, f"{name.lower()}@example.com", language)
     region = submit_region(
-        admin,
+        Member(admin),
         tenant.pk,
         name=name,
         latitude=40,
         longitude=29,
     )
     Plant.objects.create(region=region, name=f"{name} solar park")
-    trash_region(admin, tenant.pk, region.pk)
+    trash_region(Member(admin), tenant.pk, region.pk)
     Region.objects.filter(pk=region.pk).update(deleted_at=deleted_at)
     return Region.objects.get(pk=region.pk), admin
 
@@ -133,14 +134,14 @@ def test_a_restore_clears_the_warning_and_a_new_trashing_is_warned_again(
     region, admin = trashed("Again", now - RETENTION + LEAD)
     warn(now)
 
-    restore_region(admin, region.tenant_id, region.pk)
+    restore_region(Member(admin), region.tenant_id, region.pk)
     assert Region.objects.get(pk=region.pk).purge_warning_sent_at is None
     assert deliver_mail() == 0
     assert OutboundMail.objects.values_list("status", "last_error").get() == (
         "skipped",
         "subject_unavailable",
     )
-    trash_region(admin, region.tenant_id, region.pk)
+    trash_region(Member(admin), region.tenant_id, region.pk)
     Region.objects.filter(pk=region.pk).update(deleted_at=now - RETENTION + LEAD)
 
     assert warn(now) == 1

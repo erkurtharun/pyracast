@@ -12,6 +12,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from pyracast import erasure, trash
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership
 from pyracast.accounts.operations import remove_workspace_member
 from pyracast.erasure import erase_account
@@ -124,7 +125,7 @@ def events(system: System) -> int:
 
 
 def remove(system: System, user: User) -> bool:
-    return remove_workspace_member(system.member, system.tenant.pk, user.pk)
+    return remove_workspace_member(Member(system.member), system.tenant.pk, user.pk)
 
 
 def erase(_: System, user: User) -> bool:
@@ -133,7 +134,7 @@ def erase(_: System, user: User) -> bool:
 
 def remove_from_console(system: System, user: User) -> bool:
     assert not Membership.objects.filter(user=system.admin).exists()
-    return remove_workspace_member(system.admin, system.tenant.pk, user.pk, platform=True)
+    return remove_workspace_member(Platform(system.admin), system.tenant.pk, user.pk)
 
 
 DEPARTURES = [pytest.param(remove, id="removal"), pytest.param(erase, id="erasure")]
@@ -816,7 +817,7 @@ def a_trashed_region_whose_visible_schedule_holds_only_a_choice_of(
     save(system)
     chosen(schedule_of(system), alice, RecipientRole.BCC)
     schedule_id = schedule_of(system).pk
-    trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     deleting = trash._delete
 
     def delete(rows: Any, budget: Any) -> None:
@@ -894,7 +895,7 @@ def saving(system: System) -> Callable[[], str]:
 
     def run() -> str:
         configure_reminders(
-            system.member, system.tenant.pk, system.region.pk, disclosure=digest, **settings
+            Member(system.member), system.tenant.pk, system.region.pk, disclosure=digest, **settings
         )
         return "saved"
 
@@ -1115,7 +1116,7 @@ def test_configure_reminders_without_the_member_token_stores_no_departed_address
 
     with pytest.raises(TypeError if omitted else ConflictError) as refused:
         configure_reminders(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             preview=preview,

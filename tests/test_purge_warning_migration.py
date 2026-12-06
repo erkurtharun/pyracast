@@ -6,6 +6,7 @@ from django.db.migrations.executor import MigrationExecutor
 from django.utils import timezone
 from psycopg.errors import CheckViolation
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import invite_workspace_member
 from pyracast.accounts.models import OutboundMail, OutboundMailError, OutboundMailKind
 from pyracast.regions.models import AuditAction, AuditEvent, Region
@@ -64,7 +65,7 @@ def stores(row: models.Model, **values: object) -> bool:
 
 def test_an_upgrade_from_the_earlier_leaves_admits_both_vocabularies_and_no_other_value() -> None:
     system = make_system()
-    invite_workspace_member(system.member, system.tenant.pk, "guest@example.com")
+    invite_workspace_member(Member(system.member), system.tenant.pk, "guest@example.com")
     event = (
         AuditEvent.objects.filter(region=system.region)
         .exclude(action=AuditAction.REGION_CREATED)

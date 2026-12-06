@@ -12,6 +12,7 @@ from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Tenant
 from pyracast.forecasts.models import DispatcherStatus, RequestAttempt
 from pyracast.notifications.models import (
@@ -326,7 +327,7 @@ def test_review_decisions_are_csrf_and_revision_protected(action: str, status: s
 def test_location_review_uses_shared_operation_and_is_scoped_to_the_plant(approve: bool) -> None:
     system = make_system()
     change = request_location_change(
-        system.member,
+        Member(system.member),
         system.region.pk,
         system.tenant.pk,
         expected_revision=system.region.revision,
@@ -571,7 +572,7 @@ def test_console_links_open_the_account_route_and_no_customer_workspace_route() 
 def test_location_review_shows_the_distance_of_the_move() -> None:
     system = make_system()
     request_location_change(
-        system.member,
+        Member(system.member),
         system.region.pk,
         system.tenant.pk,
         expected_revision=system.region.revision,
@@ -589,7 +590,7 @@ def test_location_review_shows_the_distance_of_the_move() -> None:
 def test_a_location_review_within_the_same_zone_states_no_time_zone_change() -> None:
     system = make_system()
     request_location_change(
-        system.member,
+        Member(system.member),
         system.region.pk,
         system.tenant.pk,
         expected_revision=system.region.revision,
@@ -622,7 +623,7 @@ def test_setup_page_shows_the_values_approval_activates_and_marks_a_waiting_subm
     assert b'<span class="badge">In review</span>' not in page
     set_review_status(Region.objects.get(pk=system.region.pk), RegionStatus.PENDING)
     revise_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,

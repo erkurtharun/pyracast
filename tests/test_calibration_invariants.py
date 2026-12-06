@@ -1,6 +1,7 @@
 import pytest
 from django.db import IntegrityError, transaction
 
+from pyracast.accounts.authorization import Platform
 from pyracast.plants.automation import set_calibration_automation
 from pyracast.plants.models import CalibrationRun, Plant
 from tests.support.domain import NOW
@@ -87,7 +88,7 @@ def test_automation_writers_store_the_whole_automation_state(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    scope = (system.admin, system.tenant.pk, system.region.pk, plant.pk)
+    scope = (Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk)
 
     enabled = set_calibration_automation(*scope, enabled=True)
 

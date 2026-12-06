@@ -11,6 +11,7 @@ from django.core.exceptions import ValidationError
 from django.db import close_old_connections, connection
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.background import clock as monotonic_clock
 from pyracast.forecasts.history import HISTORY_SELECTION_POLICY
 from pyracast.forecasts.models import ForecastSnapshot
@@ -71,7 +72,9 @@ def test_durable_fit_freezes_inputs_and_requires_separate_activation(
     assert run.dataset_sha256 == digest
     assert run.attempts == 1
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(minutes=1))
-    activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk)
+    activate_calibration(
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, run.pk
+    )
     assert CalibrationActivation.objects.get().calibration_id == run.pk
     assert not pending_calibration_ids(NOW)
 
@@ -84,11 +87,11 @@ def test_worker_compares_against_the_activation_at_request_time(
     incumbent.factor = 0.8
     incumbent.save(update_fields=("factor",))
     activation = activate_calibration(
-        system.admin, system.tenant.pk, system.region.pk, plant.pk, incumbent.pk
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, incumbent.pk
     )
     history(system, plant)
     run = request_run(system, plant)
-    reset_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk)
+    reset_calibration(Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk)
     assert run_calibration(run.pk, NOW)
     run.refresh_from_db()
     assert run.dataset_manifest["comparison_activation_id"] == activation.pk
@@ -97,14 +100,16 @@ def test_worker_compares_against_the_activation_at_request_time(
     assert run.result["incumbent_factor"] == 0.8
     assert run.result["incumbent"]
     with pytest.raises(ValidationError, match="changed"):
-        activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk)
+        activate_calibration(
+            Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, run.pk
+        )
 
 
 def test_worker_uses_identity_for_pinned_reset_and_retries_invalid_incumbent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    reset = reset_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk)
+    reset = reset_calibration(Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk)
     history(system, plant)
     run = request_run(system, plant)
     assert run_calibration(run.pk, NOW)
@@ -113,7 +118,7 @@ def test_worker_uses_identity_for_pinned_reset_and_retries_invalid_incumbent(
     assert run.result["comparison_activation_id"] == reset.pk
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(minutes=1))
     active = activate_calibration(
-        system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, run.pk
     )
     next_run = request_run(system, plant)
     run.factor = None
@@ -251,7 +256,7 @@ def test_revision_or_approval_change_during_fit_cannot_publish(
         assert not connection.in_atomic_block
         if change == "revise":
             revise_plant(
-                system.member,
+                Member(system.member),
                 system.tenant.pk,
                 system.region.pk,
                 plant.pk,
@@ -330,7 +335,7 @@ def test_meter_native_intervals_are_frozen_before_hourly_fitting(
     start = datetime.fromisoformat(source.normalized_intervals[0]["start"])
     assert plant.current_configuration_id is not None
     import_observations(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,

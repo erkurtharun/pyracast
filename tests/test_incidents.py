@@ -10,6 +10,7 @@ from django.db import close_old_connections, connection
 from django.test import Client
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.incidents.evidence import pinned_incidents, select_incidents
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import save_incident
@@ -27,7 +28,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def test_incident_api_revision_and_historical_evidence() -> None:
     system = make_system(approved=True)
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(production_start=plant_today(), mounting_type="fixed", name="PV"),
@@ -94,13 +95,13 @@ def test_incident_api_revision_and_historical_evidence() -> None:
 def test_validation_and_overlap() -> None:
     system = make_system(approved=True)
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(production_start=plant_today(), mounting_type="fixed", name="PV"),
         Values(10, 10),
     )
-    scope = (system.member, system.tenant.pk, system.region.pk, plant.pk)
+    scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
     start = timezone.now() - timedelta(hours=3)
     data: dict[str, Any] = dict(
         kind="other",
@@ -135,7 +136,7 @@ def test_validation_and_overlap() -> None:
 def test_concurrent_overlaps_are_serialized() -> None:
     system = make_system(approved=True)
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(production_start=plant_today(), mounting_type="fixed", name="PV"),
@@ -149,7 +150,7 @@ def test_concurrent_overlaps_are_serialized() -> None:
         barrier.wait()
         try:
             save_incident(
-                system.member,
+                Member(system.member),
                 system.tenant.pk,
                 system.region.pk,
                 plant.pk,
@@ -175,7 +176,7 @@ def test_concurrent_overlaps_are_serialized() -> None:
 def test_incident_updates_and_validation() -> None:
     system = make_system(approved=True)
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(production_start=plant_today(), mounting_type="fixed", name="PV"),
@@ -247,7 +248,7 @@ def test_incident_updates_and_validation() -> None:
 def test_active_incident_reconfirmation_uses_current_configuration() -> None:
     system = make_system(approved=True)
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(production_start=plant_today(), mounting_type="fixed", name="PV"),
@@ -255,7 +256,7 @@ def test_active_incident_reconfirmation_uses_current_configuration() -> None:
     )
     client = Client()
     client.force_login(system.member)
-    scope = (system.member, system.tenant.pk, system.region.pk, plant.pk)
+    scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
     url = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/outages/"
     start = timezone.now() - timedelta(hours=3)
     payload = {
@@ -318,7 +319,7 @@ def test_active_incident_reconfirmation_uses_current_configuration() -> None:
 def test_incident_history_survives_restore_and_is_purged_with_plant() -> None:
     system = make_system(approved=True)
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(production_start=plant_today(), mounting_type="fixed", name="PV"),
@@ -326,13 +327,13 @@ def test_incident_history_survives_restore_and_is_purged_with_plant() -> None:
     )
     other_region, _ = sibling(system)
     other = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         other_region.pk,
         PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Other"),
         Values(10, 10),
     )
-    parent = (system.member, system.tenant.pk, system.region.pk)
+    parent = (Member(system.member), system.tenant.pk, system.region.pk)
     start = timezone.now() - timedelta(hours=2)
     values: dict[str, Any] = dict(
         kind="other",
@@ -347,7 +348,7 @@ def test_incident_history_survives_restore_and_is_purged_with_plant() -> None:
     incident = save_incident(*parent, plant.pk, **values)
     save_incident(*parent, plant.pk, incident_id=incident.pk, expected_revision=1, **values)
     other_incident = save_incident(
-        system.member, system.tenant.pk, other_region.pk, other.pk, **values
+        Member(system.member), system.tenant.pk, other_region.pk, other.pk, **values
     )
     revision_ids = list(
         IncidentRevision.objects.filter(incident=incident).values_list("pk", flat=True)
@@ -370,13 +371,13 @@ def test_incident_history_survives_restore_and_is_purged_with_plant() -> None:
 def test_active_incident_update_requires_current_configuration() -> None:
     system = make_system(approved=True)
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(production_start=plant_today(), mounting_type="fixed", name="PV"),
         Values(10, 10),
     )
-    parent = (system.member, system.tenant.pk, system.region.pk, plant.pk)
+    parent = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
     values: dict[str, Any] = dict(
         kind="other",
         title="Loss",

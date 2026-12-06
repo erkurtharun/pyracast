@@ -10,7 +10,8 @@ from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.translation import gettext, gettext_lazy
 
-from pyracast.accounts.authorization import authorize_workspace_admin
+from pyracast.accounts.authorization import Platform, WorkspaceAccess, authorize_change
+from pyracast.accounts.models import WorkspaceRole
 from pyracast.connections.currency import binding_is_current, connection_is_authorized
 from pyracast.errors import (
     NO_NEW_FORECAST_DATA,
@@ -30,6 +31,7 @@ from pyracast.plants.calibration_runs import (
 from pyracast.plants.capacity import (
     EARLIER_DAY,
     Values,
+    capacity_origin,
     capacity_rows,
     current_capacity,
     declare_capacity,
@@ -174,16 +176,14 @@ def _locked_plant(**lookup: object) -> Plant:
 
 
 def create_plant(
-    actor: User,
+    access: WorkspaceAccess,
     tenant_id: int,
     region_id: int,
     parameters: PlantParameters,
     capacity: Values,
-    *,
-    platform: bool = False,
 ) -> Plant:
     with transaction.atomic():
-        authorize_workspace_admin(actor, tenant_id, platform=platform)
+        actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
         region = Region.objects.active().select_for_update().get(pk=region_id, tenant_id=tenant_id)
         if Plant.objects.filter(region=region).exists():
             raise DomainError(ErrorCode.LOCATION_ALREADY_HAS_PLANT)
@@ -192,32 +192,30 @@ def create_plant(
             actor, plant, region, parameters, expected_revision=None, earliest_day=None
         )
         declare_capacity(
-            actor, plant, region, capacity, parameters.production_start, platform=platform
+            actor,
+            plant,
+            region,
+            capacity,
+            parameters.production_start,
+            origin=capacity_origin(access),
         )
         return plant
 
 
 def revise_plant(
-    actor: User,
+    access: WorkspaceAccess,
     tenant_id: int,
     region_id: int,
     plant_id: int,
     parameters: PlantParameters,
     *,
     expected_revision: int | None = None,
-    platform: bool = False,
 ) -> Plant:
     """`expected_revision` is the parameter revision the change was made from; a different
     change saved since then refuses it. None overwrites, as the operator command does unless
     it is given a revision."""
     return revise_plant_outcome(
-        actor,
-        tenant_id,
-        region_id,
-        plant_id,
-        parameters,
-        expected_revision=expected_revision,
-        platform=platform,
+        access, tenant_id, region_id, plant_id, parameters, expected_revision=expected_revision
     ).plant
 
 
@@ -231,17 +229,16 @@ class PlantRevision:
 
 
 def revise_plant_outcome(
-    actor: User,
+    access: WorkspaceAccess,
     tenant_id: int,
     region_id: int,
     plant_id: int,
     parameters: PlantParameters,
     *,
     expected_revision: int | None = None,
-    platform: bool = False,
 ) -> PlantRevision:
     with transaction.atomic():
-        authorize_workspace_admin(actor, tenant_id, platform=platform)
+        actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
         region = Region.objects.active().select_for_update().get(pk=region_id, tenant_id=tenant_id)
         plant = _locked_plant(pk=plant_id, region=region)
         before = plant.parameters_revision
@@ -332,7 +329,7 @@ def activate_submitted_plants(actor: User, region: Region) -> None:
 
 
 def request_calibration(
-    actor: User,
+    access: Platform,
     tenant_id: int,
     region_id: int,
     plant_id: int,
@@ -342,7 +339,7 @@ def request_calibration(
     end_date: date,
 ) -> CalibrationRun:
     with transaction.atomic():
-        authorize_workspace_admin(actor, tenant_id, platform=True)
+        actor = authorize_change(access, tenant_id).user
         region = Region.objects.active().select_for_update().get(pk=region_id, tenant_id=tenant_id)
         plant = Plant.objects.select_for_update().get(pk=plant_id, region=region)
         configuration = current_configuration(plant)

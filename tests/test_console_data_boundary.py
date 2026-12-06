@@ -16,6 +16,7 @@ from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.urls import URLPattern, reverse
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import (
     Membership,
     OutboundMail,
@@ -233,7 +234,11 @@ def test_the_console_keeps_customer_values_out_of_pages_and_records(
 ) -> None:
     system = console_records.system
     pending = submit_region(
-        system.member, system.tenant.pk, name="Plant in review", latitude=39.91, longitude=32.8
+        Member(system.member),
+        system.tenant.pk,
+        name="Plant in review",
+        latitude=39.91,
+        longitude=32.8,
     )
     submitted_plant(replace(system, region=pending))
     client, admin = verified_admin()
@@ -286,7 +291,7 @@ def test_first_kgup_console_keeps_provider_values_scoped_to_the_selected_plant(
     other_member = User.objects.create_user(username="unrelated-member")
     Membership.objects.create(user=other_member, tenant=other_tenant, role=WorkspaceRole.ADMIN)
     other_region = submit_region(
-        other_member,
+        Member(other_member),
         other_tenant.pk,
         name="Unrelated region",
         latitude=41,
@@ -477,7 +482,7 @@ def test_the_plant_page_links_to_its_forecast_email_records(
 ) -> None:
     system = console_records.system
     other = submit_region(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         name="Other",
         latitude=41,

@@ -11,6 +11,7 @@ from django.core.mail import EmailMessage
 from django.test import override_settings
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import accept_workspace_invitation, invitation_digest
 from pyracast.accounts.models import Membership, WorkspaceInvitation
 from pyracast.accounts.operations import reassign_workspace_admin, remove_workspace_member
@@ -74,7 +75,7 @@ def workspace_with_members(*addresses: str) -> tuple[System, list[User]]:
 
 def typed_schedule(system: System, addresses: list[str]) -> ReminderSchedule:
     return configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         expected_member_set=member_set(system.tenant.pk),
@@ -338,7 +339,7 @@ def test_a_members_hidden_choice_holds_across_an_address_change_and_lost_verific
 def member_typed(system: System, *, include: bool = True) -> ReminderSchedule:
     return visible(
         configure_reminders(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             expected_member_set=member_set(system.tenant.pk),
@@ -434,7 +435,7 @@ def test_a_member_who_left_and_joined_again_follows_the_default() -> None:
     system, schedule = visible_group()
     alice = user("alice@example.com")
     chosen(schedule, alice, BCC)
-    assert remove_workspace_member(system.member, system.tenant.pk, alice.pk)
+    assert remove_workspace_member(Member(system.member), system.tenant.pk, alice.pk)
     joined_again(system, alice)
     assert "alice@example.com" in headers(sent_on(0))[1]
     confirmed_save(
@@ -619,7 +620,7 @@ def test_a_rejoined_member_gets_no_queued_row_of_their_address_in_another_case(
     assert candidates(delivery) == [UPPER_MAILBOX, ADMIN, "gone@example.com"]
     group(system)
 
-    assert remove_workspace_member(system.member, system.tenant.pk, holder.pk)
+    assert remove_workspace_member(Member(system.member), system.tenant.pk, holder.pk)
     revoked_by_removal = revoked(delivery)
     joined_again(system, holder)
     assert process_notification(delivery_id, SLOT)

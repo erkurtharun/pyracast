@@ -11,6 +11,7 @@ from django.db.models import QuerySet
 from django.http import HttpRequest
 from django.test import Client, override_settings
 
+from pyracast.accounts.authorization import Member
 from pyracast.notifications.operations import configure_reminders, recipient_limit
 from tests.support.auth_lifecycle import PASSWORD, mailed_code, submit
 from tests.support.domain import NOW, make_system
@@ -42,7 +43,7 @@ def test_account_email_confirmation_ignores_notification_lock_and_preserves_save
     user.save(update_fields=["email", "password"])
     EmailAddress.objects.create(user=user, email=user.email, primary=True, verified=True)
     schedule = configure_reminders(
-        user,
+        Member(user),
         system.tenant.pk,
         system.region.pk,
         expected_member_set=member_set(system.tenant.pk),

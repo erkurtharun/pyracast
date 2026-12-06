@@ -11,8 +11,13 @@ from django.utils import timezone as django_timezone
 from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 
-from pyracast.accounts.authorization import authorize_workspace_admin, require_platform_admin
-from pyracast.accounts.models import Tenant
+from pyracast.accounts.authorization import (
+    Platform,
+    WorkspaceAccess,
+    authorize_change,
+    require_platform_admin,
+)
+from pyracast.accounts.models import Tenant, WorkspaceRole
 from pyracast.connections.models import (
     SITE_ID_PATTERN,
     PowerBasis,
@@ -128,17 +133,16 @@ def check_new_location(tenant_id: int, latitude: float, longitude: float) -> str
 
 
 def submit_region(
-    actor: User,
+    access: WorkspaceAccess,
     tenant_id: int,
     *,
     name: str,
     latitude: float,
     longitude: float,
-    platform: bool = False,
 ) -> Region:
     name = require_name(name)
     with transaction.atomic():
-        authorize_workspace_admin(actor, tenant_id, platform=platform)
+        actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
         timezone = check_new_location(tenant_id, latitude, longitude)
         region = Region.objects.create(
             tenant_id=tenant_id,
@@ -190,7 +194,7 @@ def _awaits_first_setup(region: Region) -> bool:
 
 
 def request_location_change(
-    actor: User,
+    access: WorkspaceAccess,
     region_id: int,
     tenant_id: int,
     *,
@@ -198,14 +202,13 @@ def request_location_change(
     latitude: float,
     longitude: float,
     reason: str = "",
-    platform: bool = False,
 ) -> RegionLocationChangeRequest:
     timezone = validate_location(latitude, longitude)
     latitude, longitude = canonical_coordinate(latitude), canonical_coordinate(longitude)
     if len(reason) > 1000:
         raise ValidationError(gettext("Enter a reason of at most 1,000 characters."))
     with transaction.atomic():
-        authorize_workspace_admin(actor, tenant_id, platform=platform)
+        actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
         region = Region.objects.active().select_for_update().get(pk=region_id, tenant_id=tenant_id)
         _require_unsuspended(region)
         if region.revision != expected_revision:
@@ -247,7 +250,7 @@ def request_location_change(
 
 
 def correct_location(
-    actor: User,
+    access: Platform,
     region_id: int,
     *,
     expected_revision: int,
@@ -255,7 +258,7 @@ def correct_location(
     longitude: float,
     reason: str = "",
 ) -> RegionLocationChangeRequest:
-    require_platform_admin(actor)
+    require_platform_admin(access.user)
     with transaction.atomic():
         tenant_id = Region.objects.active().values_list("tenant_id", flat=True).get(pk=region_id)
         Tenant.objects.select_for_update().get(pk=tenant_id)
@@ -264,16 +267,17 @@ def correct_location(
         ).exists():
             raise ConflictError(ErrorCode.LOCATION_CHANGE_ALREADY_PENDING)
         change = request_location_change(
-            actor,
+            access,
             region_id,
             tenant_id,
             expected_revision=expected_revision,
             latitude=latitude,
             longitude=longitude,
             reason=reason,
-            platform=True,
         )
-        return approve_location_change(actor, change.pk, expected_revision=expected_revision).change
+        return approve_location_change(
+            access.user, change.pk, expected_revision=expected_revision
+        ).change
 
 
 @dataclass(frozen=True)
@@ -391,10 +395,10 @@ def reject_location_change(
 
 
 def withdraw_location_change(
-    actor: User, tenant_id: int, region_id: int, request_id: int
+    access: WorkspaceAccess, tenant_id: int, region_id: int, request_id: int
 ) -> RegionLocationChangeRequest:
     with transaction.atomic():
-        authorize_workspace_admin(actor, tenant_id)
+        actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
         region = Region.objects.active().select_for_update().get(pk=region_id, tenant_id=tenant_id)
         change = RegionLocationChangeRequest.objects.select_for_update().get(
             pk=request_id, region=region

@@ -60,7 +60,7 @@ A [support visit](support-visit.md) reads actual production and its source detai
 
 - Authentication: `SessionAuthentication` with CSRF; the route policy (`pyracast.api.permissions.ROUTE_POLICIES`) makes the read a member route and `production/changes/` an administrator route throttled under `production_import` (120 per hour per user).
 - Read: the policy requires an active membership, then `ScopedView.plant_queryset` loads the active region and plant inside that tenant (404 otherwise).
-- Write: the policy, then `tenant_membership(role=ADMIN, lock=True)` inside the transaction after locking the tenant, so it serializes with administrator reassignment.
+- Write: the policy, then `authorize_change(role=ADMIN)` inside the transaction after locking the tenant, so it serializes with administrator reassignment.
 - `can_edit`, `can_revert`, `can_propose` are computed server-side; the UI only mirrors them and `change_production` re-validates. Database: unique current head, no overlap among current non-reverted rows, duration, finite energy, quality and revert-has-source constraints, and a trigger that lets a row change only from current to superseded and requires a revision to supersede the same plant and interval.
 
 ## Failure paths

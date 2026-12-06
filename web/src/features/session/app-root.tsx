@@ -14,7 +14,7 @@ import { createQueryClient, QueryOwner } from "@/lib/api/query";
 import { captureInstallPrompt } from "@/lib/install-prompt";
 import { useNavigate } from "@/lib/leave-guard";
 import { reloadAfter, reloadPage } from "@/lib/on-demand";
-import { isWorkspaceScreen, routes } from "@/lib/routes";
+import { routes } from "@/lib/routes";
 import { browserErrors } from "@/i18n/browser";
 import {
     clearInvitationWith,
@@ -343,7 +343,7 @@ function VisitScreen({
     tenant: number;
     children: ReactNode;
 }) {
-    const allowed = isWorkspaceScreen(tenant, usePathname());
+    const allowed = usePathname().startsWith(routes.portfolio(tenant));
     const navigate = useNavigate();
     useEffect(() => {
         if (!allowed) navigate(routes.portfolio(tenant), "replace");

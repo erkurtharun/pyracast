@@ -3,6 +3,7 @@ from datetime import timedelta
 import pytest
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Tenant
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
@@ -26,7 +27,7 @@ def test_notification_candidate_deleted_before_authority_lock(
 
     def purge() -> None:
         if purge_region:
-            trash_region(actor, schedule.region.tenant_id, schedule.region_id)
+            trash_region(Member(actor), schedule.region.tenant_id, schedule.region_id)
             purge_expired(NOW + timedelta(days=31))
         else:
             NotificationDelivery.objects.filter(pk=delivery.pk).delete()

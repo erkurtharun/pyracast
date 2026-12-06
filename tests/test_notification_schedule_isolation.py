@@ -12,6 +12,7 @@ from django.db import connection
 from django.db.models import F, QuerySet
 from rest_framework.test import APIClient
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.background.failures import ItemsFailedError
 from pyracast.connections.models import ProviderAccount
@@ -44,7 +45,7 @@ def another_tenant_schedule(system: System) -> ReminderSchedule:
     tenant = Tenant.objects.create(name="Healthy tenant")
     Membership.objects.create(user=user, tenant=tenant, role=WorkspaceRole.ADMIN)
     region = submit_region(
-        user,
+        Member(user),
         tenant.pk,
         name="Healthy site",
         latitude=41,
@@ -61,7 +62,7 @@ def another_tenant_schedule(system: System) -> ReminderSchedule:
     validate_binding(system.admin, binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
     approve_region(system.admin, region.pk, binding.pk, NOW)
     return configure_reminders(
-        user,
+        Member(user),
         tenant.pk,
         region.pk,
         expected_member_set=member_set(tenant.pk),
@@ -78,7 +79,7 @@ def test_request_and_application_reject_oversized_recipients_without_changing_sc
     address = recipient(255)
     with pytest.raises(ValidationError, match="254"):
         configure_reminders(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             expected_member_set=member_set(system.tenant.pk),
@@ -145,7 +146,7 @@ def test_slot_database_failure_rolls_back_its_recipients_before_another_tenant_c
 ) -> None:
     system, broken = configured()
     configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         expected_member_set=member_set(system.tenant.pk),

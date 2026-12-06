@@ -1,7 +1,6 @@
 from datetime import datetime
 from typing import Any, cast
 
-from django.contrib.auth.models import User
 from django.db.models import OuterRef, QuerySet, Subquery
 from django.db.models.functions import Coalesce
 from django.utils import timezone
@@ -13,6 +12,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from pyracast import trash
+from pyracast.accounts.authorization import access_of
 from pyracast.api.serializers import RegionOutput
 from pyracast.errors import ErrorCode
 from pyracast.plants.models import Plant
@@ -81,7 +81,7 @@ class RestoreRegionView(APIView):
     def post(self, request: Request, tenant_id: int, region_id: int) -> Response:
         data = EmptyInput(data=request.data)
         data.is_valid(raise_exception=True)
-        region = trash.restore_region(cast(User, request.user), tenant_id, region_id)
+        region = trash.restore_region(access_of(request._request), tenant_id, region_id)
         return Response(
             RegionOutput(with_review_outcome(Region.objects.all()).get(pk=region.pk)).data
         )

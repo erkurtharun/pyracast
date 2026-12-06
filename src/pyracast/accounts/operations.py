@@ -8,7 +8,12 @@ from django.db.models.functions import Lower
 from django.utils import timezone
 
 from pyracast.accounts.audit import SecurityEvent, record_security_event
-from pyracast.accounts.authorization import authorize_workspace_admin, require_platform_admin
+from pyracast.accounts.authorization import (
+    WorkspaceAccess,
+    authorize,
+    authorize_change,
+    require_platform_admin,
+)
 from pyracast.accounts.event_mail import enqueue_role_mail
 from pyracast.accounts.models import (
     InvitationRevocation,
@@ -41,18 +46,27 @@ def _refuse_administrator(membership: Membership | None) -> None:
         raise DomainError(ErrorCode.WORKSPACE_ADMIN_NOT_REMOVABLE)
 
 
+def _absent_under_workspace_lock(access: WorkspaceAccess, tenant_id: int, user_id: int) -> bool:
+    # Rolling back to the savepoint releases the tenant lock taken after it (PostgreSQL).
+    savepoint = transaction.savepoint_create()
+    authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN)
+    if not _membership(tenant_id, user_id).exists():
+        transaction.savepoint_commit(savepoint)
+        return True
+    transaction.savepoint_rollback(savepoint)
+    return False
+
+
 @transaction.atomic
-def remove_workspace_member(
-    actor: User, tenant_id: int, user_id: int, *, platform: bool = False
-) -> bool:
-    # A refused caller or target locks nothing. Then the member's account rows before the
-    # workspace, the order of every transaction that locks a person and a workspace: an
-    # acceptance or an address verified meanwhile is among what is read below, and the target is
-    # checked again under those locks.
-    authorize_workspace_admin(actor, tenant_id, platform=platform, lock=False)
-    _refuse_administrator(_membership(tenant_id, user_id).first())
+def remove_workspace_member(access: WorkspaceAccess, tenant_id: int, user_id: int) -> bool:
+    # Account before tenant; a refused caller or a non-member locks no account.
+    authorize(access, tenant_id, role=WorkspaceRole.ADMIN)
+    target = _membership(tenant_id, user_id).first()
+    _refuse_administrator(target)
+    if target is None and _absent_under_workspace_lock(access, tenant_id, user_id):
+        return False
     lock_account(user_id)
-    authorize_workspace_admin(actor, tenant_id, platform=platform)
+    actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
     membership = _membership(tenant_id, user_id).select_related("user").first()
     if membership is None:
         return False

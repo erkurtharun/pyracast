@@ -14,6 +14,7 @@ from django.http import Http404
 from django.test import Client
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Tenant
 from pyracast.forecasts.validation import validate_binding
 from pyracast.method_forecasts.capacity_save import save_capacity
@@ -132,7 +133,7 @@ def test_preapproval_edit_lists_later_rows_and_marks_a_duplicate_day_on_the_fiel
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     system = make_system()
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
@@ -140,7 +141,7 @@ def test_preapproval_edit_lists_later_rows_and_marks_a_duplicate_day_on_the_fiel
     )
     planned = NOW.date() + timedelta(days=1)
     save_capacity(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -290,7 +291,7 @@ def test_fixed_panels_show_forecast_availability_before_approval(with_site: bool
     if not with_site:
         system.binding.delete()
     create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(production_start=plant_today(), name="Fixed plant", mounting_type="fixed"),
@@ -332,7 +333,7 @@ def test_approved_plants_explain_why_forecasts_are_unavailable(
 ) -> None:
     system = make_system(approved=True)
     create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(
@@ -403,7 +404,7 @@ def test_location_requests_follow_the_plant_section_and_show_coordinates_only() 
     system, _ = console_plant()
     client, _ = verified_admin()
     request_location_change(
-        system.member,
+        Member(system.member),
         system.region.pk,
         system.tenant.pk,
         expected_revision=system.region.revision,
@@ -651,7 +652,7 @@ def test_a_second_plant_at_the_same_location_is_refused_in_the_form() -> None:
 def console_plant(*, approved: bool = True) -> tuple[System, Plant]:
     system = make_system(approved=approved)
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
@@ -675,7 +676,7 @@ def details(client: Client, region: Region, **changes: str) -> dict[str, str]:
 def test_details_shown_at_full_precision_are_saved_back_without_a_new_revision() -> None:
     system = make_system()
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(
@@ -796,7 +797,7 @@ def test_a_location_correction_returns_the_plant_to_review_with_both_audit_event
 def test_a_waiting_location_request_blocks_a_correction_and_is_linked() -> None:
     system, _ = console_plant(approved=False)
     request_location_change(
-        system.member,
+        Member(system.member),
         system.region.pk,
         system.tenant.pk,
         expected_revision=system.region.revision,
@@ -853,7 +854,7 @@ def test_a_stale_details_page_asks_for_a_reload_and_a_plant_in_review_updates_it
 ):
     system = make_system()
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
@@ -966,7 +967,7 @@ def test_a_details_page_saved_after_its_workspace_was_removed_answers_not_found(
 def test_a_details_page_opened_before_an_approval_cannot_save_onto_the_console_plant() -> None:
     system = make_system()
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
@@ -987,7 +988,7 @@ def test_a_details_page_opened_before_an_approval_cannot_save_onto_the_console_p
 def test_a_details_save_that_finds_the_plant_approved_under_its_lock_answers_not_found() -> None:
     system = make_system()
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),

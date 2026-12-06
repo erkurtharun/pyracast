@@ -4,6 +4,7 @@ import pytest
 from django.test import Client
 
 from pyracast import trash
+from pyracast.accounts.authorization import Member
 from tests.support.plant_operations import make_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -33,5 +34,5 @@ def test_a_trashed_site_leaves_the_site_list(monkeypatch: pytest.MonkeyPatch) ->
     system, _ = make_plant(monkeypatch)
     client = Client()
     client.force_login(system.member)
-    trash.trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash.trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     assert _get(client, f"/api/tenants/{system.tenant.pk}/sites/")["results"] == []

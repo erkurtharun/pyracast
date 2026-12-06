@@ -12,6 +12,7 @@ from django.db import close_old_connections, connection
 from django.test import Client
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.errors import DomainError
 from pyracast.forecasts.history import HISTORY_SELECTION_POLICY
@@ -55,7 +56,9 @@ def test_older_policy_ready_candidate_cannot_be_activated(
     run.result["policy_version"] = policy
     run.save(update_fields=("result",))
     with pytest.raises(DomainError) as refusal:
-        activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk)
+        activate_calibration(
+            Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, run.pk
+        )
     assert refusal.value.code == "calibration_not_activatable"
     assert not CalibrationActivation.objects.exists()
 
@@ -65,9 +68,11 @@ def test_ready_candidate_cannot_replace_a_changed_incumbent(
 ) -> None:
     system, plant = make_plant(monkeypatch)
     run = ready_run(system, plant)
-    reset = reset_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk)
+    reset = reset_calibration(Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk)
     with pytest.raises(DomainError) as refusal:
-        activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk)
+        activate_calibration(
+            Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, run.pk
+        )
     assert (refusal.value.code, refusal.value.messages) == (
         "incumbent_changed",
         [
@@ -82,7 +87,7 @@ def test_manual_request_pins_current_activation(monkeypatch: pytest.MonkeyPatch)
     system, plant = make_plant(monkeypatch)
     incumbent = ready_run(system, plant)
     activation = activate_calibration(
-        system.admin, system.tenant.pk, system.region.pk, plant.pk, incumbent.pk
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, incumbent.pk
     )
     run = request_run(system, plant)
     assert run.comparison_activation_id == activation.pk
@@ -102,7 +107,7 @@ def test_concurrent_candidates_cannot_both_replace_the_same_incumbent(
             barrier.wait(timeout=10)
             try:
                 return activate_calibration(
-                    system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk
+                    Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, run.pk
                 ).pk
             except ValidationError:
                 return None
@@ -135,7 +140,9 @@ def test_forecast_calibration_cannot_be_newly_activated(
     run.dataset_manifest = manifest
     run.save(update_fields=("dataset_manifest",))
     with pytest.raises(DomainError) as refusal:
-        activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk)
+        activate_calibration(
+            Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, run.pk
+        )
     assert (refusal.value.code, refusal.value.messages) == (
         "calibration_not_activatable",
         ["Only a calculated calibration that was checked on test days can be used."],
@@ -149,20 +156,23 @@ def test_configuration_revision_and_activation_history(monkeypatch: pytest.Monke
     first = PlantConfiguration.objects.get(pk=plant.current_configuration_id)
     run = ready_run(system, plant)
     activation = activate_calibration(
-        system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, run.pk
     )
     assert (
-        activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk).pk
+        activate_calibration(
+            Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, run.pk
+        ).pk
         == activation.pk
     )
-    reset = reset_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk)
+    reset = reset_calibration(Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk)
     assert reset.calibration_id is None
     assert (
-        reset_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk).pk == reset.pk
+        reset_calibration(Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk).pk
+        == reset.pk
     )
     pending = request_run(system, plant)
     revised = revise_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -208,7 +218,7 @@ def test_invalid_configuration_is_atomic(
     values.update(arguments)
     with pytest.raises(ValidationError):
         create_plant(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             PlantParameters(**values),
@@ -216,7 +226,11 @@ def test_invalid_configuration_is_atomic(
         )
     with pytest.raises(ValidationError):
         revise_plant(
-            system.member, system.tenant.pk, system.region.pk, plant.pk, PlantParameters(**values)
+            Member(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            plant.pk,
+            PlantParameters(**values),
         )
     assert Plant.objects.count() == PlantConfiguration.objects.count() == 1
 
@@ -230,7 +244,7 @@ def test_declaration_revisions_keep_the_previously_saved_values(
     assert (initial.mounting_type, initial.eic) == ("fixed", "")
     start = initial.production_start - timedelta(days=1)
     fixed = revise_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -245,7 +259,7 @@ def test_declaration_revisions_keep_the_previously_saved_values(
         "48W0000000001234",
     )
     tracking = revise_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -276,7 +290,7 @@ def test_tenant_and_binding_boundaries(monkeypatch: pytest.MonkeyPatch) -> None:
     Membership.objects.create(user=stranger, tenant=other, role=WorkspaceRole.ADMIN)
     with pytest.raises(PermissionDenied):
         create_plant(
-            stranger,
+            Member(stranger),
             system.tenant.pk,
             system.region.pk,
             PlantParameters(production_start=plant_today(), mounting_type="fixed", name="X"),
@@ -284,7 +298,7 @@ def test_tenant_and_binding_boundaries(monkeypatch: pytest.MonkeyPatch) -> None:
         )
     with pytest.raises(Region.DoesNotExist):
         revise_plant(
-            stranger,
+            Member(stranger),
             other.pk,
             system.region.pk,
             plant.pk,
@@ -295,7 +309,7 @@ def test_tenant_and_binding_boundaries(monkeypatch: pytest.MonkeyPatch) -> None:
     Region.objects.filter(pk=system.region.pk).update(status="suspended")
     with pytest.raises(ValidationError):
         create_plant(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             PlantParameters(production_start=plant_today(), mounting_type="fixed", name="X"),
@@ -306,7 +320,7 @@ def test_tenant_and_binding_boundaries(monkeypatch: pytest.MonkeyPatch) -> None:
     Region.objects.filter(pk=system.region.pk).update(approved_binding=None)
     with pytest.raises(ValidationError):
         create_plant(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             PlantParameters(production_start=plant_today(), mounting_type="fixed", name="X"),
@@ -324,11 +338,11 @@ def test_observation_replay_units_zero_and_atomic_overlap(monkeypatch: pytest.Mo
         configuration_id=plant.current_configuration_id, unit="kWh", observations=[item]
     )
     first = import_observations(
-        system.member, system.tenant.pk, system.region.pk, plant.pk, **arguments
+        Member(system.member), system.tenant.pk, system.region.pk, plant.pk, **arguments
     )
     stamp = ProductionObservation.objects.get().created_at
     replay = import_observations(
-        system.member, system.tenant.pk, system.region.pk, plant.pk, **arguments
+        Member(system.member), system.tenant.pk, system.region.pk, plant.pk, **arguments
     )
     assert first["created"] == replay["existing"] == 1
     assert ProductionObservation.objects.get().created_at == stamp
@@ -336,7 +350,7 @@ def test_observation_replay_units_zero_and_atomic_overlap(monkeypatch: pytest.Mo
     conflict = ObservationInput(start + timedelta(minutes=30), start + timedelta(minutes=60), 1)
     with pytest.raises(ValidationError):
         import_observations(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             plant.pk,
@@ -346,7 +360,7 @@ def test_observation_replay_units_zero_and_atomic_overlap(monkeypatch: pytest.Mo
         )
     assert ProductionObservation.objects.count() == 1
     import_observations(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -365,7 +379,7 @@ def test_new_configuration_accepts_old_meter_history_and_future_batch_rolls_back
     start = NOW - timedelta(days=7)
     history_day = start.astimezone(ZoneInfo(system.binding.timezone)).date()
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(production_start=history_day, mounting_type="fixed", name="New"),
@@ -379,7 +393,7 @@ def test_new_configuration_accepts_old_meter_history_and_future_batch_rolls_back
     future = ObservationInput(NOW, NOW + timedelta(hours=1), 26)
     with pytest.raises(ValidationError, match="already ended"):
         import_observations(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             plant.pk,
@@ -390,7 +404,7 @@ def test_new_configuration_accepts_old_meter_history_and_future_batch_rolls_back
     assert not ProductionObservation.objects.exists()
     assert not PlantEvent.objects.filter(action="observations_imported").exists()
     result = import_observations(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -454,7 +468,7 @@ def test_invalid_observations(monkeypatch: pytest.MonkeyPatch, case: str) -> Non
         records *= 2001
     with pytest.raises(ValidationError):
         import_observations(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             plant.pk,
@@ -478,7 +492,7 @@ def test_calibration_request_bounds_dedup_and_validation(monkeypatch: pytest.Mon
     ]:
         with pytest.raises(ValidationError):
             request_calibration(
-                system.admin,
+                Platform(system.admin),
                 system.tenant.pk,
                 system.region.pk,
                 plant.pk,
@@ -487,7 +501,9 @@ def test_calibration_request_bounds_dedup_and_validation(monkeypatch: pytest.Mon
                 end_date=end,
             )
     with pytest.raises(ValidationError):
-        activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk)
+        activate_calibration(
+            Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, run.pk
+        )
 
 
 def test_concurrent_observation_replay_is_one_row(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -502,7 +518,7 @@ def test_concurrent_observation_replay_is_one_row(monkeypatch: pytest.MonkeyPatc
         try:
             barrier.wait(timeout=10)
             return import_observations(
-                system.member,
+                Member(system.member),
                 system.tenant.pk,
                 system.region.pk,
                 plant.pk,
@@ -530,13 +546,13 @@ def test_configless_plant_cannot_activate_and_historical_imports_keep_revision(
     )
     unfinished = Plant.objects.create(region=other_region, name="Unfinished")
     with raises_code("configuration_unavailable"):
-        reset_calibration(system.admin, system.tenant.pk, other_region.pk, unfinished.pk)
+        reset_calibration(Platform(system.admin), system.tenant.pk, other_region.pk, unfinished.pk)
     old_id = plant.current_configuration_id
     assert old_id is not None
     observation = ObservationInput(NOW - timedelta(days=1), NOW - timedelta(hours=23), 0)
     saved_actuals(system, (NOW - timedelta(days=1)).date())
     import_observations(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -545,7 +561,7 @@ def test_configless_plant_cannot_activate_and_historical_imports_keep_revision(
         observations=[observation],
     )
     revised = revise_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -557,7 +573,7 @@ def test_configless_plant_cannot_activate_and_historical_imports_keep_revision(
         ),
     )
     import_observations(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -571,7 +587,7 @@ def test_configless_plant_cannot_activate_and_historical_imports_keep_revision(
     assert revised.current_configuration_id is not None
     with pytest.raises(ValidationError, match="overlap in time"):
         import_observations(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             plant.pk,
@@ -618,7 +634,7 @@ def test_identical_save_keeps_configuration_calibration_and_jobs(
     jobs = EpiasCollectionJob.objects.count()
     events = PlantEvent.objects.count()
     saved = revise_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -644,7 +660,7 @@ def test_rename_only_updates_plant_and_region_names(monkeypatch: pytest.MonkeyPa
     system, plant = make_plant(monkeypatch)
     configuration_id = plant.current_configuration_id
     renamed = revise_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -738,12 +754,20 @@ def test_a_change_of_any_saved_configuration_field_creates_a_revision(
         "mounting_type": "fixed",
     }
     base = revise_plant(
-        system.member, system.tenant.pk, system.region.pk, plant.pk, PlantParameters(**submission)
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        PlantParameters(**submission),
     )
     assert base.current_configuration is not None
     submission.update(CONFIGURATION_FIELD_CHANGES[field](system, base))
     revised = revise_plant(
-        system.member, system.tenant.pk, system.region.pk, plant.pk, PlantParameters(**submission)
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        PlantParameters(**submission),
     )
     configuration = revised.current_configuration
     assert configuration is not None
@@ -759,7 +783,7 @@ def test_rename_to_the_region_name_leaves_the_region_unchanged(
 ) -> None:
     system, plant = make_plant(monkeypatch)
     renamed = revise_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -787,7 +811,7 @@ def pending_submission(system: System) -> tuple[Plant, dict[str, Any]]:
         "production_start": plant_today(),
     }
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(**submission),
@@ -808,7 +832,9 @@ def test_identical_pending_save_keeps_submission_attribution_and_events() -> Non
     plant, submission = pending_submission(system)
     other = second_workspace_admin(system)
     events = PlantEvent.objects.count()
-    revise_plant(other, system.tenant.pk, system.region.pk, plant.pk, PlantParameters(**submission))
+    revise_plant(
+        Member(other), system.tenant.pk, system.region.pk, plant.pk, PlantParameters(**submission)
+    )
     saved = PlantSubmission.objects.get(plant=plant)
     assert saved.submitted_by_id == system.member.pk
     assert PlantEvent.objects.count() == events
@@ -819,7 +845,7 @@ def test_rename_only_pending_save_renames_plant_and_region_without_resubmitting(
     plant, submission = pending_submission(system)
     other = second_workspace_admin(system)
     revise_plant(
-        other,
+        Member(other),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -848,7 +874,9 @@ def test_a_change_of_any_submitted_field_resubmits(field: str) -> None:
     plant, submission = pending_submission(system)
     other = second_workspace_admin(system)
     submission.update(CONFIGURATION_FIELD_CHANGES[field](system, plant))
-    revise_plant(other, system.tenant.pk, system.region.pk, plant.pk, PlantParameters(**submission))
+    revise_plant(
+        Member(other), system.tenant.pk, system.region.pk, plant.pk, PlantParameters(**submission)
+    )
     saved = PlantSubmission.objects.get(plant=plant)
     assert saved.submitted_by_id == other.pk
     assert PlantEvent.objects.filter(action="submission_saved", actor=other).count() == 1

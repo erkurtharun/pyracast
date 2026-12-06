@@ -3,10 +3,11 @@ from html.parser import HTMLParser
 
 from django.urls import reverse
 
+from pyracast.accounts.authorization import Member
 from pyracast.connections.secrets import encrypt_secret
 from pyracast.plants.approval import ReviewSnapshot, declaration_fingerprint
 from pyracast.plants.capacity import Values, declare_capacity
-from pyracast.plants.models import Plant, PlantSubmission
+from pyracast.plants.models import CapacityOrigin, Plant, PlantSubmission
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import Region
@@ -162,7 +163,14 @@ def submitted_plant(system: System) -> Plant:
         submitted_by=system.member,
         inverter_capacity_mw=4,
     )
-    declare_capacity(system.member, plant, system.region, Values(3.8, 4.2), start, platform=False)
+    declare_capacity(
+        system.member,
+        plant,
+        system.region,
+        Values(3.8, 4.2),
+        start,
+        origin=CapacityOrigin.WORKSPACE,
+    )
     return plant
 
 
@@ -170,7 +178,7 @@ def plant_without_declaration(system: System, region: Region, name: str) -> Plan
     """Damage, not a product state: a plant is created with its declaration and capacity list
     in one transaction, and only the purge removes a declaration."""
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         region.pk,
         PlantParameters(production_start=plant_today(), mounting_type="fixed", name=name),

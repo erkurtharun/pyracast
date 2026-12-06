@@ -8,6 +8,7 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.invitations import (
     accept_workspace_invitation,
     invitation_digest,
@@ -59,9 +60,9 @@ def test_revoking_an_invitation_records_the_revocation_and_keeps_the_deadline(
     workspace: tuple[Tenant, User],
 ) -> None:
     tenant, administrator = workspace
-    invitation = invite_workspace_member(administrator, tenant.pk, "guest@example.com")
+    invitation = invite_workspace_member(Member(administrator), tenant.pk, "guest@example.com")
 
-    revoke_workspace_invitation(administrator, tenant.pk, invitation.pk)
+    revoke_workspace_invitation(Member(administrator), tenant.pk, invitation.pk)
 
     deadline = invitation.expires_at
     invitation.refresh_from_db()
@@ -74,13 +75,13 @@ def test_inviting_an_address_again_revokes_its_earlier_invitation_even_after_it_
     workspace: tuple[Tenant, User],
 ) -> None:
     tenant, administrator = workspace
-    earlier = invite_workspace_member(administrator, tenant.pk, "guest@example.com")
+    earlier = invite_workspace_member(Member(administrator), tenant.pk, "guest@example.com")
     deadline = timezone.now() - timedelta(days=1)
     WorkspaceInvitation.objects.filter(pk=earlier.pk).update(
         created_at=deadline - timedelta(days=7), expires_at=deadline
     )
 
-    later = invite_workspace_member(administrator, tenant.pk, "guest@example.com")
+    later = invite_workspace_member(Member(administrator), tenant.pk, "guest@example.com")
 
     earlier.refresh_from_db()
     assert earlier.revoked_at is not None
@@ -92,10 +93,10 @@ def test_an_administrator_invitation_revokes_the_open_administrator_invitation()
     tenant = Tenant.objects.create(name="Unadministered workspace")
     platform = User.objects.create_superuser(username="platform", email="platform@example.com")
     first = invite_workspace_member(
-        platform, tenant.pk, "first@example.com", role=WorkspaceRole.ADMIN, platform=True
+        Platform(platform), tenant.pk, "first@example.com", role=WorkspaceRole.ADMIN
     )
     second = invite_workspace_member(
-        platform, tenant.pk, "second@example.com", role=WorkspaceRole.ADMIN, platform=True
+        Platform(platform), tenant.pk, "second@example.com", role=WorkspaceRole.ADMIN
     )
 
     first.refresh_from_db()
@@ -107,14 +108,14 @@ def test_an_accepted_invitation_is_never_marked_revoked(
     workspace: tuple[Tenant, User],
 ) -> None:
     tenant, administrator = workspace
-    invite_workspace_member(administrator, tenant.pk, "guest@example.com")
+    invite_workspace_member(Member(administrator), tenant.pk, "guest@example.com")
     guest = User.objects.create_user(username="guest", email="guest@example.com")
     EmailAddress.objects.create(user=guest, email=guest.email, verified=True)
     accept_workspace_invitation(guest, invitation_token())
     invitation = WorkspaceInvitation.objects.get()
 
     with pytest.raises(ValidationError, match="already accepted"):
-        revoke_workspace_invitation(administrator, tenant.pk, invitation.pk)
+        revoke_workspace_invitation(Member(administrator), tenant.pk, invitation.pk)
 
     invitation.refresh_from_db()
     assert invitation.accepted_at is not None
@@ -130,7 +131,7 @@ def test_removing_a_member_revokes_the_open_invitations_of_the_member_addresses(
     invitation = stored_invitation(tenant, administrator, viewer.email)
     other = stored_invitation(tenant, administrator, "other@example.com")
 
-    remove_workspace_member(administrator, tenant.pk, viewer.pk)
+    remove_workspace_member(Member(administrator), tenant.pk, viewer.pk)
 
     invitation.refresh_from_db()
     other.refresh_from_db()

@@ -2,6 +2,7 @@ from datetime import date, timedelta
 
 from django.db import transaction
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Tenant
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.automation import promote_automatic_calibration
@@ -84,7 +85,7 @@ def import_fit_history(system: System, plant: Plant) -> None:
             start += timedelta(hours=1)
     assert plant.current_configuration_id is not None
     import_observations(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,

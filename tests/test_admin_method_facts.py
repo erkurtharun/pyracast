@@ -7,6 +7,7 @@ from django.core.management import CommandError, call_command
 from django.test import Client
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.errors import DomainError, ErrorCode, ForbiddenError
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.plants.approval import approve_region
@@ -40,7 +41,7 @@ def approved_plant(
 ) -> tuple[System, Plant]:
     system = make_system(approved=True)
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(
@@ -67,7 +68,7 @@ def facts(plant: Plant, actor: User, revision: int = 1) -> PlantMethodFacts:
 
 def move(system: System, *, reapprove: bool = True) -> None:
     change = request_location_change(
-        system.member,
+        Member(system.member),
         system.region.pk,
         system.tenant.pk,
         expected_revision=system.region.revision,
@@ -329,7 +330,7 @@ def test_a_forecast_details_save_asks_for_reload_after_settings_switch_to_fixed_
     path = f"/admin/plants/{system.region.pk}/"
     opened = shown_fields(client, path) | save_values()
     revise_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
