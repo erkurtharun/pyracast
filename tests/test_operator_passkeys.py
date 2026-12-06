@@ -17,7 +17,7 @@ from django.test import Client, RequestFactory
 from django.urls import reverse
 from fido2.webauthn import AuthenticatorData
 
-from pyracast.accounts import passkey_views, security
+from pyracast.accounts import passkey_ceremony, security
 from pyracast.accounts.adapters import AccountAdapter
 from pyracast.accounts.models import (
     Membership,
@@ -182,7 +182,7 @@ def test_a_passkey_challenge_cannot_be_reused_or_answered_after_removal(
     client, user, factor, device = passkey_operator()
     now = time.time()
     clock = SimpleNamespace(time=lambda: now)
-    monkeypatch.setattr(passkey_views, "time", clock)
+    monkeypatch.setattr(passkey_ceremony, "time", clock)
     options = requested(client, CONFIRM)
     answer = {"credential": device.assertion(options)}
     expected = 409
@@ -427,7 +427,7 @@ def test_refused_passkey_registration_keeps_the_bridge(
     client, user, _, _ = bridge()
     now = time.time()
     clock = SimpleNamespace(time=lambda: now)
-    monkeypatch.setattr(passkey_views, "time", clock)
+    monkeypatch.setattr(passkey_ceremony, "time", clock)
     options = options_in(client.get(NEW))
     flags = UP if refusal == "no-user-verification" else UP | AuthenticatorData.FLAG.UV
     if refusal == "expired":
@@ -452,7 +452,7 @@ def test_refused_verifying_use_keeps_the_bridge(
     device = PasskeyDevice()
     now = time.time()
     clock = SimpleNamespace(time=lambda: now)
-    monkeypatch.setattr(passkey_views, "time", clock)
+    monkeypatch.setattr(passkey_ceremony, "time", clock)
     options = staged_options(client, device)
     flags = UP if refusal == "no-user-verification" else UP | AuthenticatorData.FLAG.UV
     answer = (PasskeyDevice() if refusal == "another-key" else device).assertion(

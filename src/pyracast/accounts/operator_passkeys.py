@@ -18,7 +18,7 @@ from pyracast.accounts.adapters import acting_on_judged_confirmation
 from pyracast.accounts.audit import SecurityEvent, record_security_event
 from pyracast.accounts.authorization import is_platform_admin
 from pyracast.accounts.models import OutboundMailKind
-from pyracast.accounts.passkey_views import bind_ceremony, invalid_passkey
+from pyracast.accounts.passkey_ceremony import bind_ceremony, invalid_passkey
 from pyracast.accounts.processes import credential_write, end_confirmations
 from pyracast.accounts.security import CONFIRMATION, has_mfa_evidence, latest_passkey_confirmation
 from pyracast.accounts.sessions import revoke_other_sessions

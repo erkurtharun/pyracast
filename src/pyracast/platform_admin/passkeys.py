@@ -21,10 +21,10 @@ from pyracast.accounts.operator_passkeys import (
     remove_passkey,
     stage_passkey,
 )
+from pyracast.accounts.passkey_ceremony import consume_ceremony
 from pyracast.accounts.passkey_views import (
     EnrollPasskeyInput,
     PasskeyInput,
-    consume_ceremony,
     record_passkey_failure,
     replaced_assertion,
 )
