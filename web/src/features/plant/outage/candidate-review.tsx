@@ -57,6 +57,11 @@ function sendDecision(scope: PlantScope, candidate: Candidate, change: Change) {
     }
 }
 
+// Not found means a candidate no longer listed or a cancelled outage; reloading both tells which.
+function notFound(error: unknown) {
+    return error instanceof ApiError && error.code === "not_found";
+}
+
 function currentCandidate(error: unknown, id: number): Candidate | null {
     if (
         !(error instanceof ApiError) ||
@@ -189,7 +194,7 @@ export function CandidateReview({
             setBusy(false);
             const current = currentCandidate(error, candidate.id);
             if (current) onCurrent(current);
-            if (current || error instanceof UnconfirmedError)
+            if (current || notFound(error) || error instanceof UnconfirmedError)
                 void onReload().catch(() => {});
             throw error;
         }

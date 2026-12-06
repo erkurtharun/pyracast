@@ -1,5 +1,3 @@
-from datetime import date
-
 from django.core.exceptions import ValidationError
 from django.core.management import BaseCommand, CommandError, CommandParser
 from django.utils import timezone
@@ -10,19 +8,19 @@ from pyracast.plants.models import Plant
 
 
 class Command(BaseCommand):
-    help = "Queue outage detection again after a correction to one plant's historical evidence."
+    help = "Check one plant's outage history again from its first day after a correction."
 
     def add_arguments(self, parser: CommandParser) -> None:
         parser.add_argument("--username", required=True)
         parser.add_argument("--plant-id", type=int, required=True)
-        parser.add_argument("--from-day", type=date.fromisoformat, required=True)
+        parser.add_argument("--reason", required=True)
 
     def handle(
-        self, *args: object, username: str, plant_id: int, from_day: date, **options: object
+        self, *args: object, username: str, plant_id: int, reason: str, **options: object
     ) -> None:
         actor = operator(username)
         try:
-            first = request_outage_rescan(actor, plant_id, from_day=from_day, now=timezone.now())
+            first = request_outage_rescan(actor, plant_id, reason=reason, now=timezone.now())
         except Plant.DoesNotExist as error:
             raise CommandError("No active approved plant matches that ID.") from error
         except ValidationError as error:

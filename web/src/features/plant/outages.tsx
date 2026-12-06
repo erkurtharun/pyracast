@@ -323,6 +323,7 @@ export function Outages({
                 reviewId={reviewId}
                 onReview={setReviewId}
                 onChanged={onChanged}
+                onOutagesReload={resource.reload}
             />
             <Resource resource={resource} loading={t("loadingOutages")}>
                 {(list) => {

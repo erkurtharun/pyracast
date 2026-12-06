@@ -193,7 +193,7 @@ def restart(
         assert response.status_code == 200, response.content
     elif kind == "rescan":
         request_outage_rescan(
-            site.system.admin, site.plant.pk, from_day=history_limit(site, now=now), now=now
+            site.system.admin, site.plant.pk, reason="Corrected meter readings", now=now
         )
     else:
         assert kind == "reference"
