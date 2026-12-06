@@ -190,6 +190,9 @@ test("customer recovery codes request a fresh authenticator confirmation", async
             }),
     );
     await page.goto("/app/account/");
+    await expect(
+        page.getByRole("heading", { name: "Account", exact: true }),
+    ).toBeVisible();
     await page.getByRole("button", { name: "Generate recovery codes" }).click();
     await page.getByRole("button", { name: "Replace codes" }).click();
     await expect(

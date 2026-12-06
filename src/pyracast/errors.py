@@ -63,6 +63,7 @@ class ErrorCode(models.TextChoices):
     INCIDENT_CAPACITY_EXCEEDED = "incident_capacity_exceeded"
     PRODUCTION_IMPLAUSIBLE = "production_implausible"
     INVITATION_UNAVAILABLE = "invitation_unavailable"
+    PLATFORM_ACCOUNT_CANNOT_JOIN = "platform_account_cannot_join"
     INVITATION_MEMBER_EXISTS = "invitation_member_exists"
     WORKSPACE_ADMIN_NOT_REMOVABLE = "workspace_admin_not_removable"
     MEMBER_UNAVAILABLE = "member_unavailable"
@@ -194,6 +195,9 @@ MESSAGES: Mapping[ErrorCode, StrPromise] = {
     ),
     ErrorCode.INVITATION_UNAVAILABLE: _(
         "This invitation is no longer valid. Ask the workspace administrator for a new one."
+    ),
+    ErrorCode.PLATFORM_ACCOUNT_CANNOT_JOIN: _(
+        "Platform administrator accounts cannot join a workspace."
     ),
     ErrorCode.INVITATION_MEMBER_EXISTS: _("This account already belongs to the workspace."),
     ErrorCode.WORKSPACE_ADMIN_NOT_REMOVABLE: _("The workspace administrator cannot be removed."),

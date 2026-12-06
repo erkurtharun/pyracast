@@ -56,7 +56,6 @@
         <ul>
           <li><a href="{% url 'admin:workspace_passkeys' %}"{% if workspace_section == "passkeys" %} aria-current="page"{% endif %}>{% translate "Passkeys" %}</a></li>
           <li><a href="/app/account/">{% translate "Account security" %}</a></li>
-          <li><a href="/app/w/">{% translate "Pyracast app" %}</a></li>
         </ul>
 
         <form method="post" action="{% url 'admin:logout' %}">
@@ -83,7 +82,6 @@
             <ul>
               <li><a href="{% url 'admin:workspace_passkeys' %}"{% if workspace_section == "passkeys" %} aria-current="page"{% endif %}>{% translate "Passkeys" %}</a></li>
               <li><a href="/app/account/">{% translate "Account security" %}</a></li>
-              <li><a href="/app/w/">{% translate "Pyracast app" %}</a></li>
             </ul>
 
             <form method="post" action="{% url 'admin:logout' %}">

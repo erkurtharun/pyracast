@@ -506,7 +506,7 @@ test("a platform administrator sees required MFA without customer enrollment or 
     page,
 }) => {
     const state = await mockTwoFactor(page, { enabled: true, admin: true });
-    await openSettings(page);
+    await page.goto("/app/account/");
     await expect(
         page.getByText("Two-step verification is required for this account."),
     ).toBeVisible();

@@ -3,6 +3,7 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
+from django.contrib.auth.models import User
 from django.test import Client
 
 from pyracast.accounts.authorization import Member
@@ -93,7 +94,7 @@ def test_a_visit_sees_administrator_comparison_costs_and_a_viewer_does_not(
     read.meter(-1, energy_mwh=8, by_hour={13: 0})
     start = plan_day_start(read, -1)
     ProductionObservation.objects.filter(plant=read.plant, starts_at=start + 14 * HOUR).delete()
-    operator, user = verified_admin()
+    operator, _ = verified_admin()
     headers = visit_headers(operator, read)
     day = local_day(-1).isoformat()
     query = {"start_date": day, "end_date": day, "plan_source": "company", "plan_mode": "live"}
@@ -113,8 +114,11 @@ def test_a_visit_sees_administrator_comparison_costs_and_a_viewer_does_not(
     financial = administrator["plan_comparison"]["financial_scenario"]
     assert financial["status"] == "available"
     assert Decimal(financial["savings"]).is_finite()
-    Membership.objects.create(user=user, tenant=read.system.tenant, role=WorkspaceRole.VIEWER)
-    viewer = answer(operator, path, query, {})
+    member = User.objects.create_user(username="viewer")
+    Membership.objects.create(user=member, tenant=read.system.tenant, role=WorkspaceRole.VIEWER)
+    viewer_client = Client()
+    viewer_client.force_login(member)
+    viewer = answer(viewer_client, path, query, {})
     assert "source_version" not in viewer["days"][0]["plan_comparison"]
     assert "dispatch-sheet-1" not in str(viewer)
     assert viewer["plan_comparison"]["financial_scenario"] is None

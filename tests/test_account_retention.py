@@ -109,6 +109,7 @@ def signed_in_once(user: User) -> None:
 
 
 def staff(user: User) -> None:
+    without_workspace(user)
     User.objects.filter(pk=user.pk).update(is_staff=True)
 
 

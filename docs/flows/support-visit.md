@@ -62,10 +62,12 @@ confirmation is due, pressing **Start support visit** opens the passkey prompt a
 form after success. Closing the prompt preserves the reason and returns focus to the button.
 The entry rechecks the live passkey confirmation under the account locks. During the bootstrap
 bridge, the form sends the reason and authenticator code together and checks the code under the
-account locks. Reopening the same visit returns to its original deadline.
-An active membership uses its own role. A visit requires both headers, the original session,
-current platform authority and a matching workspace. The route table explicitly opens each visit
-read. Writes, downloads, saved-figure days and the standalone region plant list are closed.
+account locks. The visit opens in its own transaction. Reopening the same visit returns to its
+original deadline.
+A visit requires both headers, the original session, current platform authority and a matching
+workspace. The route table explicitly opens each visit read. Writes, downloads, saved-figure days
+and the standalone region plant list are closed. Without the visit header, tenant access requires
+an active membership.
 The bound document opens Plants, plant sections, Members, Inbox and Recycle bin. Account,
 foreign workspace paths and unknown paths return to Plants before their screens mount.
 A new document outside the visited workspace opens without the visit, and reopening the workspace's address resumes it.
@@ -78,8 +80,10 @@ A new document outside the visited workspace opens without the visit, and reopen
 - Closed routes answer `permission_denied`. Expired or mismatched visits answer `support_ended`.
   Before returning a read, the API locks the account and visit and checks the live authority.
 - A GET whose read record cannot be saved answers 500. Refused requests and HEAD write no read row.
-- Leave is idempotent. Replacement, sign-out, loss of authority, joining the workspace and expiry
-  end access. An expired visit records its deadline as the closing time.
+- Leave is idempotent. Replacement, sign-out, loss of authority and expiry end access. An expired
+  visit records its deadline as the closing time. A former operator who later joins can use their
+  member role without the visit header. The old visit header returns `support_ended` and closes a
+  still-live visit as `revoked`.
 
 ## Rules and invariants
 

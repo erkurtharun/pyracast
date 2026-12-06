@@ -22,10 +22,11 @@ reads need a sign-in or confirmation within one hour. Console changes need confi
 - `POST /admin/language/` - `access.language` (shell switcher; stores the account preference, returns to `next`).
 - `GET /admin/password_change/` - `RedirectView` to `/app/account/`.
 - SPA: `web/src/features/session/entry.tsx` `Entry` (at `/app/`, for `can_admin` it does `window.location.replace` to the checked `next` or `/admin/`) and the `Administration` link in `web/src/features/workspace/workspace-shell.tsx`.
-- Shell: `src/pyracast/regions/templates/admin/workspace/base.html`, `admin-workspace.css`, `admin-workspace.js`. The rail draws the brand kit's mark (decorative, fills from `.brand-mark-sun` and `.brand-mark-bar`) beside "Pyracast console", which also names the site header, site title, index title, page titles, eyebrow and the rail navigation; the rail link to `/app/w/` reads "Pyracast app". `admin-workspace.css` declares every console colour once in its one `:root` (the brand families under the web names and values, the `--teal-*` accent and `--success`, `--success-soft`, `--success-line` for positive badges, completed steps and default notices); rules and console templates write no colour literal.
+- Shell: `src/pyracast/regions/templates/admin/workspace/base.html`, `admin-workspace.css`, `admin-workspace.js`. The rail draws the brand kit's mark (decorative, fills from `.brand-mark-sun` and `.brand-mark-bar`) beside "Pyracast console", which also names the site header, site title, index title, page titles, eyebrow and the rail navigation. "Account security" opens `/app/account/`, which offers "Pyracast console" to return and uses the [platform account navigation rules](workspace-switching.md); "Passkeys" opens `/admin/passkeys/`. `admin-workspace.css` declares every console colour once in its one `:root` (the brand families under the web names and values, the `--teal-*` accent and `--success`, `--success-soft`, `--success-line` for positive badges, completed steps and default notices); rules and console templates write no colour literal.
 - The shell offers **Add a passkey** while the administrator is on the code bridge. Its static
   `admin-passkeys.js` uses the same-origin WebAuthn reauthentication endpoint and a CSRF
-  token from the form. `pyracast bootstrap_admin` creates the TOTP bridge.
+  token from the form.
+- Operator: `pyracast bootstrap_admin` creates the administrator and its TOTP bridge (`platform-admin-bootstrap`).
 
 ## Sequence
 

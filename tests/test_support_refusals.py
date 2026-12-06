@@ -20,7 +20,6 @@ from pyracast.accounts.models import (
     SupportClosing,
     Tenant,
     WorkspaceInvitation,
-    WorkspaceRole,
 )
 from pyracast.api.serializers import LocationChangeInput
 from pyracast.change_requests.models import ChangeRequest
@@ -302,7 +301,6 @@ def test_a_read_that_cannot_be_recorded_does_not_return_the_figures(
     [
         SupportClosing.LEFT,
         SupportClosing.EXPIRED,
-        SupportClosing.JOINED,
         SupportClosing.REVOKED,
     ],
 )
@@ -322,10 +320,6 @@ def test_a_visit_ending_after_the_view_cannot_release_the_read(
             support.close(visit, closing)
         elif closing == SupportClosing.EXPIRED:
             monkeypatch.setattr(timezone, "now", lambda: visit.ends_at)
-        elif closing == SupportClosing.JOINED:
-            Membership.objects.create(
-                user_id=visit.user_id, tenant=system.tenant, role=WorkspaceRole.VIEWER
-            )
         else:
             User.objects.filter(pk=visit.user_id).update(is_staff=False, is_superuser=False)
         return original(request)

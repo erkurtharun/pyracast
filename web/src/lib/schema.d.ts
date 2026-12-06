@@ -1362,6 +1362,7 @@ export interface components {
          *     * `incident_capacity_exceeded` - Incident Capacity Exceeded
          *     * `production_implausible` - Production Implausible
          *     * `invitation_unavailable` - Invitation Unavailable
+         *     * `platform_account_cannot_join` - Platform Account Cannot Join
          *     * `invitation_member_exists` - Invitation Member Exists
          *     * `workspace_admin_not_removable` - Workspace Admin Not Removable
          *     * `member_unavailable` - Member Unavailable
@@ -1451,6 +1452,7 @@ export interface components {
             | "incident_capacity_exceeded"
             | "production_implausible"
             | "invitation_unavailable"
+            | "platform_account_cannot_join"
             | "invitation_member_exists"
             | "workspace_admin_not_removable"
             | "member_unavailable"
@@ -3154,6 +3156,7 @@ export interface components {
             readonly has_usable_password: boolean;
             readonly can_admin: boolean;
             readonly mfa_required: boolean;
+            readonly is_platform_account: boolean;
             readonly language_preference: string | null;
         };
         /**

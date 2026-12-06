@@ -63,6 +63,7 @@ sequenceDiagram
 
 - No application authorization: the trust boundary is shell access to the host or container. There is no operator identity, password or step-up.
 - Bootstrap targets no account or an active account that is `is_staff` or `is_superuser` and has no authenticator of any type; it then sets both flags. The sign-in refusals use the same test (`authorization.requires_admin_mfa`). Console admission needs active staff and superuser plus MFA evidence (`has_platform_admin_session`).
+- Either platform flag bars workspace membership. PostgreSQL enforces the rule when membership or platform flags change. See [tenant authorization](tenant-authorization.md).
 - `AuthenticationBackend` and `SocialAccountAdapter.pre_social_login` refuse privileged
   accounts without TOTP or a passkey. `ManageTOTPView.handle` refuses both TOTP enrolment and
   removal for them, and `ManageRecoveryCodesView.handle` refuses recovery-code management.
