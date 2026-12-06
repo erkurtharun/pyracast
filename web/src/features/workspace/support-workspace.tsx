@@ -18,6 +18,7 @@ import {
     type Session,
     type SupportVisit,
 } from "@/lib/session-client";
+import { ConfirmAction } from "@/ui/action";
 import { Notice } from "@/ui/ui";
 import {
     StepUpPrompt,
@@ -26,27 +27,11 @@ import {
 } from "@/features/account/step-up";
 
 type Phase =
-    | { status: "looking" | "leaving" | "hidden" }
+    | { status: "looking" | "asking" | "leaving" | "hidden" }
     | { status: "leaveFailed"; message: string };
 
 const EDITING = "/api/session/support/editing/";
 const END = "/api/session/support/end/";
-
-async function switchEditing(editing: boolean) {
-    const sentAt = Date.now();
-    const session = await send<Session>({
-        method: "POST",
-        url: EDITING,
-        body: { editing },
-    });
-    if ((await adoptSession(session, sentAt)) === "superseded")
-        await loadSession();
-    forgetSupportRefusal();
-}
-
-function endVisit(keepalive = false) {
-    return send({ method: "POST", url: END, body: {}, keepalive });
-}
 
 // The switch answers allauth's step-up refusal when no passkey confirmed the operator lately.
 function asksForPasskey(error: unknown) {
@@ -57,6 +42,29 @@ function asksForPasskey(error: unknown) {
         error.body !== null &&
         "flows" in ((error.body as { data?: object }).data ?? {})
     );
+}
+
+async function switchEditing(editing: boolean) {
+    const sentAt = Date.now();
+    try {
+        const session = await send<Session>({
+            method: "POST",
+            url: EDITING,
+            body: { editing },
+        });
+        if ((await adoptSession(session, sentAt)) === "superseded")
+            await loadSession();
+    } catch (error) {
+        if (asksForPasskey(error)) throw error;
+        // An answer can be lost after the switch was made; the session tells which holds.
+        const read = await loadSession().catch(() => undefined);
+        if (read?.support?.editing !== editing) throw error;
+    }
+    forgetSupportRefusal();
+}
+
+function endVisit() {
+    return send({ method: "POST", url: END, body: {} });
 }
 
 function EditingSwitch({
@@ -97,14 +105,7 @@ function EditingSwitch({
             // Only a passkey turns editing on, so the prompt offers the passkey alone.
             if (next && asksForPasskey(error))
                 stepUp.ask("passkey", () => switchEditing(next));
-            else {
-                const failure = displayMessage(error, errors("network"));
-                // An answer can be lost after the switch was made; the session tells which holds.
-                const read = await loadSession().catch(() => undefined);
-                setMessage(
-                    read?.support?.editing === next ? undefined : failure,
-                );
-            }
+            else setMessage(displayMessage(error, errors("network")));
         } finally {
             setBusy(false);
         }
@@ -139,7 +140,7 @@ export function SupportWorkspace({
     const stepUp = useStepUp();
     const [message, setMessage] = useState<string>();
     const [phase, setPhase] = useState<Phase>({ status: "looking" });
-    const leavingAsked = useRef(false);
+    const leaveButton = useRef<HTMLButtonElement>(null);
     const consoleUrl = `/admin/workspaces/${visit.tenant_id}/`;
     const { session, supportEnd: end, supportRefusal } = useSessionState();
     const editing =
@@ -151,8 +152,6 @@ export function SupportWorkspace({
 
     useEffect(() => {
         function hide() {
-            // Leave with unsaved input let the browser ask; the operator chose to go.
-            if (leavingAsked.current) void endVisit(true).catch(() => {});
             flushSync(() => setPhase({ status: "hidden" }));
             client.clear();
         }
@@ -160,25 +159,12 @@ export function SupportWorkspace({
         return () => window.removeEventListener("pagehide", hide);
     }, [client]);
 
-    function leaveAfterQuestion() {
-        leavingAsked.current = true;
-        // Any further input means the operator stayed when the browser asked.
-        const stay = () => {
-            leavingAsked.current = false;
-        };
-        for (const kind of ["pointerdown", "keydown"])
-            document.addEventListener(kind, stay, {
-                once: true,
-                capture: true,
-            });
-        window.location.assign(consoleUrl);
+    function stay() {
+        flushSync(() => setPhase({ status: "looking" }));
+        leaveButton.current?.focus();
     }
 
     async function leave() {
-        if (unsavedWork()) {
-            leaveAfterQuestion();
-            return;
-        }
         flushSync(() => {
             setPhase({ status: "leaving" });
             leaveSupportVisit();
@@ -221,9 +207,14 @@ export function SupportWorkspace({
                         setMessage={setMessage}
                     />
                     <button
+                        ref={leaveButton}
                         type="button"
                         disabled={phase.status === "leaving"}
-                        onClick={() => void leave()}
+                        onClick={() =>
+                            unsavedWork()
+                                ? setPhase({ status: "asking" })
+                                : void leave()
+                        }
                     >
                         {t("leave")}
                     </button>
@@ -233,6 +224,21 @@ export function SupportWorkspace({
                         </p>
                     )}
                 </section>
+            )}
+            {!ended && phase.status === "asking" && (
+                <div className="support-confirmation">
+                    <ConfirmAction
+                        label={t("leaveQuestion")}
+                        cancel={t("stay")}
+                        confirm={t("leave")}
+                        confirming={t("leave")}
+                        pending={false}
+                        onCancel={stay}
+                        onConfirm={() => void leave()}
+                    >
+                        <p>{t("leaveQuestion")}</p>
+                    </ConfirmAction>
+                </div>
             )}
             {!ended && !hidden && stepUp.pending && (
                 <section className="support-confirmation">
@@ -254,7 +260,8 @@ export function SupportWorkspace({
                 <main id="main" tabIndex={-1}>
                     <Notice error>{phase.message}</Notice>
                 </main>
-            ) : end === undefined && phase.status === "looking" ? (
+            ) : end === undefined &&
+              (phase.status === "looking" || phase.status === "asking") ? (
                 children
             ) : null}
         </div>

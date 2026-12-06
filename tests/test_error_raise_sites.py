@@ -34,8 +34,7 @@ ALLAUTH_PROTOCOL = {
     "accounts/login_limits.py:check_second_factor",
     "accounts/social.py:SocialAccountAdapter.validate_disconnect",
     "accounts/step_up.py:step_up_required",
-    # The editing switch answers allauth's step-up refusal, which the app's prompt reads.
-    "api/session.py:SessionSupportEditingView.post",
+    "accounts/step_up.py:step_up_answer",
 }
 # The operator console is not the public API: its script-sent retry answer carries the message the
 # console page shows.

@@ -546,6 +546,8 @@
         "editing": "Düzenleme",
         "ends": "Bitiş {time}",
         "leave": "Ayrıl",
+        "leaveQuestion": "Kaydetmeden ayrılınsın mı?",
+        "stay": "Kal",
         "ended": "Destek ziyareti sona erdi.",
         "console": "Konsola dön"
     }

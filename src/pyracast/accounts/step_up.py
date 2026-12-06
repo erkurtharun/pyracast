@@ -7,6 +7,7 @@ from allauth.headless.internal.restkit.response import APIResponse
 from django.contrib.auth.models import User
 from django.http import HttpRequest, HttpResponseBase
 from django.utils.translation import gettext_lazy
+from rest_framework.response import Response
 
 from pyracast.accounts.security import CONFIRMATION, Factor, has_mfa_evidence, strongest_factor
 
@@ -57,6 +58,11 @@ def step_up_required(request: HttpRequest, factor: Factor | None = None) -> APIR
         meta=refusal["meta"],
         errors=refusal["errors"],
     )
+
+
+def step_up_answer(request: HttpRequest, factor: Factor | None = None) -> Response:
+    # For views outside allauth's flows, which lack the context allauth's own response needs.
+    return Response(step_up_refusal(request, factor), status=401)
 
 
 def require_recent_mfa(request: HttpRequest) -> APIResponse | None:

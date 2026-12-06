@@ -96,6 +96,12 @@ def close(
         )
 
 
+def close_if_expired(visit: SupportVisit, *, request: HttpRequest) -> None:
+    # Called after the request's transactions, so a write refused at the deadline still closes it.
+    if timezone.now() >= visit.ends_at:
+        close(visit, SupportClosing.EXPIRED, request=request)
+
+
 @transaction.atomic
 def open_visit(request: HttpRequest, tenant_id: int, reason: str) -> SupportVisit:
     actor = User.objects.select_for_update().filter(pk=cast(User, request.user).pk).first()

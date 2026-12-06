@@ -13,8 +13,6 @@ export type LaneRequest = {
     body?: unknown;
     untilSent?: AbortSignal;
     download?: { mime: string; language: string };
-    // Sent even when the document unloads right after.
-    keepalive?: boolean;
 };
 type Attachment = { blob: Blob; disposition: string | null };
 export type Exchange = { status: number; ok: boolean; data: unknown };
@@ -173,7 +171,7 @@ async function deliver(request: LaneRequest, tag: Tag): Promise<Exchange> {
     // A queued or refused attempt can be cancelled. A dispatched write still needs its answer.
     request.untilSent?.throwIfAborted();
     refuse(request, tag);
-    const { method, url, body, download, keepalive } = request;
+    const { method, url, body, download } = request;
     const t = browserErrors();
     // Every attempt passes here, a next page and a retry included; the server may hold the visit open again.
     // Thrown rather than answered, so this refusal never ends a visit that is being left.
@@ -188,7 +186,6 @@ async function deliver(request: LaneRequest, tag: Tag): Promise<Exchange> {
         method,
         credentials: "same-origin",
         cache: "no-store",
-        keepalive,
         // The API never redirects a request it understood, so a redirect answers nothing that was asked.
         redirect: "error",
         signal: AbortSignal.timeout(TIMEOUT_MS),

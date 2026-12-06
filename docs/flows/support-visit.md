@@ -95,9 +95,10 @@ The app shows the administrator's own shell and screens with a strip above them:
 the deadline, the Editing switch and Leave. It keeps no workspace data on the device and offers no
 Account, install or console link. A save refused because editing is off shows its message where it
 was made and beside the switch, moves focus to the switch and keeps the typed values. The strip
-turns amber while editing is on. A switch whose answer is lost reads the session to show the state
-the visit holds. Leave with unsaved input lets the browser ask first; staying keeps the input and
-the visit, and the visit ends as the page goes.
+turns amber while editing is on. A switch whose answer is lost, also the one sent after the passkey,
+reads the session to show the state the visit holds. Leave with unsaved input asks "Leave without
+saving?" first; Stay keeps the input and the visit; Leave ends the visit and opens the console only
+once the end is answered, and a failed end shows its message with Leave still available.
 
 The bound document opens every address under the visited workspace; an address the app does not
 know shows the usual not-found page. Account and foreign workspace paths return to Plants before
@@ -111,7 +112,9 @@ A new document outside the visited workspace opens without the visit, and reopen
   console workspace after confirmation. Invalid entry fields answer 400 on the workspace page.
 - A passkey entry without fresh confirmation answers 400 with the reason kept and no visit opened.
 - A change waiting for the visit's locks decides on what it finds once it holds them: a switch off
-  answers `support_read_only`; Leave, the deadline or lost rights answer `support_ended`.
+  answers `support_read_only`; Leave, the deadline or lost rights answer `support_ended`. A visit
+  request answered at or after the deadline closes the visit as expired once its own transactions
+  are over.
 - A GET whose read record cannot be saved answers 500. Refused requests and HEAD write no read row.
 - Leave is idempotent. Replacement, sign-out, loss of authority and expiry end access. An expired
   visit records its deadline as the closing time. The old visit header returns `support_ended`.

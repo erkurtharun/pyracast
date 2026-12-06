@@ -491,7 +491,7 @@ const parityScreens: ParityScreen[] = [
     {
         name: "Location",
         path: `${site}settings/?view=location`,
-        ready: () => locationNote,
+        ready: (language) => (language === "tr" ? /36,9°/ : /36\.9°/),
     },
     {
         name: "Forecast email",
@@ -530,7 +530,7 @@ async function openScreen(
     await page.goto(screen.path);
     await expect(
         page.locator("main").getByText(screen.ready(language)).first(),
-    ).toBeAttached();
+    ).toBeVisible();
 }
 
 async function administratorView(
@@ -1761,6 +1761,24 @@ test("a switch whose answer is lost shows the state the visit holds", async ({
     await expect(strip.getByRole("alert")).toHaveCount(0);
 });
 
+test("a switch sent after the passkey whose answer is lost shows the state the visit holds", async ({
+    page,
+}) => {
+    const { session, strip, toggle } = await editingVisit(page, "en");
+    await page.route("**/api/session/support/editing/", async (route) => {
+        if (!session.switches.length) return route.fallback();
+        session.setEditing(true);
+        await route.abort("connectionreset");
+    });
+    await page.goto(workspace);
+    await toggle.click();
+    await page
+        .getByRole("button", { name: enCore.Passkeys.verify, exact: true })
+        .click();
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+    await expect(strip.getByRole("alert")).toHaveCount(0);
+});
+
 async function unsavedSettings(page: Page) {
     const session = await visitPage(page);
     await serveWorkspaceScreens(page);
@@ -1769,54 +1787,74 @@ async function unsavedSettings(page: Page) {
         enWorkspace.PlantConfiguration.dcCapacityLabel,
     );
     await capacity.fill("12");
-    const leave = page.getByRole("button", { name: "Leave" });
-    const asked = (accept: boolean) =>
-        new Promise<string>((resolve) =>
-            page.once("dialog", (dialog) => {
-                resolve(dialog.type());
-                void (accept ? dialog.accept() : dialog.dismiss());
-            }),
-        );
-    return { session, capacity, leave, asked };
+    const strip = page.getByRole("region", { name: "Support visit" });
+    const question = page.getByRole("region", {
+        name: "Leave without saving?",
+    });
+    return {
+        session,
+        capacity,
+        leave: strip.getByRole("button", { name: "Leave" }),
+        question,
+        confirm: question.getByRole("button", { name: "Leave" }),
+        stay: question.getByRole("button", { name: "Stay" }),
+    };
 }
 
-test("Leave with unsaved input asks first and keeps the input when the operator stays", async ({
+test("Leave with unsaved input asks first and keeps the input and the visit when the operator stays", async ({
     page,
 }) => {
-    const { session, capacity, leave, asked } = await unsavedSettings(page);
-    const stayed = asked(false);
+    const { session, capacity, leave, question, stay } =
+        await unsavedSettings(page);
     await leave.click();
-    expect(await stayed).toBe("beforeunload");
+    await expect(stay).toBeFocused();
+    expect(await accessibilityViolations(page)).toEqual([]);
+    await stay.click();
+    await expect(question).toHaveCount(0);
+    await expect(leave).toBeFocused();
     await expect(capacity).toHaveValue("12");
-    await expect(page).toHaveURL(`${site}settings/`);
+    page.once("dialog", (dialog) => void dialog.accept());
+    await page.reload();
+    await expect(page.getByText(plantName, { exact: true })).toBeVisible();
     expect(session.requests.map(({ path }) => path)).not.toContain(leavePath);
-
-    const left = asked(true);
-    void leave.click().catch(() => undefined);
-    expect(await left).toBe("beforeunload");
-    await expect(page).toHaveURL(consoleWorkspace);
 });
 
-test("the page going after the Leave question ends the visit", async ({
+test("Leave without saving opens the console only once the visit has ended", async ({
     page,
 }) => {
-    const { session, leave, asked } = await unsavedSettings(page);
-    await page.route(`**${leavePath}`, (route) =>
-        route.fulfill({ status: 204 }),
-    );
-    const stayed = asked(false);
+    const { session, leave, confirm } = await unsavedSettings(page);
+    let respond: () => void = () => {};
+    const blocked = new Promise<void>((resolve) => {
+        respond = resolve;
+    });
+    await page.route(`**${leavePath}`, async (route) => {
+        await blocked;
+        await route.fulfill({ status: 204 });
+    });
     await leave.click();
-    expect(await stayed).toBe("beforeunload");
     const ended = page.waitForRequest(`**${leavePath}`);
-    await page.evaluate(() =>
-        window.dispatchEvent(
-            new PageTransitionEvent("pagehide", { persisted: false }),
-        ),
-    );
+    await confirm.click();
     const end = await ended;
     expect(end.method()).toBe("POST");
     expect(end.headers()["x-support-visit"]).toBe(String(support.visit_id));
     expect(end.headers()["x-session-tag"]).toBe(session.headers);
+    await expect(page).toHaveURL(`${site}settings/`);
+    respond();
+    await expect(page).toHaveURL(consoleWorkspace);
+});
+
+test("a failed end after Leave without saving shows its message and keeps Leave", async ({
+    page,
+}) => {
+    const { leave, confirm } = await unsavedSettings(page);
+    await page.route(`**${leavePath}`, (route) => route.abort("failed"));
+    await leave.click();
+    await confirm.click();
+    await expect(
+        page.getByText(enShell.Errors.network, { exact: true }),
+    ).toBeVisible();
+    await expect(leave).toBeEnabled();
+    await expect(page).toHaveURL(`${site}settings/`);
 });
 
 test("a forecast email save while editing is off keeps the typed time", async ({

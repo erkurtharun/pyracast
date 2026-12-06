@@ -24,7 +24,7 @@ from pyracast.accounts.models import Language, SupportClosing, SupportVisit
 from pyracast.accounts.security import Factor
 from pyracast.accounts.session_tag import session_tag
 from pyracast.accounts.sessions import absolute_end, idle_seconds
-from pyracast.accounts.step_up import step_up_refusal
+from pyracast.accounts.step_up import step_up_answer
 from pyracast.api.serializers import InputSerializer
 from pyracast.errors import ErrorCode, ForbiddenError
 
@@ -162,7 +162,7 @@ class SessionSupportEditingView(APIView):
             case support.Switch.NO_PASSKEY:
                 raise ForbiddenError(ErrorCode.PASSKEY_REQUIRED)
             case support.Switch.STALE_PROOF:
-                return Response(step_up_refusal(django_request, Factor.MFA), status=401)
+                return step_up_answer(django_request, Factor.MFA)
             case support.Switch.DONE:
                 return Response(session_output(request))
 

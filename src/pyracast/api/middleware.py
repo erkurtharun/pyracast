@@ -26,6 +26,8 @@ class PrivateAPIResponses:
         if not request.path.startswith("/api/"):
             return response
         access = getattr(request, "workspace_access", None)
+        if isinstance(access, Support):
+            support.close_if_expired(access.visit, request=request)
         if (
             request.method == "GET"
             and 200 <= response.status_code < 300

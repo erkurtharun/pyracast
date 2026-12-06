@@ -546,6 +546,8 @@
         "editing": "Editing",
         "ends": "Ends {time}",
         "leave": "Leave",
+        "leaveQuestion": "Leave without saving?",
+        "stay": "Stay",
         "ended": "Support visit ended.",
         "console": "Back to console"
     }

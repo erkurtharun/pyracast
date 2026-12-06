@@ -196,6 +196,8 @@ def test_a_write_waiting_for_the_workspace_past_the_visit_deadline_changes_nothi
     assert outcome(response) == ENDED
     assert not PlantIncident.objects.filter(title=RECORDED_OUTAGE).exists()
     assert not changes().objects.exists()
+    visit.refresh_from_db()
+    assert (visit.closing, visit.closed_at) == (SupportClosing.EXPIRED, visit.ends_at)
 
 
 def test_a_switch_waiting_for_the_account_judges_the_passkey_proof_once_it_holds_it(

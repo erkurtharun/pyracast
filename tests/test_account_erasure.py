@@ -1987,6 +1987,7 @@ def test_an_erased_platform_account_keeps_its_flags_grants_nothing_and_stays_sho
         Platform(operator), case.system.tenant.pk, production_request(case).pk, reason="Checked"
     )
     customer = User.objects.create_user(username="leaving-customer", email="leaving@example.com")
+    former_address = operator.email
 
     erase_account(operator.pk, execute=True)
     erase_account(customer.pk, execute=True)
@@ -2009,6 +2010,10 @@ def test_an_erased_platform_account_keeps_its_flags_grants_nothing_and_stays_sho
     assert console.get(reverse("admin:index")).status_code == 302
     with pytest.raises(IntegrityError, match="cannot hold a workspace membership"):
         Membership.objects.create(user=erased, tenant=case.system.tenant)
+    plan = io.StringIO()
+    call_command("bootstrap_admin", email=former_address, dry_run=True, stdout=plan)
+    assert f"create the platform administrator {former_address}" in plan.getvalue()
+    assert User.objects.get(pk=operator.pk).is_active is False
     left = User.objects.get(pk=customer.pk)
     assert (left.is_staff, left.is_superuser) == (False, False)
     viewer = signed_in(case.proposer)
