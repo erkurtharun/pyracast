@@ -25,7 +25,16 @@ from pyracast.plants.models import MeasurementBasis, ProductionObservation
 from pyracast.regions.models import Region
 from tests.support.domain import NOW
 from tests.support.method_issues import FACTS, enrol_capacity
-from tests.support.series_reads import SeriesReads, local_day, retrospective_plan_issue
+from tests.support.series_reads import (
+    HOUR,
+    SeriesReads,
+    company_plan,
+    local_day,
+    official_day,
+    official_mapping,
+    plan_day_start,
+    retrospective_plan_issue,
+)
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
 ZONE = ZoneInfo("Europe/Istanbul")
@@ -34,6 +43,83 @@ MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 def _rows(sheet: Worksheet) -> list[tuple[Any, ...]]:
     return list(sheet.values)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_first_kgup_and_company_keep_their_labels_values_and_access_in_comparison_exports(
+    series_reads: SeriesReads, language: str
+) -> None:
+    read = series_reads
+    target = local_day(-1)
+    read.issue(-1, issued_at=plan_day_start(read, -1) - 13 * HOUR, power_mw=9)
+    read.meter(-1, 8)
+    official_day(read, official_mapping(read, MeasurementBasis.NET_EXPORT), -1, energy={12: 12})
+    company_plan(read, -1, {12: 14}, priced=True)
+    viewer = User.objects.create_user("comparison-reader")
+    Membership.objects.create(tenant=read.system.tenant, user=viewer)
+    client = Client()
+    client.force_login(viewer)
+    headers = {"Accept-Language": language}
+    noon = datetime.combine(target, time(12))
+    dates = {"start_date": target.isoformat(), "end_date": target.isoformat()}
+
+    answer = client.get(read.path("performance"), dates, headers=headers)
+    assert answer.status_code == 200, answer.content
+    assert answer.json()["plan_comparison"]["source"] == "first_kgup"
+
+    for source, planned_mwh, title, heading in (
+        (
+            "first_kgup",
+            12,
+            "İlk KGÜP" if language == "tr" else "First KGÜP",
+            "İlk KGÜP (MWh)" if language == "tr" else "First KGÜP (MWh)",
+        ),
+        (
+            "company",
+            14,
+            "Bildirilen plan" if language == "tr" else "Submitted plan",
+            "Santral planı (MWh)" if language == "tr" else "Plant plan (MWh)",
+        ),
+    ):
+        query = dates | {"plan_mode": "live", "plan_source": source}
+        answer = client.get(read.path("performance"), query, headers=headers)
+        assert answer.status_code == 200, answer.content
+        comparison = answer.json()
+        [day] = comparison["days"]
+        assert comparison["plan_comparison"]["source"] == day["plan_comparison"]["source"] == source
+        [hour] = [
+            row
+            for row in day["plan_comparison"]["hours"]
+            if datetime.fromisoformat(row["start"]).astimezone(ZONE).hour == noon.hour
+        ]
+        assert (
+            hour["planned_energy_mwh"],
+            hour["actual_energy_mwh"],
+            hour["forecast_energy_mwh"],
+        ) == (
+            planned_mwh,
+            8,
+            9,
+        )
+        assert (hour["plan_cost"], hour["pyracast_cost"], hour["savings"], hour["currency"]) == (
+            None,
+            None,
+            None,
+            None,
+        )
+
+        response = client.get(read.path("performance/export"), query, headers=headers)
+        assert response.status_code == 200, response.content
+        workbook = load_workbook(BytesIO(response.content))
+        try:
+            sheet = workbook[title]
+            assert sheet["B1"].value == heading
+            [row] = [row for row in _rows(sheet)[1:] if row[0] == noon]
+            assert row[1:5] == (planned_mwh, 8, 9, planned_mwh - 9)
+            assert sheet.max_column == (8 if source == "first_kgup" else 7)
+        finally:
+            workbook.close()
 
 
 @pytest.mark.django_db(transaction=True)

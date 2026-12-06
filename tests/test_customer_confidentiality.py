@@ -69,7 +69,6 @@ CUSTOMER_FIELDS = {
     "aggregated",
     "applied_observation_id",
     "applied_revision_id",
-    "archived_days",
     "as_of",
     "attention",
     "automatic",
@@ -104,7 +103,6 @@ CUSTOMER_FIELDS = {
     "comparison_end",
     "comparison_start",
     "complete",
-    "complete_through",
     "configuration",
     "configuration_id",
     "configuration_revision",
@@ -140,7 +138,6 @@ CUSTOMER_FIELDS = {
     "deleted_at",
     "deliveries",
     "disclosure",
-    "disconnected_at",
     "delivery_status",
     "duration_seconds",
     "edit_blocked_reason",
@@ -168,14 +165,12 @@ CUSTOMER_FIELDS = {
     "expected_revision_id",
     "expires_at",
     "export_limit_mw",
-    "failed_days",
     "fetched_at",
     "fields",
     "file_name",
     "file_sha256",
     "financial_scenario",
     "first_day",
-    "first_settlement_date",
     "forecast",
     "forecast_calculated_at",
     "forecast_complete",
@@ -191,7 +186,6 @@ CUSTOMER_FIELDS = {
     "former_member",
     "freshness",
     "has_usable_password",
-    "health",
     "hide_recipients",
     "historical_assumed_days",
     "historical_forecast_days",
@@ -226,8 +220,6 @@ CUSTOMER_FIELDS = {
     "language_preference",
     "last_delivery",
     "last_error",
-    "last_settlement_date",
-    "last_success_at",
     "last_usable_at",
     "late",
     "latitude",
@@ -270,7 +262,6 @@ CUSTOMER_FIELDS = {
     "parameters_revision",
     "partial",
     "partial_energy_mwh",
-    "pending_jobs",
     "pending_request_id",
     "pending_review_count",
     "period_end",
@@ -307,7 +298,6 @@ CUSTOMER_FIELDS = {
     "proposed_by",
     "provider_intervals",
     "provider_originals",
-    "provider_plant_id",
     "provisional",
     "provisional_hours",
     "compared_hour_days",
@@ -361,7 +351,6 @@ CUSTOMER_FIELDS = {
     "selection_mode",
     "sent_at",
     "session_tag",
-    "settlement_plant_id",
     "severity",
     "shortfall_cost_per_mwh",
     "slot_at",
@@ -394,6 +383,7 @@ CUSTOMER_FIELDS = {
     "unit",
     "unread",
     "unread_outcome_count",
+    "update_failed",
     "updated_at",
     "user",
     "user_id",
@@ -475,7 +465,10 @@ PROVIDER_NAMES = sorted(
 
 def provider_names(text: str) -> list[str]:
     padded = f" {_name_tokens(text)} "
-    return [name for name in PROVIDER_NAMES if f" {name} " in padded]
+    sources = [name for name in PROVIDER_NAMES if f" {name} " in padded]
+    if "epias" in padded:
+        sources.append("epias")
+    return sources
 
 
 def _json_strings(node: Any) -> Iterator[str]:
@@ -504,11 +497,13 @@ def _json_strings(node: Any) -> Iterator[str]:
         ('{"algorithm_version": "frozen-reference-derating-v1"}', ["frozen reference derating v1"]),
         ('"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"', []),
         ('"aZ7qDWD9k2sOLCASTx4kM0tG9b1Qf5U8Lx3yI9A7c6VeX8j1pH2m4rT0wN3k6s5u"', []),
-        ('"EPİAŞ"', []),
+        (r'{"source": "epias_first_kgup"}', ["epias"]),
+        (r'{"label": "EP\u0130A\u015e", "value": "ep\u0131a\u015f"}', ["epias"]),
+        ('"First plan (EPIAS)"', ["epias"]),
         ('"KGÜP"', []),
     ],
 )
-def test_weather_source_names_are_found_in_decoded_customer_text(
+def test_provider_names_are_found_in_decoded_customer_text(
     encoded: str, expected: list[str]
 ) -> None:
     strings = _json_strings(json.loads(encoded))
@@ -706,13 +701,16 @@ def _route_queries(route: str) -> Iterator[dict[str, str]]:
     elif route == COMPARISON_EXPORT_ROUTE or route.endswith("/performance/"):
         for offset, mode, source in (
             (-1, "live", "company"),
-            (-1, "automatic", "epias_first_kgup"),
-            (-2, "automatic", "epias_first_kgup"),
+            (-1, "automatic", ""),
+            (-2, "automatic", ""),
             (-1, "historical", "company"),
-            (-1, "historical", "epias_first_kgup"),
+            (-1, "historical", ""),
         ):
             day = local_day(offset).isoformat()
-            yield {"start_date": day, "end_date": day, "plan_mode": mode, "plan_source": source}
+            query = {"start_date": day, "end_date": day, "plan_mode": mode}
+            if source:
+                query["plan_source"] = source
+            yield query
     else:
         yield {}
 
@@ -761,7 +759,7 @@ def _confidentiality_hits(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_customer_surfaces_never_name_a_weather_source(series_reads: SeriesReads) -> None:
+def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> None:
     read = series_reads
     system = read.system
     proposer = User.objects.create_user(username="proposer")
@@ -845,6 +843,7 @@ def test_production_history_returns_customer_source_text_unchanged(
     system, plant = case.system, case.plant
     start, _ = local_day_bounds(DAY, system.binding.timezone)
     assert plant.current_configuration_id is not None
+    source = "Solcast sheet · EPİAŞ/EPIAS"
     change_production(
         WorkspaceMember(system.member),
         system.tenant.pk,
@@ -853,21 +852,21 @@ def test_production_history_returns_customer_source_text_unchanged(
         configuration_id=plant.current_configuration_id,
         unit="MWh",
         changes=[
-            ProductionChange(
-                start, start + timedelta(hours=1), None, "set", 2, source="Solcast sheet"
-            )
+            ProductionChange(start, start + timedelta(hours=1), None, "set", 2, source=source)
         ],
     )
     client = Client()
     client.force_login(system.member)
-    response = client.get(
-        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/production/",
-        {"start_date": DAY.isoformat(), "end_date": DAY.isoformat()},
-    )
-    assert response.status_code == 200
-    [interval] = [row for row in response.json()["intervals"] if row["effective"]]
-    assert interval["effective"]["source"] == "Solcast sheet"
-    assert interval["observation"]["source"] == "Solcast sheet"
+    for language in ("en", "tr"):
+        response = client.get(
+            f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/production/",
+            {"start_date": DAY.isoformat(), "end_date": DAY.isoformat()},
+            headers={"Accept-Language": language},
+        )
+        assert response.status_code == 200
+        [interval] = [row for row in response.json()["intervals"] if row["effective"]]
+        assert interval["effective"]["source"] == source
+        assert interval["observation"]["source"] == source
 
 
 @pytest.mark.django_db(transaction=True)

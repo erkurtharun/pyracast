@@ -1,6 +1,7 @@
 import json
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 
 import httpx
@@ -79,6 +80,71 @@ def test_a_sign_in_that_ends_past_the_deadline_sends_no_data_request() -> None:
             )
 
     assert pages == []
+
+
+def test_sign_in_rechecks_the_deadline_after_waiting_for_the_ticket_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = 10.0
+    requests: list[str] = []
+
+    @contextmanager
+    def ticket_lock() -> Iterator[None]:
+        nonlocal now
+        now = 11.0
+        yield
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        requests.append(request.url.path)
+        return httpx.Response(201, text=TICKET)
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as transport:
+        client = EpiasClient(transport, username=USERNAME, password=PASSWORD)
+        monkeypatch.setattr(client, "_ticket_lock", ticket_lock())
+        monkeypatch.setattr(time, "monotonic", lambda: now)
+        with pytest.raises(EpiasError, match="epias_deadline_exceeded"):
+            client.fetch_day(SETTLEMENT, MONTH_START, deadline=11.0)
+    assert requests == []
+
+
+@pytest.mark.parametrize("directory", ["list_plants", "list_settlement_plants"])
+def test_directory_requests_obey_the_last_start_before_sign_in(directory: str) -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        pytest.fail(f"Unexpected request to {request.url.path}")
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as transport:
+        client = EpiasClient(transport, username=USERNAME, password=PASSWORD)
+        with pytest.raises(EpiasError, match="epias_deadline_exceeded"):
+            getattr(client, directory)(deadline=time.monotonic())
+
+
+@pytest.mark.parametrize(
+    "operation",
+    ["realtime_directory", "settlement_directory", "realtime_generation", "settlement_injection"],
+)
+def test_generation_refusals_identify_the_directory_or_data_call(operation: str) -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == AUTH_URL:
+            return httpx.Response(201, text=TICKET)
+        return httpx.Response(503, headers={"Retry-After": "75"})
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as transport:
+        client = EpiasClient(transport, username=USERNAME, password=PASSWORD)
+        operations: dict[str, Callable[[], object]] = {
+            "realtime_directory": client.list_plants,
+            "settlement_directory": client.list_settlement_plants,
+            "realtime_generation": lambda: client.fetch_day(SETTLEMENT, MONTH_START),
+            "settlement_injection": lambda: client.fetch_settlement(
+                SETTLEMENT, MONTH_START, MONTH_END
+            ),
+        }
+        with pytest.raises(EpiasError, match="epias_request_failed") as refused:
+            operations[operation]()
+    assert (refused.value.call, refused.value.http_status, refused.value.retry_after_seconds) == (
+        operation,
+        503,
+        75,
+    )
 
 
 class Dripping(httpx.SyncByteStream):

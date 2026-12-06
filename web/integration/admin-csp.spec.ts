@@ -91,18 +91,78 @@ test("an MFA administrator reviews plants and operations on desktop and mobile u
     await expect(
         page.getByText("Confirm the revised survey coordinates."),
     ).toBeVisible();
+    const production = page.getByRole("region", { name: "Production data" });
     await expect(
-        page.getByRole("heading", { name: "EPİAŞ production connection" }),
+        production.getByText("Not connected", { exact: true }),
     ).toBeVisible();
-    await expect(page.getByLabel("EPİAŞ plant ID")).toBeVisible();
-    await expect(page.getByLabel("EIC:", { exact: true })).toBeVisible();
-    await expect(
-        page.getByRole("button", {
-            name: "Save EPİAŞ connection",
-            exact: true,
-        }),
-    ).toBeDisabled();
+    await expect(production.getByRole("button")).toHaveCount(0);
+    await expect(page.getByLabel("EPİAŞ plant ID")).toHaveCount(0);
     await checkPage(page, testInfo, "admin-plant-desktop");
+
+    await test.step("reconnect is reachable at phone and desktop widths in both languages", async () => {
+        const recovery = `/admin/plants/${process.env.BROWSER_PRODUCTION_REGION!}/`;
+        await page.goto(recovery);
+        for (const labels of [
+            {
+                row: "Production data",
+                state: "Disconnected",
+                action: "Reconnect",
+                switchTo: "Türkçe",
+            },
+            {
+                row: "Üretim verisi",
+                state: "Bağlantı kesildi",
+                action: "Yeniden bağla",
+                switchTo: "English",
+            },
+        ]) {
+            const row = page.getByRole("region", { name: labels.row });
+            const state = row.getByText(labels.state, { exact: true });
+            const action = row.getByRole("button", {
+                name: labels.action,
+                exact: true,
+            });
+            for (const width of [320, 390, 1440]) {
+                await page.setViewportSize({ width, height: 850 });
+                await expect(state).toBeVisible();
+                await expect(action).toHaveCount(1);
+                await expect(
+                    page.getByText(
+                        process.env.BROWSER_PRODUCTION_DIRECTORY_NAME!,
+                        { exact: false },
+                    ),
+                ).toBeVisible();
+                expect(
+                    await page.evaluate(
+                        () => document.documentElement.scrollWidth,
+                    ),
+                ).toBeLessThanOrEqual(width);
+                expect(
+                    (await action.boundingBox())?.height,
+                ).toBeGreaterThanOrEqual(44);
+                expect(
+                    await state.evaluate(
+                        (element, button) =>
+                            Boolean(
+                                element.compareDocumentPosition(button) &
+                                Node.DOCUMENT_POSITION_FOLLOWING,
+                            ),
+                        await action.elementHandle(),
+                    ),
+                ).toBe(true);
+            }
+            await action.focus();
+            await page.keyboard.press("Tab");
+            await page.keyboard.press("Shift+Tab");
+            await expect(action).toBeFocused();
+            await expect(row.locator("button:focus-visible")).toHaveCount(1);
+            await page
+                .getByRole("button", { name: labels.switchTo, exact: true })
+                .click();
+        }
+        await page.goto(`/admin/plants/${process.env.BROWSER_REVIEW_REGION!}/`);
+        await page.setViewportSize({ width: 1440, height: 1000 });
+    });
 
     await page
         .locator("summary")

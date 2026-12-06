@@ -12,6 +12,19 @@ from pyracast.orchestration.kinds import KINDS, QUEUES, WORKER_QUEUES, register_
 from tests.support.domain import NOW
 
 
+@pytest.mark.parametrize("name", ["look_up_eic", "refresh_settlement_directory"])
+def test_directory_checks_run_on_the_meter_queue_with_a_bounded_lease(name: str) -> None:
+    actors = register_actors(StubBroker())
+
+    assert name in actors
+    assert actors[name].queue_name == "epias"
+    assert actors[name].options["max_retries"] == 0
+    limit = ACTORS[name].time_limit
+    assert limit is not None
+    assert actors[name].options["time_limit"] == limit.total_seconds() * 1000
+    assert ACTORS[name].longest_run <= ACTORS[name].lease
+
+
 def test_each_job_kind_has_one_actor_on_its_queue_that_dramatiq_never_retries() -> None:
     actors = register_actors(StubBroker())
 

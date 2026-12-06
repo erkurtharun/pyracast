@@ -40,7 +40,7 @@ const hours = hourlyValues.map(([actual, forecast], index) => ({
     provisional_production: true,
 }));
 const plan = {
-    source: "epias_first_kgup" as const,
+    source: "first_kgup" as const,
     measurement_basis_matches: true,
     forecast_slot_at: slot,
     planned_energy_mwh: 179.69,
@@ -98,7 +98,7 @@ const dayWithoutForecast = {
 };
 const summary = {
     mode: "automatic",
-    source: "epias_first_kgup",
+    source: "first_kgup",
     availability: "available",
     compared_hour_days: 14,
     compared_plan_days: 14,

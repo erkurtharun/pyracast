@@ -515,13 +515,13 @@ for (const width of [320, 390, 768, 1440]) {
                     }),
                 ).toBeVisible();
                 await expect(
-                    table.getByText("Real-time (EPİAŞ)", { exact: true }),
+                    table.getByText("Real-time", { exact: true }),
                 ).toBeVisible();
                 await expect(
                     table.getByText("Corrected", { exact: true }),
                 ).toBeVisible();
                 await expect(
-                    table.getByText("EPİAŞ value: 1 MWh", { exact: true }),
+                    table.getByText("Meter reading: 1 MWh", { exact: true }),
                 ).toBeVisible();
                 const overflow = await table.evaluate(
                     (node) =>

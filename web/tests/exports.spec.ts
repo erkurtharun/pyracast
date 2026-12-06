@@ -341,14 +341,14 @@ test("the production file names its columns, saved statuses and sources in the r
         '"Start","End","Actual (MWh)","Status","Source"',
         '"2026-11-10T08:00:00+03:00","2026-11-10T08:30:00+03:00",0.5,"Normal","meter"',
         '"2026-11-10T09:00:00+03:00","2026-11-10T09:30:00+03:00",0.25,"Normal","UEVM"',
-        '"2026-11-10T09:30:00+03:00","2026-11-10T10:00:00+03:00",0.125,"Normal","Real-time (EPİAŞ)"',
+        '"2026-11-10T09:30:00+03:00","2026-11-10T10:00:00+03:00",0.125,"Normal","Real-time"',
         "",
     ]);
     expect(lines(file, "tr")).toEqual([
         '"Başlangıç","Bitiş","Gerçekleşen (MWh)","Durum","Kaynak"',
         '"2026-11-10T08:00:00+03:00","2026-11-10T08:30:00+03:00",0.5,"Normal","meter"',
         '"2026-11-10T09:00:00+03:00","2026-11-10T09:30:00+03:00",0.25,"Normal","UEVM"',
-        '"2026-11-10T09:30:00+03:00","2026-11-10T10:00:00+03:00",0.125,"Normal","Gerçek zamanlı (EPİAŞ)"',
+        '"2026-11-10T09:30:00+03:00","2026-11-10T10:00:00+03:00",0.125,"Normal","Gerçek zamanlı"',
         "",
     ]);
     expect(written(file).startsWith("\uFEFF")).toBe(true);

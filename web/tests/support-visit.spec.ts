@@ -1592,6 +1592,17 @@ for (const language of ["en", "tr"] as const) {
         });
 
         await page.goto(`${site}production/?date=2026-11-09`);
+        const source = page.locator(".production-source");
+        await source
+            .getByText(translations.ProductionHistory.source_details, {
+                exact: true,
+            })
+            .click();
+        await expect(
+            source.getByText(translations.ProductionHistory.connected, {
+                exact: true,
+            }),
+        ).toBeVisible();
         await expect(
             page.getByRole("button", {
                 name: translations.ProductionHistory.download_csv,

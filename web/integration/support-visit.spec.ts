@@ -29,6 +29,20 @@ test("the console opens one visit and leave returns to the workspace", async ({
     await expect(page.locator(".forecast-stats strong")).toHaveText(
         process.env.BROWSER_FORECAST_TOTAL!,
     );
+    await page.getByRole("button", { name: "Production", exact: true }).click();
+    const source = page.locator(".production-source");
+    await source
+        .getByText("Source of actual production", { exact: true })
+        .click();
+    await expect(
+        source.getByText("Not connected", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Import CSV" })).toHaveCount(
+        0,
+    );
+    await expect(
+        page.getByRole("button", { name: "Download CSV" }),
+    ).toBeVisible();
 
     const other = await context.newPage();
     await other.goto(second);

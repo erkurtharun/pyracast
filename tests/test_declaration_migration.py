@@ -2,22 +2,33 @@ from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+from django.apps import apps as live_apps
 from django.apps.registry import Apps
+from django.contrib.auth.models import User
 from django.db import connection
 from django.db.models import Model
 from django.utils import timezone
 
+from pyracast.metering.models import (
+    EpiasCollectionJob,
+    EpiasConnection,
+    EpiasConnectionRevision,
+    EpiasSnapshot,
+)
 from pyracast.plants.models import (
+    CalibrationRun,
     Plant,
     PlantCapacity,
     PlantCapacityRow,
     PlantConfiguration,
+    PlantEvent,
     PlantMethodFacts,
     PlantSubmission,
 )
 from pyracast.regions.models import Region, RegionLocationChangeRequest
 from tests.support.domain import System
 from tests.support.migrations import (
+    forward,
     historical_create,
     historical_rows,
     legacy_system,
@@ -34,6 +45,10 @@ OLDER_FIRST = date(2025, 11, 1)
 PENDING = date(2026, 6, 1)
 HISTORY = date(2025, 12, 4)
 MOVED = 39.9334, 32.8597
+METER_CUTOVER = datetime(2026, 12, 10, 13, tzinfo=UTC)
+METER_START = date(2026, 12, 8)
+HELD_EIC = "48W0000000001234"
+DISCONNECTED_EIC = "48W0000000001235"
 
 
 def capacity(apps: Apps, system: System, plant: Plant, day: date, number: int = 1) -> None:
@@ -527,3 +542,208 @@ def test_declaration_upgrade_refuses_a_plant_without_a_dated_capacity_row(
         migrate_schema(TARGET)
 
     assert {table: table_columns(table) for table in tables} == initial
+
+
+def historical_plant_configuration(
+    schema: Apps, region: Region, actor: User, eic: str, binding_id: int | None = None
+) -> tuple[Plant, PlantConfiguration]:
+    plant = historical_create(schema, Plant, region_id=region.pk, name=region.name)
+    configuration = historical_create(
+        schema,
+        PlantConfiguration,
+        plant_id=plant.pk,
+        region_id=region.pk,
+        region_revision=region.revision,
+        revision=1,
+        latitude=region.latitude,
+        longitude=region.longitude,
+        timezone=region.timezone,
+        created_by_id=actor.pk,
+        binding_id=binding_id,
+        production_start=METER_START,
+        eic=eic,
+    )
+    historical_rows(schema, Plant).filter(pk=plant.pk).update(
+        current_configuration_id=configuration.pk
+    )
+    return plant, configuration
+
+
+def test_upgrade_keeps_legacy_connections_and_history_and_seeds_existing_declarations(
+    leaf: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: METER_CUTOVER)
+    schema = migrate_schema(
+        ("metering", "0011_official_schedule_job_refused_call"), ("plants", "0019_declaration")
+    )
+    system = legacy_system(schema)
+    historical_rows(schema, Region).filter(pk=system.region.pk).update(
+        status="approved",
+        approved_at=METER_CUTOVER,
+        approved_revision=1,
+        approved_binding_id=system.binding.pk,
+    )
+    enabled_plant, enabled_configuration = historical_plant_configuration(
+        schema, system.region, system.member, "", system.binding.pk
+    )
+    expected_connections = []
+    expected_revisions = []
+    for index, code in enumerate((HELD_EIC, DISCONNECTED_EIC, "48W0000000001236")):
+        if index == 0:
+            plant = enabled_plant
+        else:
+            region = historical_create(
+                schema,
+                Region,
+                tenant_id=system.tenant.pk,
+                name=f"Disabled plant {index}",
+                latitude=40 + index / 10,
+                longitude=29,
+                timezone="Europe/Istanbul",
+                status="approved",
+                approved_revision=1,
+                approved_at=METER_CUTOVER,
+            )
+            plant, _ = historical_plant_configuration(schema, region, system.member, code)
+        link = historical_create(
+            schema,
+            EpiasConnection,
+            plant_id=plant.pk,
+            provider_plant_id=71 + index,
+            eic=code,
+            name=plant.name,
+            enabled=index == 0,
+            connected_by_id=system.admin.pk,
+            revision=3,
+        )
+        row = historical_create(
+            schema,
+            EpiasConnectionRevision,
+            connection_id=link.pk,
+            revision=3,
+            provider_plant_id=link.provider_plant_id,
+            eic=code,
+            connected_at=METER_CUTOVER - timedelta(days=2),
+        )
+        expected_connections.append(
+            (
+                link.pk,
+                index == 0,
+                3,
+                system.admin.pk,
+                index != 0,
+                system.admin.pk if index == 1 else None,
+            )
+        )
+        expected_revisions.append((row.pk, link.pk, row.provider_plant_id, code))
+        if index == 0:
+            enabled_link = link
+        elif index == 1:
+            hold_details = {"provider_plant_id": link.provider_plant_id, "eic": code, "revision": 3}
+            held_event = historical_create(
+                schema,
+                PlantEvent,
+                plant_id=plant.pk,
+                actor_id=system.admin.pk,
+                action="epias_disconnected",
+                details=hold_details,
+            )
+
+    pending_region = historical_create(
+        schema,
+        Region,
+        tenant_id=system.tenant.pk,
+        name="Pending plant",
+        latitude=40.4,
+        longitude=29,
+        timezone="Europe/Istanbul",
+    )
+    pending = historical_create(
+        schema, Plant, region_id=pending_region.pk, name=pending_region.name
+    )
+    historical_create(
+        schema,
+        PlantSubmission,
+        plant_id=pending.pk,
+        submitted_by_id=system.member.pk,
+        eic="48W0000000001237",
+        production_start=METER_START,
+    )
+    day = METER_START
+    old_job = historical_create(
+        schema,
+        EpiasCollectionJob,
+        plant_id=enabled_plant.pk,
+        connection_id=enabled_link.pk,
+        configuration_id=enabled_configuration.pk,
+        connection_revision=3,
+        provider_plant={"id": 71, "eic": HELD_EIC},
+        target_date=day,
+        scheduled_for=METER_CUTOVER,
+        available_at=METER_CUTOVER,
+        status="succeeded",
+    )
+    stored = historical_create(
+        schema,
+        EpiasSnapshot,
+        job_id=old_job.pk,
+        attempt=1,
+        connection_id=enabled_link.pk,
+        configuration_id=enabled_configuration.pk,
+        target_date=day,
+        collected_at=METER_CUTOVER,
+        available_at=METER_CUTOVER,
+        raw_payload={"items": []},
+        readings=[],
+        content_sha256="1" * 64,
+    )
+    calibration = historical_create(
+        schema,
+        CalibrationRun,
+        plant_id=enabled_plant.pk,
+        configuration_id=enabled_configuration.pk,
+        binding_id=system.binding.pk,
+        requested_by_id=system.admin.pk,
+        window_start=METER_START,
+        window_end=METER_START + timedelta(days=1),
+        cutoff_at=METER_CUTOVER,
+    )
+
+    forward()
+
+    assert (
+        list(
+            EpiasConnection.objects.order_by("pk").values_list(
+                "pk",
+                "enabled",
+                "revision",
+                "connected_by_id",
+                "reconnect_required",
+                "disconnected_by_id",
+            )
+        )
+        == expected_connections
+    )
+    assert (
+        list(
+            EpiasConnectionRevision.objects.order_by("pk").values_list(
+                "pk", "connection_id", "provider_plant_id", "eic"
+            )
+        )
+        == expected_revisions
+    )
+    assert PlantEvent.objects.values_list("actor_id", "details").get(pk=held_event.pk) == (
+        system.admin.pk,
+        hold_details,
+    )
+    assert CalibrationRun.objects.get(pk=calibration.pk).requested_by_id == system.admin.pk
+    assert EpiasSnapshot.objects.values_list("job_id", "target_date", "raw_payload").get(
+        pk=stored.pk
+    ) == (old_job.pk, day, {"items": []})
+    assert PlantConfiguration.objects.values_list("production_start", "eic").get(
+        pk=enabled_configuration.pk
+    ) == (METER_START, "")
+    lookups = live_apps.get_model("metering", "EicLookup")._default_manager
+    assert not lookups.filter(plant_id=enabled_plant.pk).exists()
+    queued = lookups.get(plant_id=pending.pk, parameters_revision=pending.parameters_revision)
+    assert (queued.eic, queued.outcome) == ("48W0000000001237", "pending")

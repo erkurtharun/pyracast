@@ -16,9 +16,12 @@ from pyracast.epias import (
     CREDENTIALS_MISSING,
     CREDENTIALS_REJECTED,
     EpiasCredentialsError,
+    EpiasDay,
     EpiasError,
+    EpiasPlant,
 )
 from pyracast.metering import official_schedules
+from pyracast.metering.jobs import claim_epias_job, pending_epias_ids, run_epias_job
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnectionRevision,
@@ -52,11 +55,14 @@ from pyracast.metering.official_schedules import (
     configure_official_schedule,
     revoke_official_schedule,
 )
+from pyracast.metering.scheduler import enqueue_connection
+from pyracast.method_forecasts.models import MethodSlotJob, SlotPhase
 from pyracast.orchestration.kinds import OFFICIAL_SCHEDULE, OFFICIAL_SCHEDULE_DISCOVERY
 from pyracast.plants.models import Plant
 from pyracast.platform_admin import official_schedule_catalog
 from pyracast.platform_admin import official_schedules as schedules_console
 from tests.support.api import verified_admin
+from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW, System
 from tests.support.metering import connect
 from tests.support.official_schedule_jobs import (
@@ -178,6 +184,120 @@ def test_single_active_request_and_retry_after_delay_other_plants(
     provider.before_reply = lambda: None
     provider.error = None
     assert run_official_schedule_job(second.pk, now=first.available_at)
+
+
+@pytest.mark.parametrize("retry_after", [None, 7200], ids=["fallback", "provider-delay"])
+def test_a_refused_plan_pauses_measured_collection_for_the_shared_account(
+    setup: tuple[System, Plant, JobProvider], retry_after: int | None
+) -> None:
+    system, plant, provider = setup
+    manual_mapping(system, plant)
+    feed = connect(plant, system.admin)
+    yesterday = TODAY - DAY
+    assert queue_official_schedule_backfill(system.admin, plant.pk, yesterday, yesterday, now=NOW)
+    plan = OfficialScheduleJob.objects.get()
+    provider.error = EpiasError("http_429", http_status=429, retry_after_seconds=retry_after)
+    assert not run_official_schedule_job(plan.pk, now=NOW)
+    assert provider.requests == [yesterday]
+
+    measured = EpiasCollectionJob.objects.get(connection=feed, target_date=yesterday)
+    during_pause = NOW + timedelta(seconds=(retry_after or 900) - 1)
+    assert pending_epias_ids(during_pause) == []
+    assert claim_epias_job(measured.pk, during_pause) is None
+    measured.refresh_from_db()
+    assert measured.attempts == 0
+
+
+def test_a_refused_meter_request_returns_its_attempt_and_holds_the_plan_queue(
+    setup: tuple[System, Plant, JobProvider],
+) -> None:
+    system, plant, _ = setup
+    manual_mapping(system, plant)
+    feed = connect(plant, system.admin)
+    yesterday = TODAY - DAY
+    measured = EpiasCollectionJob.objects.get(connection=feed, target_date=yesterday)
+
+    def rate_limited(_plant: EpiasPlant, _day: date) -> EpiasDay:
+        raise EpiasError("http_429", http_status=429)
+
+    assert not run_epias_job(measured.pk, fetch=rate_limited, now=NOW)
+    measured.refresh_from_db()
+    assert measured.attempts == 0
+    assert measured.available_at >= NOW + timedelta(minutes=15)
+    assert queue_official_schedule_backfill(system.admin, plant.pk, yesterday, yesterday, now=NOW)
+    assert reserve_official_schedule_jobs(NOW + timedelta(minutes=14)) == []
+
+
+def test_one_reservation_prevents_competing_history_publication_until_expiry(
+    setup: tuple[System, Plant, JobProvider],
+) -> None:
+    system, plant, _ = setup
+    manual_mapping(system, plant)
+    feed = connect(plant, system.admin)
+    yesterday = TODAY - DAY
+    queue_official_schedule_backfill(system.admin, plant.pk, yesterday, yesterday, now=NOW)
+    plan = OfficialScheduleJob.objects.get()
+    reserved, competing = behind_open_transaction(
+        lambda: reserve_official_schedule_jobs(NOW), lambda: pending_epias_ids(NOW)
+    )
+    assert reserved == [plan.pk]
+    assert competing == []
+    assert pending_epias_ids(NOW + DISPATCH_RESERVATION) == []
+    assert reserve_official_schedule_jobs(NOW + DISPATCH_RESERVATION) == [plan.pk]
+    assert run_official_schedule_job(plan.pk, now=NOW + DISPATCH_RESERVATION)
+    (measured_id,) = pending_epias_ids(NOW + DISPATCH_RESERVATION)
+    assert EpiasCollectionJob.objects.filter(pk=measured_id, connection=feed).exists()
+
+
+def test_historical_meter_jobs_yield_to_the_morning_and_a_due_catch_up(
+    setup: tuple[System, Plant, JobProvider],
+) -> None:
+    system, plant, _ = setup
+    feed = connect(plant, system.admin)
+    feed.settlement_plant_id = 911
+    feed.save(update_fields=("settlement_plant_id",))
+    assert len(enqueue_connection(feed, NOW, initial=True)) == 102
+    morning = NOW.replace(year=2026, month=12, day=10, hour=5, minute=40)
+    opening = morning - timedelta(minutes=10)
+    closing = morning + timedelta(minutes=30)
+    (delayed,) = pending_epias_ids(opening - timedelta(minutes=6))
+    for instant in (opening - timedelta(minutes=4), opening, morning, closing):
+        assert pending_epias_ids(instant) == []
+        assert claim_epias_job(delayed, instant) is None
+    catch_up = morning + timedelta(minutes=45)
+    slot = MethodSlotJob.objects.create(
+        plant=plant, slot_at=morning, available_at=catch_up, phase=SlotPhase.CATCH_UP
+    )
+    assert pending_epias_ids(catch_up) == []
+    slot.delete()
+    assert len(pending_epias_ids(catch_up)) == 1
+
+
+@pytest.mark.parametrize("action", ["catalog", "map"])
+def test_manual_plan_checks_honor_the_market_account_pause(
+    setup: tuple[System, Plant, JobProvider], monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    system, plant, provider = setup
+    manual_mapping(system, plant)
+    queue_official_schedule_backfill(system.admin, plant.pk, TODAY - DAY, TODAY - DAY, now=NOW)
+    provider.error = EpiasError("http_429", http_status=429)
+    assert not run_official_schedule_job(OfficialScheduleJob.objects.get().pk, now=NOW)
+    previous_calls = list(provider.calls)
+    monkeypatch.setattr(official_schedule_catalog, "get_epias_client", lambda: provider)
+    client, _ = verified_admin()
+    response = client.post(
+        reverse("admin:workspace_official_schedules", args=(system.region.pk,)),
+        {
+            "action": action,
+            "effective_date": TODAY,
+            "starts_on": TODAY,
+            "organization_id": UNIT.organization_id,
+            "uevcb_id": UNIT.uevcb_id,
+            "uevcb_eic": UNIT.uevcb_eic,
+        },
+    )
+    assert provider.calls == previous_calls
+    assert b"Market data is temporarily unavailable." in response.content
 
 
 def test_revoked_mapping_cannot_publish_from_inflight_response(

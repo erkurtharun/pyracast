@@ -85,7 +85,7 @@ function comparisonWithPlan(length: 1 | 7 | 30) {
                 matched_hours: 9,
                 forecast_slot_at: "2026-11-10T06:50:00Z",
                 plan_comparison: {
-                    source: "epias_first_kgup" as const,
+                    source: "first_kgup" as const,
                     measurement_basis_matches: true,
                     forecast_slot_at: "2026-11-10T06:50:00Z",
                     forecast_hourly_mae_mwh: 1,
@@ -109,7 +109,7 @@ function comparisonWithPlan(length: 1 | 7 | 30) {
         ],
         plan_comparison: {
             mode: "automatic" as const,
-            source: "epias_first_kgup" as const,
+            source: "first_kgup" as const,
             availability: "available" as const,
             planned_hours: 1,
             matched_hours: 1,

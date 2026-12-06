@@ -42,15 +42,14 @@ async function productionApi(page: Page, viewer = false) {
         implausible: false,
         earlier: new Map<number, Record<string, unknown>[]>(),
         connected: true,
+        updateFailed: false,
         total: undefined as number | null | undefined,
     };
     await page.route("**/production-source/", (route) =>
         route.fulfill({
             json: {
                 connected: state.connected,
-                name: state.connected ? "G4-BOR-1 GES" : "",
-                archived_days: 3,
-                last_error: "",
+                update_failed: state.updateFailed,
             },
         }),
     );
@@ -291,16 +290,18 @@ test("actual production defaults to generation hours and full day restores every
     await expect(page.getByRole("button", { name: "Import CSV" })).toHaveCount(
         0,
     );
-    await expect(page.getByText(/^EPİAŞ value:/)).toHaveCount(0);
+    await expect(page.getByText(/^Meter reading:/)).toHaveCount(0);
     await fullDay.uncheck();
     await expect(table(page).getByRole("row")).toHaveCount(13);
     await page
         .getByText("Source of actual production", { exact: true })
         .click();
-    await expect(page.getByText("EPİAŞ · Not connected")).toBeVisible();
+    await expect(
+        page.getByText("Not connected", { exact: true }),
+    ).toBeVisible();
     await expect(
         page.getByText(
-            "No new EPİAŞ values are arriving. Saved values stay, and production can still be entered.",
+            "No new meter readings are arriving. Your saved values remain available and you can still enter production.",
             { exact: true },
         ),
     ).toBeVisible();
@@ -365,23 +366,27 @@ test("edits survive provider refresh and revert explicitly restores the latest p
     await expect(
         row(page, "08:00–09:00").getByRole("cell").first(),
     ).toContainText("2.5 Entered Corrected");
-    await expect(row(page, "08:00–09:00")).toContainText("EPİAŞ value: 1 MWh");
+    await expect(row(page, "08:00–09:00")).toContainText(
+        "Meter reading: 1 MWh",
+    );
     await expect(
         page.getByRole("button", { name: "Edit 08:00–09:00", exact: true }),
     ).toBeFocused();
-    await expect(page.getByText(/^EPİAŞ value:/)).toHaveCount(1);
+    await expect(page.getByText(/^Meter reading:/)).toHaveCount(1);
     state.provider[8] = 3;
     await page.getByRole("button", { name: "Refresh", exact: true }).click();
-    await expect(row(page, "08:00–09:00")).toContainText("EPİAŞ value: 3 MWh");
+    await expect(row(page, "08:00–09:00")).toContainText(
+        "Meter reading: 3 MWh",
+    );
     expect(state.saved.get(8)?.energy).toBe(2.5);
     await page
         .getByRole("button", { name: "Edit 08:00–09:00", exact: true })
         .click();
     const restore = page.getByRole("button", {
-        name: "Use EPİAŞ value (3 MWh) for 08:00–09:00",
+        name: "Use meter reading (3 MWh) for 08:00–09:00",
         exact: true,
     });
-    await expect(restore).toHaveText("Use EPİAŞ value (3 MWh)");
+    await expect(restore).toHaveText("Use meter reading (3 MWh)");
     await expect(
         page.getByText("This interval will have no value.", { exact: true }),
     ).toHaveCount(0);
@@ -389,7 +394,7 @@ test("edits survive provider refresh and revert explicitly restores the latest p
     await expect(row(page, "08:00–09:00").getByRole("cell").first()).toHaveText(
         "3 UEVM",
     );
-    await expect(page.getByText(/^EPİAŞ value:/)).toHaveCount(0);
+    await expect(page.getByText(/^Meter reading:/)).toHaveCount(0);
     await expect(
         page.getByRole("button", { name: "Edit 08:00–09:00", exact: true }),
     ).toBeFocused();
@@ -574,12 +579,12 @@ test("manual-only days distinguish absent production from a measured all-zero da
         "0 Entered",
     );
     await expect(row(page, "08:00–09:00")).not.toContainText("Corrected");
-    await expect(row(page, "08:00–09:00")).not.toContainText("EPİAŞ value");
+    await expect(row(page, "08:00–09:00")).not.toContainText("Meter reading");
     await page
         .getByRole("button", { name: "Edit 08:00–09:00", exact: true })
         .click();
     await expect(
-        page.getByRole("button", { name: /Use EPİAŞ value/ }),
+        page.getByRole("button", { name: /Use meter reading/ }),
     ).toHaveCount(0);
     const remove = page.getByRole("button", {
         name: "Remove entered value for 08:00–09:00",
@@ -1030,7 +1035,7 @@ test("CSV preview reviews effective values in the unit its energy column names a
     await expect(page.getByText("Saved", { exact: true })).toHaveCount(0);
     expect(state.writes).toHaveLength(0);
     await expect(
-        page.getByText(/This file replaces only part of the EPİAŞ hour/),
+        page.getByText(/The rest of the hour will have no value\.$/),
     ).toBeVisible();
     await page.getByLabel("CSV file", { exact: true }).setInputFiles({
         name: "production-mwh.csv",
@@ -1244,16 +1249,16 @@ test("native timeline preserves half-hour and offset-hour corrections with their
     await expect(table(page).getByRole("row")).toHaveCount(6);
     await expect(row(page, "07:00\u201308:00")).toContainText("UEVM");
     await expect(row(page, "08:00\u201308:30")).toContainText(
-        "EPİAŞ value, 08:00\u201309:00: 2 MWh",
+        "Meter reading, 08:00\u201309:00: 2 MWh",
     );
     await expect(row(page, "08:30\u201309:00")).toContainText(
         "EP\u0130A\u015e value, 08:00\u201309:00: 2 MWh",
     );
     await expect(row(page, "09:30\u201310:30")).toContainText(
-        "EPİAŞ value, 09:00\u201310:00: 3 MWh",
+        "Meter reading, 09:00\u201310:00: 3 MWh",
     );
     await expect(row(page, "09:30\u201310:30")).toContainText(
-        "EPİAŞ value, 10:00\u201311:00: 4 MWh",
+        "Meter reading, 10:00\u201311:00: 4 MWh",
     );
     for (const interval of ["08:00\u201308:30", "09:30\u201310:30"]) {
         await page
@@ -1418,7 +1423,8 @@ test("failed production requests stop loading without exposing stale values", as
 test("source details keep the cached source with a retry when its refresh fails", async ({
     page,
 }) => {
-    await productionApi(page);
+    const state = await productionApi(page);
+    state.updateFailed = true;
     let sourceFails = false;
     await page.route("**/production-source/", (route) =>
         sourceFails
@@ -1433,7 +1439,15 @@ test("source details keep the cached source with a retry when its refresh fails"
     await details
         .getByText("Source of actual production", { exact: true })
         .click();
-    await expect(details.getByText("G4-BOR-1 GES · Connected")).toBeVisible();
+    const connected = details.getByText("Connected", { exact: true });
+    const updateFailure = details.getByText(
+        "Production readings couldn't be updated.",
+        {
+            exact: true,
+        },
+    );
+    await expect(connected).toBeVisible();
+    await expect(updateFailure).toBeVisible();
     sourceFails = true;
     const reload = page.waitForResponse(
         (response) =>
@@ -1450,16 +1464,70 @@ test("source details keep the cached source with a retry when its refresh fails"
         .getByRole("alert")
         .filter({ hasText: "Could not refresh" });
     await expect(failure).toContainText("Source details are busy.");
-    await expect(details.getByText("G4-BOR-1 GES · Connected")).toBeVisible();
+    await expect(connected).toBeVisible();
+    await expect(updateFailure).toBeVisible();
     expect(await accessibilityViolations(page, ".production-source")).toEqual(
         [],
     );
     sourceFails = false;
+    state.updateFailed = false;
     await failure
         .getByRole("button", { name: "Try again", exact: true })
         .click();
     await expect(failure).toHaveCount(0);
-    await expect(details.getByText("G4-BOR-1 GES · Connected")).toBeVisible();
+    await expect(connected).toBeVisible();
+    await expect(updateFailure).toHaveCount(0);
+});
+
+test("Turkish source details distinguish a failed daily update from a disconnected meter", async ({
+    page,
+}) => {
+    const state = await productionApi(page);
+    state.account.current = accountWith({ language_preference: "tr" });
+    state.updateFailed = true;
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: { ...sessionIdentity(state.account.current), language: "tr" },
+        }),
+    );
+
+    const details = page.locator(".production-source");
+    const openDetails = async () => {
+        await page.goto("/app/");
+        await page
+            .getByRole("button", { name: /East array|Antalya solar park/ })
+            .click();
+        await page.getByRole("button", { name: "Üretim", exact: true }).click();
+        await details
+            .getByText("Gerçekleşen üretimin kaynağı", { exact: true })
+            .click();
+    };
+    const failure = details.getByText("Üretim verileri güncellenemedi.", {
+        exact: true,
+    });
+    await openDetails();
+    await expect(details.getByText("Bağlı", { exact: true })).toBeVisible();
+    await expect(failure).toBeVisible();
+    await expect(
+        details.getByText(
+            "Girdiğiniz değer, sonradan sayaç değeri gelse de kullanılır.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+
+    state.connected = false;
+    state.updateFailed = false;
+    await openDetails();
+    await expect(
+        details.getByText("Bağlı değil", { exact: true }),
+    ).toBeVisible();
+    await expect(
+        details.getByText(
+            "Yeni sayaç değeri gelmiyor. Kayıtlı değerler korunur ve üretim girmeye devam edebilirsiniz.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    await expect(failure).toHaveCount(0);
 });
 
 for (const [language, texts] of [
@@ -1686,10 +1754,10 @@ test("Turkish production at 320px keeps native corrections, decimal commas and i
     await fullDay.check();
     await fullDay.uncheck();
     await expect(
-        page.getByText("EPİAŞ değeri, 13:00–14:00: 1 MWh", { exact: true }),
+        page.getByText("Sayaç değeri, 13:00–14:00: 1 MWh", { exact: true }),
     ).toBeVisible();
     await expect(
-        page.getByText("EPİAŞ değeri, 14:00–15:00: 2 MWh", { exact: true }),
+        page.getByText("Sayaç değeri, 14:00–15:00: 2 MWh", { exact: true }),
     ).toBeVisible();
     const noOverflow = async () =>
         expect(

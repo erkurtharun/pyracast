@@ -309,7 +309,7 @@ test("member submits a native production correction, sent again after a refusal 
     expect(direct).toEqual([]);
 });
 
-test("a member's staged revert names the EPİAŞ value only where one covers the interval exactly, and otherwise says the entered value is removed", async ({
+test("a member's staged revert names the meter reading only where one covers the interval exactly, and otherwise says the entered value is removed", async ({
     page,
 }) => {
     await member(page);
@@ -379,8 +379,8 @@ test("a member's staged revert names the EPİAŞ value only where one covers the
     const outcomes = [
         [
             "08:00–09:00",
-            "Use EPİAŞ value (2 MWh)",
-            "Use EPİAŞ value (2 MWh) for 08:00–09:00",
+            "Use meter reading (2 MWh)",
+            "Use meter reading (2 MWh) for 08:00–09:00",
             null,
         ],
         [
@@ -685,7 +685,7 @@ test("mobile admin reviews current context, refreshes a conflict and approves ex
     await expect(
         detail.getByText(/The rest of that hour will have no value/),
     ).toBeVisible();
-    await detail.getByText("EPİAŞ values", { exact: true }).click();
+    await detail.getByText("Meter readings", { exact: true }).click();
     await expect(detail.locator("details li")).toHaveText(
         /^9 Nov 2026, 08:00 \(UTC\+3\) – 9 Nov 2026, 09:00 \(UTC\+3\): 1\xa0MWh$/,
     );
@@ -740,16 +740,16 @@ test("mobile admin reviews current context, refreshes a conflict and approves ex
 for (const [replacement, lines, absent] of [
     [
         { ...reading, energy_mwh: 0, source_kind: "settlement_injection" },
-        ["Use EPİAŞ value (0 MWh)"],
+        ["Use meter reading (0 MWh)"],
         ["Remove entered value", "The interval will have no value."],
     ],
     [
         null,
         ["Remove entered value", "The interval will have no value."],
-        [/Use EPİAŞ value/],
+        [/Use meter reading/],
     ],
 ] as const)
-    test(`a revert in the inbox says what the interval will hold: ${replacement ? "the EPİAŞ value" : "no value"}`, async ({
+    test(`a revert in the inbox says what the interval will hold: ${replacement ? "the meter reading" : "no value"}`, async ({
         page,
     }) => {
         await mockApi(page);

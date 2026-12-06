@@ -93,7 +93,7 @@ test("intervals match by instant, not by their offset spelling", () => {
     ).toBe(false);
 });
 
-test("removing an entry names the EPİAŞ value only when that reading covers it exactly and no other entry overlaps the reading", () => {
+test("removing an entry names the meter reading only when that reading covers it exactly and no other entry overlaps the reading", () => {
     const entry = (starts_at: string, ends_at: string) => ({
         id: 1,
         configuration_id: 31,
