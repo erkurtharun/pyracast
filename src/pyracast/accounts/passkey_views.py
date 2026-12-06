@@ -1,6 +1,3 @@
-import time
-from collections.abc import Iterator
-from contextlib import contextmanager
 from typing import Any, cast
 
 from allauth.account.internal.flows.password_reset_by_code import PasswordResetVerificationProcess
@@ -15,7 +12,6 @@ from allauth.headless.mfa.response import (
     AddWebAuthnResponse,
     AuthenticatorResponse,
 )
-from allauth.mfa.adapter import get_adapter
 from allauth.mfa.models import Authenticator
 from allauth.mfa.webauthn.internal import auth, flows
 from django import forms
@@ -30,6 +26,7 @@ from pyracast.accounts.adapters import acting_on_judged_confirmation
 from pyracast.accounts.audit import SecurityEvent, record_security_event
 from pyracast.accounts.authorization import requires_admin_mfa
 from pyracast.accounts.mfa_views import PendingFactorView, shown_once
+from pyracast.accounts.passkey_ceremony import bind_ceremony, consume_ceremony, invalid_passkey
 from pyracast.accounts.processes import (
     PROVIDER_SIGNUP_SESSION_KEY,
     StartingView,
@@ -41,10 +38,6 @@ from pyracast.accounts.processes import (
 from pyracast.accounts.security import Factor, strongest_factor
 from pyracast.accounts.sessions import revoke_other_sessions
 from pyracast.accounts.step_up import StepUpAnswers, require_recent_mfa
-
-
-def invalid_passkey() -> ValidationError:
-    return get_adapter().validation_error("incorrect_code")
 
 
 def active_customer(user: User) -> bool:
@@ -119,21 +112,6 @@ class AuthenticatePasskeyInput(PasskeyInput, inputs.AuthenticateWebAuthnInput):
 
 class ReauthenticatePasskeyInput(PasskeyInput, inputs.ReauthenticateWebAuthnInput):
     pass
-
-
-def bind_ceremony(path: str, state: dict[str, Any]) -> None:
-    auth.set_state({**state, "path": path, "expires": time.time() + 300})
-
-
-@contextmanager
-def consume_ceremony(path: str) -> Iterator[dict[str, Any] | None]:
-    # allauth holds one challenge per session. Every submitted answer spends that challenge.
-    state = auth.get_state() or {}
-    try:
-        fresh = state.get("path") == path and time.time() < state.get("expires", 0)
-        yield state if fresh else None
-    finally:
-        auth.clear_state()
 
 
 def record_passkey_failure(

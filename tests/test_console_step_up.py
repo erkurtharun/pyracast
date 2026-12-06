@@ -382,14 +382,21 @@ def test_a_console_confirmation_holds_only_while_the_credential_state_it_was_giv
     assert client.get(reverse("admin:index")).status_code == 200
 
 
-# Credential changes another session commits while a console write runs; regenerating the
-# recovery codes also ends the account's other sessions.
-CHANGES_ELSEWHERE: dict[str, Callable[[Client], Any]] = {
-    "recovery-codes-regenerated": lambda other: call(
-        other, "post", "account/authenticators/recovery-codes"
+# Credential changes another session commits while a console write runs, with that session's
+# answer; a password change also ends every session of the account.
+CHANGES_ELSEWHERE: dict[str, tuple[Callable[[Client], Any], int]] = {
+    "password-changed": (
+        lambda other: call(
+            other,
+            "post",
+            "account/password/change",
+            {"current_password": PASSWORD, "new_password": PASSWORD + "-new"},
+        ),
+        401,
     ),
-    "address-removed": lambda other: call(
-        other, "delete", "account/email", {"email": "second@example.com"}
+    "address-removed": (
+        lambda other: call(other, "delete", "account/email", {"email": "second@example.com"}),
+        200,
     ),
 }
 
@@ -403,6 +410,10 @@ def test_a_console_write_that_passed_its_check_completes_and_the_next_one_is_ref
     # credential change committed later ends the confirmation for the next request.
     client, secret, now = operator
     user = User.objects.get(username="operator")
+    user.set_password(PASSWORD)
+    user.save(update_fields=["password"])
+    client.force_login(user)
+    with_proof(client, user, "mfa", age=60, reauthenticated=False, **factor_of(user))
     RecoveryCodes.activate(user)
     EmailAddress.objects.create(
         user=user, email="operator@example.com", verified=True, primary=True
@@ -419,21 +430,24 @@ def test_a_console_write_that_passed_its_check_completes_and_the_next_one_is_ref
     with_proof(other, user, "mfa", age=0, reauthenticated=True, **factor_of(user))
     checked = processes.end_stale_reauthentication
     answers: list[int] = []
+    commit, answer = CHANGES_ELSEWHERE[change]
 
     def changed_after_the_check(request: Any) -> None:
         checked(request)
         if request.path == settings_path and not answers:
-            elsewhere(lambda: answers.append(CHANGES_ELSEWHERE[change](other).status_code))
+            elsewhere(lambda: answers.append(commit(other).status_code))
 
     monkeypatch.setattr(processes, "end_stale_reauthentication", changed_after_the_check)
 
     response = client.post(settings_path, {"max_recipients": 8, "expected_max_recipients": 5})
     following = client.post(settings_path, {"max_recipients": 9, "expected_max_recipients": 8})
 
-    assert answers == [200]
+    assert answers == [answer]
     assert response.status_code == 302
     assert NotificationSettings.objects.get().max_recipients == 8
-    if change == "recovery-codes-regenerated":
+    if change == "password-changed":
+        user.refresh_from_db()
+        assert user.check_password(PASSWORD + "-new")
         assert following.status_code == 302
         assert following["Location"].startswith(reverse("admin:login"))
         assert client.get("/api/session/").json()["user"] is None
