@@ -242,7 +242,7 @@ def test_corrupt_source_metadata_and_changed_timezone(monkeypatch: pytest.Monkey
 
 
 @pytest.mark.parametrize("power_kw", [0.4, 2.0])
-def test_an_extreme_configuration_cannot_compute_a_new_reference_figure(
+def test_an_extreme_capacity_cannot_compute_a_new_reference_figure(
     monkeypatch: pytest.MonkeyPatch, power_kw: float
 ) -> None:
     system, plant = make_plant(monkeypatch)

@@ -121,7 +121,8 @@ sequenceDiagram
 - Each revision is immutable. Both values must be finite and positive. Start days are unique,
   adjacent pairs differ, and one row must be in force today. A stale save can preserve changes
   to other rows. Deleting between equal neighbors keeps the earlier neighbor.
-- A save is checked in one order (`capacity.apply`): the targeted entry (unknown, already as
+- A request whose fields pass the serializer (a zero or missing value is a field error before
+  any other check) is checked in one order (`capacity.apply`): the targeted entry (unknown, already as
   requested, changed since); a delete's neighbors as shown; for a move, the rows it leaves
   being equal now, a conflict only when the move was valid on the shown list; then on the
   latest list a row in force today, no row before the production start, positive values, a

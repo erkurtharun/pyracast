@@ -481,7 +481,7 @@ def test_a_correction_joining_rows_shown_equal_stays_a_field_error_after_a_neigh
 
 @pytest.mark.parametrize("stale", [False, True], ids=["shown", "after-other-writer"])
 @pytest.mark.parametrize("taken", [1, 3], ids=["day-before", "day-after"])
-def test_a_correction_onto_a_day_shown_taken_stays_a_field_error_after_neighbours_became_equal(
+def test_a_correction_onto_a_taken_neighbour_day_is_a_field_error_naming_that_entry(
     monkeypatch: pytest.MonkeyPatch, taken: int, stale: bool
 ) -> None:
     rows = [JANUARY, MARCH, JUNE]
