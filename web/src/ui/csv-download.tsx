@@ -8,6 +8,7 @@ import {
     type CsvTexts,
 } from "@/lib/csv";
 import { useLabel } from "./vocabulary";
+import { useWorkspaceCapabilities } from "./workspace-access";
 
 function useCsvTexts(): CsvTexts {
     const t = useTranslations("CsvFile");
@@ -33,6 +34,7 @@ export function CsvDownload({
     const t = useTranslations("CsvDownload");
     const common = useTranslations("Common");
     const texts = useCsvTexts();
+    if (!useWorkspaceCapabilities().download) return null;
     return (
         <button
             type="button"

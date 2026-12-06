@@ -5,6 +5,7 @@ import { apiUrl } from "@/lib/api/client";
 import { displayMessage } from "@/lib/api/errors";
 import { sendDownload } from "@/lib/api/lane";
 import type { components } from "@/lib/schema";
+import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 
 const XLSX =
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -31,6 +32,7 @@ export function ComparisonExport({
     const error = state.status === "failed" ? state.message : undefined;
     const preparing = state.status === "preparing";
     const running = useRef(false);
+    const { download: allowed } = useWorkspaceCapabilities();
 
     async function download() {
         if (running.current || unavailable) return;
@@ -72,6 +74,7 @@ export function ComparisonExport({
         }
     }
 
+    if (!allowed) return null;
     return (
         <>
             <button

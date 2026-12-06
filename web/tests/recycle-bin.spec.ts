@@ -42,6 +42,9 @@ test("bin rows are titled with the plant name and a restored plant opens from th
     const row = page.getByRole("listitem").filter({ hasText: plant.name });
     await expect(row.getByRole("heading", { name: plant.name })).toBeVisible();
     await expect(row).not.toContainText(region.name);
+    await expect(
+        row.getByRole("button", { name: `Restore ${plant.name}` }),
+    ).toBeVisible();
     await row.getByRole("button", { name: `Restore ${plant.name}` }).click();
     const notice = page.getByRole("status").filter({
         hasText: `${plant.name} restored.`,

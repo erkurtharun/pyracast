@@ -27,6 +27,7 @@ from pyracast.metering.official_schedule_scheduler import (
     DAY,
     enqueue_official_schedule_jobs,
     queue_official_schedule_backfill,
+    retry_missed_official_schedules,
 )
 from pyracast.metering.official_schedules import configure_official_schedule
 from pyracast.plants.models import Plant
@@ -35,6 +36,8 @@ from tests.support.domain import NOW, System
 from tests.support.metering import connect
 from tests.support.official_schedule import automatic_mapping, stored_snapshot
 from tests.support.official_schedule_jobs import (
+    EVENING,
+    MIDNIGHT,
     MOVED_UNIT,
     TODAY,
     UNIT,
@@ -47,21 +50,105 @@ from tests.support.trash_operations import sibling_plant
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
+@pytest.mark.parametrize("status", [EpiasJobStatus.PENDING, EpiasJobStatus.FAILED])
+def test_the_console_counts_and_offers_retry_only_from_the_delivery_day(
+    setup: tuple[System, Plant, JobProvider],
+    monkeypatch: pytest.MonkeyPatch,
+    status: EpiasJobStatus,
+) -> None:
+    system, plant, _ = setup
+    mapping = manual_mapping(system, plant)
+    delivery_day = TODAY + DAY
+    jobs = OfficialScheduleJob.objects.filter(mapping=mapping, target_date=delivery_day)
+    jobs.create(
+        mapping=mapping,
+        target_date=delivery_day,
+        available_at=EVENING,
+        status=status,
+        last_error=EpiasJobError.PROVIDER_FAILURE,
+        retry_until=MIDNIGHT + timedelta(days=1, hours=9),
+        attempts=1,
+    )
+    client, operator = verified_admin()
+    plan_url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
+    overview_url = reverse("admin:index")
+    first = format_date(mapping.starts_on, "j M Y")
+    label = format_date(delivery_day, "j M Y")
+    before = jobs.values().get()
+
+    monkeypatch.setattr(timezone, "now", lambda: EVENING)
+    evening_plan = client.get(plan_url).content.decode()
+    evening_overview = client.get(overview_url).content.decode()
+    assert f"Received 0 of 7 days since {first}." in evening_plan
+    assert "Plans not received" not in evening_plan
+    assert "Plant schedule (KGÜP)" not in evening_overview
+    assert retry_missed_official_schedules(operator, plant.pk, now=EVENING) == 0
+    assert jobs.values().get() == before
+
+    monkeypatch.setattr(timezone, "now", lambda: MIDNIGHT)
+    midnight_plan = client.get(plan_url).content.decode()
+    midnight_overview = client.get(overview_url).content.decode()
+    assert f"Received 0 of 8 days since {first}." in midnight_plan
+    if status == EpiasJobStatus.FAILED:
+        assert f"Could not collect the plan: {label}" in midnight_plan
+        assert "Plant schedule (KGÜP)" in midnight_overview
+        assert f'href="{plan_url}#missed-title">Try 1 day again' in midnight_overview
+        assert "Try 1 day again" in midnight_plan
+    else:
+        assert "Plans not received" not in midnight_plan
+        assert "Plant schedule (KGÜP)" not in midnight_overview
+
+
+def test_a_held_delivery_day_needs_mapping_review_instead_of_retry(
+    setup: tuple[System, Plant, JobProvider],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, _ = setup
+    delivery_day = TODAY + DAY
+    mapping = automatic_mapping(system, plant, delivery_day, NOW, unit=UNIT)
+    revision = mapping.connection_revision
+    assert revision is not None
+    ScheduleDiscoveryJob.objects.create(
+        connection_revision=revision,
+        status=EpiasJobStatus.FAILED,
+        last_error=OfficialScheduleDiscoveryError.MAPPING_CHANGED,
+        available_at=NOW,
+    )
+    jobs = OfficialScheduleJob.objects.filter(mapping=mapping, target_date=delivery_day)
+    jobs.create(
+        mapping=mapping,
+        target_date=delivery_day,
+        available_at=NOW,
+        status=EpiasJobStatus.FAILED,
+        last_error=EpiasJobError.PROVIDER_FAILURE,
+        retry_until=MIDNIGHT + timedelta(days=1, hours=9),
+    )
+    before = jobs.values().get()
+    monkeypatch.setattr(timezone, "now", lambda: MIDNIGHT)
+    client, operator = verified_admin()
+    plan_url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
+    page = client.get(plan_url).content.decode()
+    assert "Review mapping" in page
+    assert "Plans not received" not in page
+    assert retry_missed_official_schedules(operator, plant.pk, now=MIDNIGHT) == 0
+    assert jobs.values().get() == before
+
+
 @pytest.mark.parametrize(
-    ("received", "failed_offset", "show_progress", "review"),
+    ("received", "failed_today", "show_progress", "review"),
     [
-        (6, None, True, False),
-        (10, None, False, False),
-        (10, 1, False, False),
-        (9, 0, False, False),
-        (6, None, False, True),
+        (6, False, True, False),
+        (10, False, False, False),
+        (6, True, True, False),
+        (9, True, False, False),
+        (6, False, False, True),
     ],
-    ids=["waiting", "complete", "complete-with-missed-tomorrow", "settled", "mapping-review"],
+    ids=["waiting", "complete", "waiting-with-missed-today", "settled", "mapping-review"],
 )
 def test_past_plan_coverage_shows_progress_only_while_collection_can_continue(
     setup: tuple[System, Plant, JobProvider],
     received: int,
-    failed_offset: int | None,
+    failed_today: bool,
     show_progress: bool,
     review: bool,
 ) -> None:
@@ -84,11 +171,10 @@ def test_past_plan_coverage_shows_progress_only_while_collection_can_continue(
             last_error=OfficialScheduleDiscoveryError.MAPPING_CHANGED,
             available_at=NOW,
         )
-    if failed_offset is not None:
-        failed_day = TODAY + failed_offset * DAY
+    if failed_today:
         OfficialScheduleJob.objects.create(
             mapping=mapping,
-            target_date=failed_day,
+            target_date=TODAY,
             status=EpiasJobStatus.FAILED,
             available_at=NOW,
         )
@@ -115,8 +201,8 @@ def test_past_plan_coverage_shows_progress_only_while_collection_can_continue(
     else:
         assert progress is None
     assert ("Collection continues in the background." in past_plans) == show_progress
-    if failed_offset is not None:
-        label = format_date(TODAY + failed_offset * DAY, "j M Y")
+    if failed_today:
+        label = format_date(TODAY, "j M Y")
         assert "Plans not received" in page
         assert f"Could not collect the plan: {label}" in page
         assert label not in past_plans
@@ -168,20 +254,64 @@ def test_coverage_limits_collection_to_366_days_through_today(
     assert f"Received 0 of 366 days since {first_label}." in response.content.decode()
 
 
-def test_permanent_daily_failure_is_not_requeued_by_the_scheduler(
+def test_permanent_daily_failure_returns_three_times_then_stays_final(
     setup: tuple[System, Plant, JobProvider],
 ) -> None:
     system, plant, provider = setup
     mapping = manual_mapping(system, plant)
     enqueue_official_schedule_jobs(NOW)
-    job = OfficialScheduleJob.objects.get(mapping=mapping, target_date=TODAY + DAY)
+    job = OfficialScheduleJob.objects.get(mapping=mapping, target_date=TODAY)
     provider.error = EpiasError("epias_request_failed", retryable=False, http_status=400)
-    assert not run_official_schedule_job(job.pk, now=NOW)
-    for current in (NOW, NOW + DAY, NOW + 2 * DAY):
-        enqueue_official_schedule_jobs(current)
+    for count in (1, 2, 3):
+        assert not run_official_schedule_job(job.pk, now=job.available_at)
         job.refresh_from_db()
-        assert (job.status, job.attempts) == (EpiasJobStatus.FAILED, 1)
-    assert provider.requests == [TODAY + DAY]
+        assert (job.status, job.attempts, job.automatic_returns) == (
+            EpiasJobStatus.PENDING,
+            2,
+            count,
+        )
+    assert not run_official_schedule_job(job.pk, now=job.available_at)
+    job.refresh_from_db()
+    final = job.available_at
+    for current in (final, final + DAY, final + 2 * DAY):
+        enqueue_official_schedule_jobs(current)
+        assert not run_official_schedule_job(job.pk, now=current)
+        job.refresh_from_db()
+        assert (job.status, job.attempts, job.automatic_returns) == (EpiasJobStatus.FAILED, 3, 3)
+    assert provider.requests == [TODAY] * 4
+
+
+def test_the_plan_page_counts_a_return_as_waiting_and_links_to_the_waiting_steps(
+    setup: tuple[System, Plant, JobProvider],
+) -> None:
+    system, plant, provider = setup
+    day = TODAY - DAY
+    final_day = TODAY - 2 * DAY
+    mapping = automatic_mapping(system, plant, final_day, NOW, provider_plant_id=22, unit=UNIT)
+    stored_snapshot(mapping, TODAY, NOW)
+    returning = OfficialScheduleJob.objects.create(
+        mapping=mapping, target_date=day, available_at=NOW, attempts=2
+    )
+    OfficialScheduleJob.objects.create(
+        mapping=mapping,
+        target_date=final_day,
+        available_at=NOW,
+        status=EpiasJobStatus.FAILED,
+        last_error=EpiasJobError.PROVIDER_FAILURE,
+    )
+    provider.error = EpiasError("epias_request_failed", http_status=503)
+    assert not run_official_schedule_job(returning.pk, now=NOW)
+    client, _ = verified_admin()
+    url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
+    page = client.get(url).content.decode()
+    assert format_date(day, "j M Y") not in page
+    assert f"Could not collect the plan: {format_date(final_day, 'j M Y')}" in page
+    assert "Try 1 day again" in page
+    assert "Received 1 of 3 days" in page
+    assert "Collection continues in the background." in page
+    assert "These days are not tried again automatically." in page
+    assert 'id="basis-title"' in page
+    assert 'id="missed-title"' in page
 
 
 def test_retry_restores_missed_days_and_keeps_daily_priority_and_provider_pause(
@@ -189,9 +319,10 @@ def test_retry_restores_missed_days_and_keeps_daily_priority_and_provider_pause(
 ) -> None:
     system, plant, provider = setup
     mapping = manual_mapping(system, plant)
-    yesterday, tomorrow = TODAY - DAY, TODAY + DAY
+    yesterday = TODAY - DAY
     queue_official_schedule_backfill(system.admin, plant.pk, yesterday, yesterday, now=NOW)
     history = OfficialScheduleJob.objects.get(mapping=mapping, target_date=yesterday)
+    OfficialScheduleJob.objects.filter(pk=history.pk).update(automatic_returns=3)
     provider.available_hours = 0
     for _ in range(3):
         assert not run_official_schedule_job(history.pk, now=history.available_at)
@@ -201,7 +332,8 @@ def test_retry_restores_missed_days_and_keeps_daily_priority_and_provider_pause(
     current = history.available_at + timedelta(minutes=1)
     monkeypatch.setattr(timezone, "now", lambda: current)
     enqueue_official_schedule_jobs(current)
-    daily = OfficialScheduleJob.objects.get(mapping=mapping, target_date=tomorrow)
+    daily = OfficialScheduleJob.objects.get(mapping=mapping, target_date=TODAY)
+    OfficialScheduleJob.objects.filter(pk=daily.pk).update(automatic_returns=3)
     deadline = daily.retry_until
     assert deadline is not None
     assert deadline > current
@@ -219,7 +351,7 @@ def test_retry_restores_missed_days_and_keeps_daily_priority_and_provider_pause(
     archived = OfficialScheduleJob.objects.create(
         mapping=mapping, target_date=archived_day, available_at=NOW, status=EpiasJobStatus.FAILED
     )
-    pending = OfficialScheduleJob.objects.get(mapping=mapping, target_date=TODAY)
+    pending = OfficialScheduleJob.objects.get(mapping=mapping, target_date=TODAY - 3 * DAY)
     running = OfficialScheduleJob.objects.get(mapping=mapping, target_date=TODAY - 2 * DAY)
     running.status = EpiasJobStatus.RUNNING
     running.lease_token = uuid4()
@@ -242,7 +374,7 @@ def test_retry_restores_missed_days_and_keeps_daily_priority_and_provider_pause(
     url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
     page = client.get(url).content.decode()
     assert "Plans not received" in page
-    failure = f"Could not collect the plan: {format_date(tomorrow, 'j M Y')}"
+    failure = f"Could not collect the plan: {format_date(TODAY, 'j M Y')}"
     unpublished = f"EPİAŞ did not publish a complete plan: {format_date(yesterday, 'j M Y')}"
     assert page.index(failure) < page.index(unpublished)
     assert "These days are not tried again automatically." in page
@@ -254,6 +386,7 @@ def test_retry_restores_missed_days_and_keeps_daily_priority_and_provider_pause(
     for job in (daily, history):
         job.refresh_from_db()
         assert (job.status, job.attempts, job.last_error) == (EpiasJobStatus.PENDING, 0, "")
+        assert job.automatic_returns == 3
         assert job.dispatched_at is None
         assert job.available_at == current
     assert daily.retry_until == deadline
@@ -269,7 +402,7 @@ def test_retry_restores_missed_days_and_keeps_daily_priority_and_provider_pause(
     assert reserve_official_schedule_jobs(current) == []
     assert reserve_official_schedule_jobs(pause_until) == [daily.pk]
     assert run_official_schedule_job(daily.pk, now=pause_until)
-    assert OfficialScheduleSnapshot.objects.filter(mapping=mapping, target_date=tomorrow).exists()
+    assert OfficialScheduleSnapshot.objects.filter(mapping=mapping, target_date=TODAY).exists()
 
 
 @pytest.mark.parametrize(
@@ -426,7 +559,7 @@ def test_missed_dates_show_five_per_reason_and_retry_all_days(
 ) -> None:
     system, plant, _ = setup
     mapping = automatic_mapping(system, plant, TODAY - 20 * DAY, NOW)
-    failed = tuple(TODAY + (1 - offset) * DAY for offset in range(7))
+    failed = tuple(TODAY - offset * DAY for offset in range(7))
     unpublished = tuple(TODAY - (offset + 7) * DAY for offset in range(6))
     OfficialScheduleJob.objects.bulk_create(
         OfficialScheduleJob(mapping=mapping, target_date=day, available_at=NOW, status=status)
@@ -505,10 +638,13 @@ def test_an_older_day_with_a_manual_mapping_today_shows_progress_only_if_it_can_
 @pytest.mark.parametrize(
     ("offset", "resolution"),
     [(-1, "manual"), (-1, "stored"), (1, "stored")],
-    ids=["manual-override", "stored-past-day", "stored-tomorrow"],
+    ids=["manual-override", "stored-past-day", "stored-on-delivery-day"],
 )
 def test_mapping_review_disappears_when_a_held_day_is_resolved(
-    setup: tuple[System, Plant, JobProvider], offset: int, resolution: str
+    setup: tuple[System, Plant, JobProvider],
+    monkeypatch: pytest.MonkeyPatch,
+    offset: int,
+    resolution: str,
 ) -> None:
     system, plant, _ = setup
     held_day = TODAY + offset * DAY
@@ -530,6 +666,9 @@ def test_mapping_review_disappears_when_a_held_day_is_resolved(
     )
     client, _ = verified_admin()
     url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
+    if offset > 0:
+        assert "Review mapping" not in client.get(url).content.decode()
+        monkeypatch.setattr(timezone, "now", lambda: MIDNIGHT)
     html = client.get(url).content.decode()
     assert "Review mapping" in html
     assert "<progress" not in html
@@ -539,7 +678,17 @@ def test_mapping_review_disappears_when_a_held_day_is_resolved(
             plant.pk, actor=system.admin, starts_on=held_day, ends_before=TODAY, units=(UNIT,)
         )
     else:
-        stored_snapshot(automatic, held_day, NOW)
+        stored_snapshot(automatic, held_day, timezone.now())
+        if offset > 0:
+            assert "Review mapping" in client.get(url).content.decode()
+            monkeypatch.setattr(timezone, "now", lambda: MIDNIGHT + DAY)
+            configure_official_schedule(
+                plant.pk,
+                actor=system.admin,
+                starts_on=held_day + DAY,
+                ends_before=None,
+                units=(UNIT,),
+            )
     html = client.get(url).content.decode()
     assert "Review mapping" not in html
     assert "Advanced options" in html

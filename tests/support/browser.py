@@ -28,19 +28,30 @@ from pyracast.accounts.adapters import AccountAdapter
 from pyracast.accounts.mfa import MFAAdapter
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.calculation import calculate
-from pyracast.forecasts.models import CollectionJob
+from pyracast.forecasts.models import CollectionJob, ForecastSnapshot
 from pyracast.forecasts.validation import validate_binding
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.plants.approval import approve_region
-from pyracast.plants.capacity import Values
+from pyracast.plants.capacity import Row, Values
+from pyracast.plants.forecast_archive import forecast_cutoff
+from pyracast.plants.forecasting import forecast_payload, power_intervals
+from pyracast.plants.models import (
+    ForecastSeries,
+    MethodIssue,
+    MethodIssueStatus,
+    Plant,
+    PlantMethodFacts,
+)
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.sites import submit_site
+from pyracast.plants.transfer import transfer_model
 from pyracast.providers import FixtureProvider
 from pyracast.regions.models import Region, RegionLocationChangeRequest
 from pyracast.regions.operations import request_location_change, submit_region
 from tests.support.domain import FakeAdapter, System, make_system, plant_today, seed_binding
 from tests.support.gateway_routes import SITE, backend_route
 from tests.support.jobs import collect
+from tests.support.method_issues import enrol_capacity
 from tests.support.notifications import freeze, store
 from tests.support.plant_operations import publish_snapshot, snapshot_for
 
@@ -284,6 +295,62 @@ def seed_forecast_days(system: System) -> ForecastDays:
     )
     assert collect(history_job.pk, FixtureProvider(), calculate, timezone.now())
     return ForecastDays(now, job.target_date, today, history)
+
+
+def issue_forecast_days(plant: Plant, days: ForecastDays, actor: User) -> None:
+    configuration = plant.current_configuration
+    assert configuration is not None
+    now = timezone.now()
+    series = ForecastSeries.OPEN_BLEND_V2
+    rows = (Row(1, days.history, 100, 130),)
+    capacity = enrol_capacity(plant, actor, now, rows)
+    facts = PlantMethodFacts.objects.create(
+        latitude=plant.region.latitude,
+        longitude=plant.region.longitude,
+        plant=plant,
+        revision=1,
+        altitude_m=100,
+        history_from=days.history,
+        recorded_at=now,
+        actor=actor,
+        reason="Use the declared plant capacity",
+    )
+    model = transfer_model(configuration, None)
+    for day in (days.today, days.target):
+        snapshot = ForecastSnapshot.objects.get(
+            binding=configuration.binding, job__target_date=day, source_kind="forecast"
+        )
+        payloads = {
+            str(resolution): forecast_payload(
+                configuration, snapshot, None, day, resolution, model_version=model, rows=rows
+            )
+            for resolution in (30, 60)
+        }
+        steps = power_intervals(snapshot, configuration, model_version=model, rows=rows)
+        MethodIssue.objects.create(
+            plant=plant,
+            capacity=capacity,
+            facts=facts,
+            configuration=configuration,
+            version=series,
+            slot_at=now,
+            reference_at=now,
+            issued_at=now,
+            target_date=day,
+            cutoff_at=forecast_cutoff(day, configuration),
+            mode="paid",
+            status=MethodIssueStatus.ISSUED,
+            payloads=payloads,
+            outage_scenarios={"30": None, "60": None},
+            steps=[
+                {
+                    "start": row.start.isoformat(),
+                    "end": row.end.isoformat(),
+                    "power_mw": row.power_mw,
+                }
+                for row in steps
+            ],
+        )
 
 
 @dataclass(frozen=True)

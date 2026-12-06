@@ -17,6 +17,7 @@ from pyracast.metering.models import (
     OfficialScheduleSource,
     ScheduleDiscoveryJob,
 )
+from pyracast.metering.official_schedule_discovery import official_schedule_discovery_status
 from pyracast.metering.official_schedule_precedence import (
     preferred_schedule_days,
     preferred_schedule_mappings,
@@ -49,15 +50,6 @@ class OfficialScheduleProgress:
     @property
     def missing(self) -> int:
         return self.requested - self.archived
-
-
-@dataclass(frozen=True)
-class OfficialScheduleStatus:
-    next_date: date
-    next_mapped: bool
-    next_snapshot: OfficialScheduleSnapshot | None
-    next_job: OfficialScheduleJob | None
-    latest_archive: OfficialScheduleSnapshot | None
 
 
 type CollectionStatus = Literal[
@@ -112,6 +104,31 @@ class ScheduleCollectionFacts:
     coverage: ScheduleCoverage | None
     missed: tuple[MissedScheduleDay, ...]
     review_needed: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ScheduleSteps:
+    review: bool
+    basis: bool
+    missed: int
+
+
+def needs_mapping_review(
+    collection: OfficialScheduleCollection, facts: ScheduleCollectionFacts
+) -> bool:
+    return collection.status in ("review", "stopped") or facts.review_needed
+
+
+def schedule_steps(plant: Plant, now: datetime) -> ScheduleSteps:
+    today = now.astimezone(TIMEZONE).date()
+    discovery = official_schedule_discovery_status(plant.pk, now=now)
+    collection = schedule_collection(plant, today, discovery)
+    facts = schedule_collection_facts(plant, today)
+    return ScheduleSteps(
+        needs_mapping_review(collection, facts),
+        bool(unconfirmed_plan_days(plant)),
+        len(facts.missed),
+    )
 
 
 def schedule_collection(
@@ -216,13 +233,12 @@ def basis_periods(
 
 def schedule_collection_facts(plant: Plant, today: date) -> ScheduleCollectionFacts:
     floor = today - (HISTORY_DAYS - 1) * DAY
-    tomorrow = today + DAY
-    days = collection_days(plant.pk, floor, tomorrow)
+    days = collection_days(plant.pk, floor, today)
     expected = {(mapping.pk, day) for day, mapping in days.items()}
     archived = (
         OfficialScheduleSnapshot.objects.filter(
             mapping_id__in={mapping.pk for mapping in days.values()},
-            target_date__range=(floor, tomorrow),
+            target_date__range=(floor, today),
         )
         .values_list("mapping_id", "target_date")
         .distinct()
@@ -240,15 +256,14 @@ def schedule_collection_facts(plant: Plant, today: date) -> ScheduleCollectionFa
         .filter(connection_revision_id__in={days[day].connection_revision_id for day in missing})
         .exists()
     )
-    past = days.keys() - {tomorrow}
     coverage = (
         ScheduleCoverage(
-            first=min(past),
-            expected=len(past),
-            received=len(past & received),
-            waiting=len(past - received - settled),
+            first=min(days),
+            expected=len(days),
+            received=len(received),
+            waiting=len(missing - settled),
         )
-        if past
+        if days
         else None
     )
     return ScheduleCollectionFacts(coverage, tuple(missed), review_needed)
@@ -297,26 +312,13 @@ def schedule_progress(plant: Plant, first: date, last: date) -> OfficialSchedule
     )
 
 
-def schedule_status(plant: Plant, now: datetime) -> OfficialScheduleStatus:
-    local = now.astimezone(TIMEZONE)
-    target = local.date() + DAY
+def latest_schedule_archive(plant: Plant) -> OfficialScheduleSnapshot | None:
     mappings = eligible_mappings().filter(plant=plant)
-    target_mappings = preferred_schedule_mappings(mappings, target)
-    recent = (
-        preferred_schedule_snapshots(
-            OfficialScheduleSnapshot.objects.filter(mapping__in=mappings, target_date__lte=target)
-        )
+    return (
+        preferred_schedule_snapshots(OfficialScheduleSnapshot.objects.filter(mapping__in=mappings))
         .defer("unit_series")
         .order_by("-target_date", "-retrieved_at")
-    )
-    return OfficialScheduleStatus(
-        next_date=target,
-        next_mapped=target_mappings.exists(),
-        next_snapshot=recent.filter(target_date=target).first(),
-        next_job=OfficialScheduleJob.objects.filter(
-            mapping__in=target_mappings, target_date=target
-        ).first(),
-        latest_archive=recent.first(),
+        .first()
     )
 
 

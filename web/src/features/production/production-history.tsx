@@ -20,7 +20,7 @@ import {
 } from "@/ui/form";
 import { Notice, ReadFailed } from "@/ui/ui";
 import { useCodeLabel, useLabel, useReceipt } from "@/ui/vocabulary";
-import { useCanManageWorkspace } from "@/ui/workspace-access";
+import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { ProductionDayNav } from "./history/day-nav";
 import { IntervalEditor } from "./history/interval-editor";
 import {
@@ -81,7 +81,7 @@ export function ProductionHistory({
     const receipt = useReceipt();
     const reason = useCodeLabel("ProductionHistory.reasons");
     const label = useLabel();
-    const canManage = useCanManageWorkspace();
+    const { manage: canManage, propose } = useWorkspaceCapabilities();
     const proposals = useTranslations("ChangeRequests");
     const plant = useExportPlant();
     const [reconciled, setReconciled] = useState<{
@@ -98,7 +98,9 @@ export function ProductionHistory({
         ? "none"
         : canManage
           ? "direct"
-          : "propose";
+          : propose
+            ? "propose"
+            : "none";
     const [screen, setScreen] = useState(() => initialScreen(date, access));
     // Each message replaces the spoken node, so a message said again is announced again.
     const [message, setSaid] = useState({ text: "", count: 0 });
@@ -499,7 +501,7 @@ export function ProductionHistory({
                             </span>
                         )}
                     </div>
-                    {!canManage &&
+                    {propose &&
                         rows.length > 0 &&
                         !rows.some((row) => row.can_propose) && (
                             <Notice>

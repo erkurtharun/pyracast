@@ -1,10 +1,9 @@
 from datetime import date, datetime
 
-from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 
-from pyracast.accounts.authorization import tenant_membership
+from pyracast.accounts.authorization import WorkspaceAccess, confirm_access
 from pyracast.db import read_snapshot
 from pyracast.errors import UNEXPECTED, DomainError, ErrorCode
 from pyracast.forecasts.faults import DamagedStoredDataError, log_fault, stored_data
@@ -21,7 +20,7 @@ FORECAST_DAYS = range(-366, 3)
 
 
 def plant_outlook(
-    actor: User,
+    access: WorkspaceAccess,
     tenant_id: int,
     region_id: int,
     plant_id: int,
@@ -32,7 +31,7 @@ def plant_outlook(
     mode: RequestedMode = "auto",
 ) -> dict[str, object]:
     with read_snapshot():
-        tenant_membership(actor, tenant_id)
+        confirm_access(access, tenant_id)
         region = Region.objects.active().get(pk=region_id, tenant_id=tenant_id)
         plant = Plant.objects.get(pk=plant_id, region=region)
         plant.region = region

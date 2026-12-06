@@ -28,17 +28,23 @@ import {
 import { Brand } from "@/ui/brand";
 import { LanguageSelect } from "@/ui/language-select";
 import { Empty, Notice, RefreshFailed } from "@/ui/ui";
-import { WorkspaceAccess } from "@/ui/workspace-access";
+import {
+    memberCapabilities,
+    visitCapabilities,
+    WorkspaceCapabilities,
+} from "@/ui/workspace-access";
 import {
     useSavedFigures,
     useShownWorkspace,
 } from "@/features/saved/saved-figures";
 import { RecentDeletionProvider } from "@/features/trash/recent-deletion";
 import { InstallApp } from "./install-app";
+import { SupportWorkspace } from "./support-workspace";
 import { chooseWorkspace, rememberWorkspace } from "./workspace-choice";
 
 const Workspace = createContext<{
-    tenant?: Tenant;
+    tenant?: Pick<Tenant, "id" | "name">;
+    member?: Tenant;
     user: SessionUser;
     navigating: boolean;
 } | null>(null);
@@ -59,6 +65,10 @@ export function useOptionalWorkspace() {
     return useWorkspaceContext().tenant;
 }
 
+export function useWorkspaceMembership() {
+    return useWorkspaceContext().member;
+}
+
 export function useNavigating() {
     return useWorkspaceContext().navigating;
 }
@@ -71,6 +81,42 @@ function switchTarget(screen: Screen, tenant: Tenant) {
 }
 
 export function WorkspaceShell({
+    tenantId,
+    children,
+}: {
+    tenantId?: number;
+    children: ReactNode;
+}) {
+    const { session, supportVisit } = useSessionState();
+    if (supportVisit && session?.user)
+        return (
+            <WorkspaceCapabilities value={visitCapabilities}>
+                <Workspace
+                    value={{
+                        tenant: {
+                            id: supportVisit.tenant_id,
+                            name: supportVisit.workspace,
+                        },
+                        user: session.user,
+                        navigating: false,
+                    }}
+                >
+                    <Suspense>
+                        <SupportWorkspace visit={supportVisit}>
+                            {children}
+                        </SupportWorkspace>
+                    </Suspense>
+                </Workspace>
+            </WorkspaceCapabilities>
+        );
+    return (
+        <MemberWorkspaceShell tenantId={tenantId}>
+            {children}
+        </MemberWorkspaceShell>
+    );
+}
+
+function MemberWorkspaceShell({
     tenantId,
     children,
 }: {
@@ -150,28 +196,36 @@ export function WorkspaceShell({
             </a>
             <aside className="sidebar">
                 <Brand surface="dark" />
-                <div className="workspace-label">{t("workspace")}</div>
-                <label className="tenant-select">
-                    <span className="sr-only">{t("workspace")}</span>
-                    <select
-                        value={tenant?.id ?? ""}
-                        onChange={(event) => {
-                            const next = rows.find(
-                                (row) => row.id === Number(event.target.value),
-                            );
-                            if (next) go(switchTarget(screen, next));
-                        }}
-                    >
-                        {!tenant && (
-                            <option value="">{t("noWorkspaces")}</option>
-                        )}
-                        {rows.map((row) => (
-                            <option key={row.id} value={row.id}>
-                                {row.name}
-                            </option>
-                        ))}
-                    </select>
-                </label>
+                {!user.is_platform_account && (
+                    <>
+                        <div className="workspace-label">{t("workspace")}</div>
+                        <label className="tenant-select">
+                            <span className="sr-only">{t("workspace")}</span>
+                            <select
+                                value={tenant?.id ?? ""}
+                                onChange={(event) => {
+                                    const next = rows.find(
+                                        (row) =>
+                                            row.id ===
+                                            Number(event.target.value),
+                                    );
+                                    if (next) go(switchTarget(screen, next));
+                                }}
+                            >
+                                {!tenant && (
+                                    <option value="">
+                                        {t("noWorkspaces")}
+                                    </option>
+                                )}
+                                {rows.map((row) => (
+                                    <option key={row.id} value={row.id}>
+                                        {row.name}
+                                    </option>
+                                ))}
+                            </select>
+                        </label>
+                    </>
+                )}
                 {tenant?.role === "viewer" && (
                     <p className="workspace-label workspace-readonly">
                         {t("readOnly")}
@@ -181,22 +235,24 @@ export function WorkspaceShell({
                     {user.can_admin && (
                         <a href="/admin/">{t("administration")}</a>
                     )}
-                    <button
-                        {...entry(
-                            screen === "portfolio" ||
-                                screen === "plant" ||
-                                screen === "trash",
-                        )}
-                        onClick={() =>
-                            go(
-                                tenant
-                                    ? routes.portfolio(tenant.id)
-                                    : routes.workspaces(),
-                            )
-                        }
-                    >
-                        <span aria-hidden="true">▦</span> {t("overview")}
-                    </button>
+                    {(!user.is_platform_account || tenant) && (
+                        <button
+                            {...entry(
+                                screen === "portfolio" ||
+                                    screen === "plant" ||
+                                    screen === "trash",
+                            )}
+                            onClick={() =>
+                                go(
+                                    tenant
+                                        ? routes.portfolio(tenant.id)
+                                        : routes.workspaces(),
+                                )
+                            }
+                        >
+                            <span aria-hidden="true">▦</span> {t("overview")}
+                        </button>
+                    )}
                     {tenant && canManage && (
                         <button
                             {...entry(screen === "members")}
@@ -274,8 +330,14 @@ export function WorkspaceShell({
                     )}
                     {changed && <Notice>{errors("sessionChanged")}</Notice>}
                     <RefreshFailed resource={tenants} />
-                    <WorkspaceAccess value={screen === "account" || canManage}>
-                        <Workspace value={{ tenant, user, navigating }}>
+                    <WorkspaceCapabilities
+                        value={memberCapabilities(
+                            screen === "account" || canManage,
+                        )}
+                    >
+                        <Workspace
+                            value={{ tenant, member: tenant, user, navigating }}
+                        >
                             <RecentDeletionProvider tenant={tenant?.id}>
                                 {screen === "account" ? (
                                     children
@@ -316,7 +378,7 @@ export function WorkspaceShell({
                                 )}
                             </RecentDeletionProvider>
                         </Workspace>
-                    </WorkspaceAccess>
+                    </WorkspaceCapabilities>
                 </main>
             </div>
         </div>

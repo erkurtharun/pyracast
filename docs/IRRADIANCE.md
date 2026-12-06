@@ -516,21 +516,22 @@ come from live issues and eligible past-day estimates at 60 minutes, before outa
 Automatic selects the eligible day-ahead issue closest to the complete measured total.
 Without comparable totals it uses the newest day-ahead issue, then the newest offered issue.
 Days before the first eligible live issue use the newest eligible past-day estimate for their
-date. A selected update time uses only an eligible forecast at that time. Days with both values
-contribute to daily MAE, signed bias and the forecast error rate.
+date. A selected update time uses only an eligible forecast at that time.
 
-For each matched day, let A be actual energy and F forecast energy in MWh. The displayed
-percentage is `100 × Σ|F − A| / Σmax(A, F)`. Taking absolute differences before adding them
-keeps high and low forecasts from cancelling. Days carry weight according to the larger of the
-two energy values. For example, actuals of 100 and 10 MWh with forecasts of 150 and 0 MWh give
-`100 × (50 + 10) / (150 + 10) = 37.5%`. A range with no matched energy has no percentage.
-The signed MWh difference shows direction, and MAE gives the size of a miss in energy units.
+Comparison rounds each displayed energy input to 0.01 MWh, with halves rounded away from zero.
+The signed difference between the shown totals gives the direction of a daily miss in MWh.
+Daily mean absolute error averages the sizes of those misses. Hourly mean absolute error averages
+the sizes of individual one-hour misses. Each one-hour energy difference in MWh has the same
+numeric value as the hour's mean power difference in MW. Both means are rounded to two decimals.
+The plan summary also adds up each side's absolute one-hour differences over the compared hours
+exactly to 0.01 MWh. Comparison shows both totals on a range with at least two compared days and
+states which is smaller when they differ.
 
-One-hour intervals overlapping daylight are shown when the day has hourly forecast figures.
-Actual production is available when native meter slots tile the hour and none is invalid.
-Provisional slots mark the hour as provisional. Zero production is a value. Hours with a forecast
-and actual production count toward `matched_hours` and `hourly_mae_mwh` independently of the daily
-score.
+One-hour intervals overlapping daylight are shown when the day has hourly forecasts. Valid native
+meter slots must tile an hour for its actual production to be available. Zero is a value.
+A plan and Pyracast score on the same hours when the chosen forecast qualifies for the plan's cutoff
+and the metering basis is confirmed. A whole-day plan difference additionally requires a complete
+plan and complete meter coverage for the local day.
 
 ## Measured production
 

@@ -15,6 +15,7 @@ from pyracast.metering.models import (
     EpiasConnectionRevision,
     EpiasJobError,
     EpiasJobStatus,
+    OfficialScheduleDiscoveryError,
     OfficialScheduleJob,
     OfficialScheduleMapping,
     OfficialScheduleSnapshot,
@@ -36,6 +37,7 @@ from pyracast.trash import restore_region, trash_region
 from tests.support.domain import NOW, System
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.metering import connect
+from tests.support.official_schedule import automatic_mapping
 from tests.support.plant_operations import make_plant
 from tests.support.trash_operations import sibling_plant
 
@@ -315,7 +317,7 @@ def test_rate_limits_do_not_spend_the_failure_budget(
         run = run_official_schedule_job
         target = official_schedule_runtime
         method = "collect_official_schedule"
-    errors = iter(_http_error(status, 10) for status in statuses)
+    errors = iter(_http_error(status, 10) for status in (*statuses, 503))
     calls = 0
 
     def provider_failure(*_args: object, **_kwargs: object) -> None:
@@ -330,10 +332,17 @@ def test_rate_limits_do_not_spend_the_failure_budget(
         assert not run(job.pk, now=started)
         failures += status != 429
         job.refresh_from_db()
-        assert job.attempts == failures
         if failures == 3:
-            assert job.status == EpiasJobStatus.FAILED
+            if isinstance(job, OfficialScheduleJob):
+                assert (job.status, job.attempts, job.automatic_returns) == (
+                    EpiasJobStatus.PENDING,
+                    2,
+                    1,
+                )
+            else:
+                assert (job.status, job.attempts) == (EpiasJobStatus.FAILED, 3)
         else:
+            assert job.attempts == failures
             assert job.status == EpiasJobStatus.PENDING
             pause = job.provider_pause_until
             assert pause == started + timedelta(seconds=10)
@@ -342,7 +351,16 @@ def test_rate_limits_do_not_spend_the_failure_budget(
     assert calls == len(statuses)
     if failures == 3:
         assert not run(job.pk, now=job.available_at + DAY)
-        assert calls == len(statuses)
+        if isinstance(job, OfficialScheduleJob):
+            job.refresh_from_db()
+            assert (job.status, job.attempts, job.automatic_returns) == (
+                EpiasJobStatus.PENDING,
+                2,
+                2,
+            )
+            assert calls == len(statuses) + 1
+        else:
+            assert calls == len(statuses)
         return
 
     def recovered(*_args: object, **_kwargs: object) -> object:
@@ -537,9 +555,12 @@ def test_expired_daily_jobs_from_two_plants_are_reserved_once_each_after_shared_
 def test_permanent_daily_identity_failure_stays_terminal_after_window_closes(
     plant_site: tuple[System, Plant], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _, plant = plant_site
+    system, plant = plant_site
     deadline = NOW + timedelta(hours=1)
-    job = _collection(plant, retry_until=deadline)
+    mapping = automatic_mapping(system, plant, YESTERDAY, NOW)
+    job = OfficialScheduleJob.objects.create(
+        mapping=mapping, target_date=YESTERDAY, available_at=NOW, retry_until=deadline
+    )
     error = EpiasError("epias_schedule_identity_mismatch", retryable=False)
 
     def reject(*_args: object, **_kwargs: object) -> None:
@@ -552,3 +573,9 @@ def test_permanent_daily_identity_failure_stays_terminal_after_window_closes(
     assert not run_official_schedule_job(job.pk, now=deadline + DAY)
     job.refresh_from_db()
     assert (job.status, job.attempts, job.retry_until) == (EpiasJobStatus.FAILED, 1, deadline)
+    assert job.automatic_returns == 0
+    assert ScheduleDiscoveryJob.objects.filter(
+        connection_revision_id=mapping.connection_revision_id,
+        status=EpiasJobStatus.FAILED,
+        last_error=OfficialScheduleDiscoveryError.MAPPING_CHANGED,
+    ).exists()

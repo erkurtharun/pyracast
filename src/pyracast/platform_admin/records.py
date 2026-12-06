@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from typing import TYPE_CHECKING, Any, ClassVar, TypedDict
 
 from django.contrib import admin
@@ -8,13 +9,16 @@ from django.db.models import Model, Q, QuerySet
 from django.db.models.constants import LOOKUP_SEP
 from django.http import HttpRequest
 from django.urls import URLPattern, reverse
-from django.utils.html import format_html
+from django.utils import formats, timezone
+from django.utils.html import format_html, format_html_join
 from django.utils.safestring import SafeString
 from django.utils.translation import gettext as _
-from django.utils.translation import gettext_lazy
+from django.utils.translation import gettext_lazy, pgettext, pgettext_lazy
 
 from pyracast.accounts.models import (
     OutboundMail,
+    SupportClosing,
+    SupportVisit,
     Tenant,
     WorkspaceAdminChange,
     WorkspaceMemberRemoval,
@@ -348,6 +352,91 @@ class RegionLocationChangeRequestAdmin(ReadOnlyAdmin):
     list_filter = ("status",)
 
 
+def _console_time(moment: datetime) -> str:
+    return formats.date_format(timezone.localtime(moment), "j M Y, H:i T")
+
+
+class SupportWorkspaceFilter(admin.SimpleListFilter):
+    title = gettext_lazy("Workspace")
+    parameter_name = "tenant_id"
+
+    def lookups(self, request: HttpRequest, model_admin: Any) -> list[tuple[str, str]]:
+        rows = (
+            SupportVisit.objects.order_by("tenant_id", "-started_at", "-pk")
+            .distinct("tenant_id")
+            .values_list("tenant_id", "workspace")
+        )
+        return [(str(tenant_id), name) for tenant_id, name in rows]
+
+    def queryset(self, request: HttpRequest, queryset: QuerySet[Any]) -> QuerySet[Any]:
+        value = self.value()
+        if value is None:
+            return queryset
+        if not value.isascii() or not value.isdecimal() or len(value) > 19:
+            return queryset.none()
+        tenant_id = int(value)
+        if tenant_id > 2**63 - 1:
+            return queryset.none()
+        return queryset.filter(tenant_id=tenant_id)
+
+
+class SupportVisitAdmin(ReadOnlyAdmin):
+    list_display = ("start", "administrator", "workspace_name", "reason_text", "end")
+    list_filter = (SupportWorkspaceFilter,)
+    list_select_related = ("user",)
+    ordering = ("-started_at", "-pk")
+    fields = (*list_display, "accessed_data")
+    readonly_fields = fields
+
+    @admin.display(description=gettext_lazy("Start"), ordering="started_at")
+    def start(self, visit: SupportVisit) -> str:
+        return _console_time(visit.started_at)
+
+    @admin.display(description=gettext_lazy("Administrator"), ordering="user__username")
+    def administrator(self, visit: SupportVisit) -> object:
+        return visit.user
+
+    @admin.display(description=gettext_lazy("Workspace"))
+    def workspace_name(self, visit: SupportVisit) -> str:
+        return visit.workspace
+
+    @admin.display(description=pgettext_lazy("support entry", "Reason"))
+    def reason_text(self, visit: SupportVisit) -> str:
+        return visit.reason
+
+    @admin.display(description=gettext_lazy("End"))
+    def end(self, visit: SupportVisit) -> str:
+        if visit.closed_at is None and timezone.now() < visit.ends_at:
+            return pgettext("support ending", "Open")
+        moment = _console_time(visit.closed_at or visit.ends_at)
+        closing = SupportClosing(visit.closing or SupportClosing.EXPIRED)
+        return f"{moment} · {closing.label}"
+
+    @admin.display(description=gettext_lazy("Data accessed"))
+    def accessed_data(self, visit: SupportVisit) -> SafeString:
+        reads = list(visit.reads.order_by("read_at", "pk"))
+        names = dict(
+            Plant.objects.filter(
+                region__tenant_id=visit.tenant_id,
+                region_id__in=[read.site_id for read in reads if read.site_id is not None],
+            )
+            .order_by("region_id", "-pk")
+            .values_list("region_id", "name")
+        )
+        return format_html_join(
+            "",
+            "<p>{}{} · {}</p>",
+            (
+                (
+                    read.get_screen_display(),
+                    "" if read.site_id is None else f" · {names.get(read.site_id, read.site_id)}",
+                    _console_time(read.read_at),
+                )
+                for read in reads
+            ),
+        )
+
+
 ADMINS: dict[type[Model], type[ReadOnlyAdmin]] = {
     NotificationSettings: NotificationSettingsAdmin,
     DispatcherStatus: DispatcherStatusAdmin,
@@ -363,6 +452,7 @@ ADMINS: dict[type[Model], type[ReadOnlyAdmin]] = {
     RequestAttempt: RequestAttemptAdmin,
     WorkspaceAdminChange: WorkspaceAdminChangeAdmin,
     WorkspaceMemberRemoval: WorkspaceMemberRemovalAdmin,
+    SupportVisit: SupportVisitAdmin,
     CalibrationRun: CalibrationRunAdmin,
     **dict.fromkeys(
         (

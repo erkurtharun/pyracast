@@ -28,17 +28,19 @@ from pyracast.metering.official_schedule_scheduler import (
     queue_official_schedule_backfill,
     request_official_schedule_recheck,
     retry_missed_official_schedules,
+    schedule_plants,
 )
 from pyracast.metering.official_schedule_status import (
     MissedScheduleDay,
     UnconfirmedPlanDays,
     basis_periods,
     confirmed_plan_days,
+    latest_schedule_archive,
+    needs_mapping_review,
     schedule_collection,
     schedule_collection_facts,
     schedule_progress,
     schedule_recheck,
-    schedule_status,
     unconfirmed_plan_days,
 )
 from pyracast.metering.official_schedules import (
@@ -49,7 +51,7 @@ from pyracast.metering.official_schedules import (
 )
 from pyracast.plants.models import MeasurementBasis, Plant
 from pyracast.platform_admin.official_schedule_catalog import ScheduleCatalogForm
-from pyracast.regions.models import Region, approved_at_current_revision
+from pyracast.regions.models import Region
 
 if TYPE_CHECKING:
     from pyracast.platform_admin.site import PlatformAdminSite
@@ -327,9 +329,7 @@ def official_schedules(
 ) -> HttpResponse:
     region = get_object_or_404(Region.objects.active().select_related("tenant"), pk=region_id)
     plant = get_object_or_404(
-        Plant.objects.active()
-        .filter(approved_at_current_revision("region__"), region__timezone=TIMEZONE.key)
-        .select_related("current_configuration"),
+        schedule_plants().select_related("current_configuration"),
         region=region,
     )
     now = timezone.now()
@@ -504,7 +504,7 @@ def official_schedules(
             "admin/workspace/official_schedule_advanced.html",
             {
                 **context,
-                "schedules": schedule_status(plant, now),
+                "latest_archive": latest_schedule_archive(plant),
                 "backfill_form": backfill_form,
                 "hide_backfill_field_links": not collection.history_available,
                 "progress": progress,
@@ -542,7 +542,7 @@ def official_schedules(
     pending = unconfirmed_plan_days(plant)
     basis_items = _stored_basis_items(pending, stored_basis_form)
     facts = schedule_collection_facts(plant, today)
-    review_mapping = collection.status in ("review", "stopped") or facts.review_needed
+    review_mapping = needs_mapping_review(collection, facts)
     source_needs_attention = review_mapping or collection.status == "disconnected"
     return TemplateResponse(
         request,

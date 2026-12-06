@@ -1,5 +1,4 @@
 import { useLocale, useTranslations } from "next-intl";
-import { MISSING } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
 
 const compactDates = new Map<string, Intl.DateTimeFormat>();
@@ -49,39 +48,5 @@ export function ComparisonDate({
                 <div className="fine">{t("provisional_production")}</div>
             )}
         </>
-    );
-}
-
-export function ComparisonForecastTime({
-    slot,
-    date,
-    timezone,
-}: {
-    slot: string | null | undefined;
-    date: string;
-    timezone: string;
-}) {
-    const interval = useTranslations("ForecastIntervals");
-    const locale = useLocale();
-    const format = useFormat();
-    if (!slot)
-        return <td aria-label={interval("data_unavailable")}>{MISSING}</td>;
-
-    let reference;
-    if (locale === "tr") {
-        const sameYear = format.date(slot, timezone).endsWith(date.slice(0, 4));
-        const day = shortTurkishDate(
-            slot,
-            timezone,
-            sameYear ? undefined : "numeric",
-        );
-        reference = `${day}, ${format.clock(slot, timezone)}`;
-    } else {
-        reference = format.time(slot, timezone);
-    }
-    return (
-        <td>
-            <time dateTime={slot}>{reference}</time>
-        </td>
     );
 }

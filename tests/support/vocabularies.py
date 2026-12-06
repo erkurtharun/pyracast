@@ -17,6 +17,8 @@ from pyracast.accounts.language import save_user_language
 from pyracast.accounts.models import (
     Membership,
     OutboundMail,
+    SupportRead,
+    SupportVisit,
     Tenant,
     UserLanguagePreference,
     WorkspaceInvitation,
@@ -195,6 +197,25 @@ def assert_database_rejects(row: models.Model, values: dict[str, object]) -> Non
     with pytest.raises(IntegrityError) as raised, transaction.atomic():
         type(row)._default_manager.filter(pk=row.pk).update(**values)
     assert isinstance(raised.value.__cause__, CheckViolation)
+
+
+def _support_visit(_monkeypatch: pytest.MonkeyPatch) -> SupportVisit:
+    user = User.objects.create(username="support")
+    return SupportVisit.objects.create(
+        user=user,
+        tenant_id=1,
+        workspace="Workspace",
+        reason="Review",
+        session_digest="a" * 64,
+        started_at=NOW,
+        ends_at=NOW + timedelta(minutes=30),
+    )
+
+
+def _support_read(monkeypatch: pytest.MonkeyPatch) -> SupportRead:
+    return SupportRead.objects.create(
+        visit=_support_visit(monkeypatch), screen="portfolio", read_at=NOW
+    )
 
 
 def assert_serializer_rejects(case: InputVocabulary, value: str) -> None:
@@ -536,6 +557,8 @@ def _outage_reference_decision(monkeypatch: pytest.MonkeyPatch) -> models.Model:
 
 
 STORED_VOCABULARIES = (
+    StoredVocabulary(SupportVisit, "closing", _support_visit, published=False),
+    StoredVocabulary(SupportRead, "screen", _support_read, published=False),
     StoredVocabulary(Membership, "role", _membership),
     StoredVocabulary(WorkspaceInvitation, "role", _invitation),
     StoredVocabulary(WorkspaceInvitation, "delivery_status", _invitation, retired=("accepted",)),
@@ -576,6 +599,7 @@ STORED_VOCABULARIES = (
     StoredVocabulary(EpiasSnapshot, "source_kind", _epias_snapshot),
     StoredVocabulary(OfficialScheduleJob, "status", _official_schedule_job),
     StoredVocabulary(OfficialScheduleJob, "last_error", _official_schedule_job),
+    StoredVocabulary(OfficialScheduleJob, "last_call", _official_schedule_job, published=False),
     StoredVocabulary(ScheduleDiscoveryJob, "status", _official_schedule_discovery_job),
     StoredVocabulary(
         ScheduleDiscoveryJob,
@@ -976,6 +1000,9 @@ FREE_TEXT = frozenset(
         ("accounts.Tenant", "name"),
         ("accounts.WorkspaceInvitation", "email"),
         ("accounts.WorkspaceInvitation", "token_hash"),
+        ("accounts.SupportVisit", "workspace"),
+        ("accounts.SupportVisit", "reason"),
+        ("accounts.SupportVisit", "session_digest"),
         ("accounts.AuthenticationCacheEntry", "cache_key"),
         ("regions.Region", "name"),
         ("regions.Region", "timezone"),
@@ -1004,6 +1031,7 @@ FREE_TEXT = frozenset(
         ("metering.EpiasSnapshot", "endpoint"),
         ("metering.EpiasSnapshot", "normalization_policy"),
         ("metering.EpiasSnapshot", "content_sha256"),
+        ("metering.OfficialScheduleJob", "last_call_status"),
         ("metering.OfficialScheduleMapping", "plant_eic"),
         ("metering.OfficialScheduleSnapshot", "content_sha256"),
         ("metering.OfficialScheduleUnit", "uevcb_eic"),

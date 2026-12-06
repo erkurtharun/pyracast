@@ -103,6 +103,16 @@ class EpiasJobError(models.TextChoices):
     PARTIAL_DATA = "partial_data", gettext_lazy("Partial data")
 
 
+class OfficialScheduleCall(models.TextChoices):
+    SIGN_IN = "sign_in", "Sign-in"
+    PLANT_LIST = "plant_list", "Plant list"
+    UNITS_BY_PLANT = "units_by_plant", "Units by plant"
+    UNITS_BY_ORG = "units_by_org", "Units by organization"
+    ORGANIZATION_LIST = "organization_list", "Organization list"
+    UNIT_CHECK = "unit_check", "Unit check"
+    PLAN = "plan", "Plan"
+
+
 class EpiasCollectionJob(models.Model):
     connection = models.ForeignKey(EpiasConnection, on_delete=models.PROTECT)
     plant = models.ForeignKey("plants.Plant", on_delete=models.PROTECT)
@@ -206,7 +216,12 @@ class OfficialScheduleJob(models.Model):
     lease_expires_at = models.DateTimeField(null=True)
     status = models.CharField(max_length=20, choices=EpiasJobStatus, default=EpiasJobStatus.PENDING)
     last_error = models.CharField(max_length=40, choices=EpiasJobError, blank=True, default="")
+    last_call = models.CharField(
+        max_length=20, choices=OfficialScheduleCall, blank=True, default="", db_default=""
+    )
+    last_call_status = models.CharField(max_length=12, blank=True, default="", db_default="")
     attempts = models.PositiveSmallIntegerField(default=0)
+    automatic_returns = models.PositiveSmallIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -223,6 +238,18 @@ class OfficialScheduleJob(models.Model):
             ),
             choices_check("status", EpiasJobStatus),
             choices_check("last_error", EpiasJobError, blank=True),
+            choices_check("last_call", OfficialScheduleCall, blank=True),
+            models.CheckConstraint(
+                condition=Q(
+                    last_call_status__regex=r"^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$"
+                ),
+                name="%(class)s_last_call_status_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(last_call="", last_call_status="")
+                | (~Q(last_call="") & ~Q(last_call_status="")),
+                name="%(class)s_last_call_pair_chk",
+            ),
             lease_check((EpiasJobStatus.RUNNING,)),
         )
 

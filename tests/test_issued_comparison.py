@@ -81,7 +81,7 @@ def test_comparison_uses_current_series_for_each_past_day(series_reads: SeriesRe
     assert legacy_only["issue"] is None
     automatic = series_reads.forecast(-4)
     assert issued["issue"] == automatic["issue"]
-    assert issued["predicted_energy_mwh"] == automatic["result"]["daylight"]["energy_mwh"]
+    assert issued["predicted_energy_mwh"] == automatic["result"]["daylight"]["energy_mwh"] == 836
     assert missing["reason"] == "forecast_not_available"
     assert damaged["reason"] == partial["reason"] == "invalid_forecast_data"
     assert all(day["predicted_energy_mwh"] is None for day in (missing, damaged, partial))
@@ -141,7 +141,7 @@ def test_comparison_keeps_an_estimate_for_an_unmeasured_day(series_reads: Series
 
     answer = series_reads.read("performance")
     [day] = answer["days"]
-    assert day["reason"] == "incomplete_or_invalid_day"
+    assert day["reason"] == "production_not_in_yet"
     assert day["predicted_energy_mwh"] > 0
     assert day["measured_energy_mwh"] is None
     assert day["hours"]
@@ -170,14 +170,13 @@ def test_comparison_scores_hours_even_when_a_day_has_a_meter_gap(
 
     result = read.read("performance")
     [day] = result["days"]
-    assert day["reason"] == "incomplete_or_invalid_day"
+    assert day["reason"] == "production_not_in_yet"
     assert day["measured_energy_mwh"] is day["error_mwh"] is None
     [gap] = [hour for hour in day["hours"] if datetime.fromisoformat(hour["start"]) == gap_start]
     assert gap["predicted_energy_mwh"] == pytest.approx(3)
     assert gap["measured_energy_mwh"] is gap["error_mwh"] is None
     assert result["matched_days"] == 0
-    assert result["daily_mae_mwh"] is result["daily_bias_mwh"] is result["relative_error"] is None
-    assert result["daily_energy_difference_ratio"] is None
+    assert result["daily_mae_mwh"] is None
     assert result["matched_hours"] == len(day["hours"]) - 1 > 0
     assert result["hourly_mae_mwh"] == pytest.approx(1)
 
@@ -305,7 +304,7 @@ def test_comparison_returns_daylight_errors_for_the_scored_forecast(
         assert row["measured_energy_mwh"] == actual
         assert row["error_mwh"] == pytest.approx(power_mw - actual)
     assert answer["matched_hours"] == len(intervals)
-    assert answer["hourly_mae_mwh"] == pytest.approx(power_mw - 4 + 4 / len(intervals))
+    assert answer["hourly_mae_mwh"] == round(power_mw - 4 + 4 / len(intervals), 2)
 
 
 def test_comparison_omits_hours_for_a_stored_forecast_without_an_interval_start(
@@ -354,7 +353,7 @@ def test_comparison_keeps_daily_scores_when_issued_hours_overlap(
     assert answer["matched_days"] == 2
     assert affected["status"] == intact["status"] == "matched"
     assert issue.payloads is not None
-    assert affected["predicted_energy_mwh"] == issue.payloads["60"]["daylight"]["energy_mwh"]
+    assert affected["predicted_energy_mwh"] == issue.payloads["60"]["daylight"]["energy_mwh"] == 55
     assert affected["measured_energy_mwh"] > 0
     assert affected["error_mwh"] == pytest.approx(
         affected["predicted_energy_mwh"] - affected["measured_energy_mwh"]
@@ -385,8 +384,8 @@ def test_comparison_weights_each_compared_hour_equally(series_reads: SeriesReads
     ] == [first_count, last_count]
     last_error = 4 * (last_count - 1) + 8
     assert answer["matched_hours"] == first_count + last_count
-    assert answer["hourly_mae_mwh"] == pytest.approx(
-        (first_count + last_error) / (first_count + last_count)
+    assert answer["hourly_mae_mwh"] == round(
+        (first_count + last_error) / (first_count + last_count), 2
     )
     assert answer["hourly_mae_mwh"] != pytest.approx((1 + last_error / last_count) / 2)
 
@@ -395,6 +394,8 @@ def test_comparison_uses_the_hours_of_each_selected_update(
     series_reads: SeriesReads, offered_issues: tuple[MethodIssue, MethodIssue, MethodIssue]
 ) -> None:
     earlier, latest, tomorrow = offered_issues
+    # 26, 22 and 33 MWh over the 11 daylight hours, shown to the hundredth.
+    hourly = {earlier: 2.36, latest: 2.0, tomorrow: 3.0}
     for clock, issues in ((None, (latest, tomorrow)), ("08:50", (earlier, None))):
         answer = (
             _comparison(series_reads)
@@ -413,7 +414,7 @@ def test_comparison_uses_the_hours_of_each_selected_update(
             assert [
                 (datetime.fromisoformat(row["start"]), row["predicted_energy_mwh"])
                 for row in day["hours"]
-            ] == [(datetime.fromisoformat(row["start"]), row["energy_mwh"]) for row in expected]
+            ] == [(datetime.fromisoformat(row["start"]), hourly[issue]) for row in expected]
 
 
 def test_comparison_omits_hours_for_a_damaged_forecast(series_reads: SeriesReads) -> None:
@@ -423,7 +424,7 @@ def test_comparison_omits_hours_for_a_damaged_forecast(series_reads: SeriesReads
     read.issue(-1)
     damaged, missing = read.compare(-2, -1)
     assert damaged["reason"] == "invalid_forecast_data"
-    assert missing["reason"] == "incomplete_or_invalid_day"
+    assert missing["reason"] == "production_not_in_yet"
     assert damaged["hours"] == []
     assert missing["hours"]
     assert all(hour["measured_energy_mwh"] is None for hour in missing["hours"])
@@ -529,17 +530,15 @@ def test_automatic_comparison_scores_daily_and_hourly_figures_from_each_days_pic
     closest, single, incomplete = result["days"]
     assert result["matched_days"] == 2
     assert result["daily_mae_mwh"] == pytest.approx((2 + 20) / 2)
-    assert result["daily_bias_mwh"] == pytest.approx((-2 + 20) / 2)
-    assert result["daily_energy_difference_ratio"] == pytest.approx((2 + 20) / (24 + 44))
     assert result["matched_hours"] == 11 + 11 + 10
-    assert result["hourly_mae_mwh"] == pytest.approx((11 * 1 + 11 * 3 + 10 * 4) / 32)
+    assert result["hourly_mae_mwh"] == 2.63
     for offset, day in zip((-3, -2, -1), (closest, single, incomplete), strict=True):
         assert day["issue"] == read.forecast(offset)["issue"]
     assert [
         (datetime.fromisoformat(hour["start"]).astimezone(ZONE).hour, hour["predicted_energy_mwh"])
         for hour in closest["hours"]
     ] == [(hour, 2) for hour in range(7, 18)]
-    assert incomplete["reason"] == "incomplete_or_invalid_day"
+    assert incomplete["reason"] == "production_not_in_yet"
     assert datetime.fromisoformat(incomplete["forecast_slot_at"]) == _slot(-2, 9)
 
 
@@ -578,7 +577,7 @@ def test_a_day_without_production_does_not_count_in_comparison(series_reads: Ser
     _issue(read, -1, _slot(-2, 9), 22)
     answer = _comparison(read, first=-1)
     assert answer["matched_days"] == 0
-    assert answer["days"][0]["reason"] == "incomplete_or_invalid_day"
+    assert answer["days"][0]["reason"] == "production_not_in_yet"
 
 
 def test_comparison_scores_the_forecast_without_the_outage(series_reads: SeriesReads) -> None:
@@ -673,7 +672,7 @@ def test_comparison_at_one_time_keeps_the_pick_when_production_changes(
     compared, missing = series_reads.compare(-2, -1, forecast_time="08:50")
     assert datetime.fromisoformat(compared["issue"]["slot_at"]) == earlier.slot_at
     assert compared["error_mwh"] == pytest.approx(0, abs=1e-8)
-    assert missing["reason"] == "incomplete_or_invalid_day"
+    assert missing["reason"] == "production_not_in_yet"
 
 
 @pytest.mark.parametrize("language", ["en", "tr"])

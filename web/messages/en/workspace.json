@@ -389,6 +389,7 @@
         "cancelFailed": "The invitation was not withdrawn",
         "cancelled": "Invitation withdrawn.",
         "acceptFailed": "The invitation was not accepted",
+        "platformAccountCannotJoin": "Platform administrator accounts cannot join a workspace.",
         "sentOn": "Sent: {date}",
         "expiresOn": "Expires: {date}",
         "expiredOn": "Expired: {date}",
@@ -539,5 +540,13 @@
         "changedDeleted": "This change was deleted meanwhile. You can save your values as a new change.",
         "changedNearby": "A nearby change was edited meanwhile. Check the list and save again.",
         "sendAgain": "Send again"
+    },
+    "Support": {
+        "label": "Support visit",
+        "viewOnly": "View only",
+        "ends": "Ends {time}",
+        "leave": "Leave",
+        "ended": "Support visit ended.",
+        "console": "Back to console"
     }
 }

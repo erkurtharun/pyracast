@@ -8,6 +8,7 @@ from django.core.exceptions import ValidationError
 from django.db import connection, connections, transaction
 from django.test import override_settings
 from django.urls import reverse
+from django.utils import timezone
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.background.deadlines import DISPATCH_RESERVATION
@@ -59,6 +60,7 @@ from tests.support.api import verified_admin
 from tests.support.domain import NOW, System
 from tests.support.metering import connect
 from tests.support.official_schedule_jobs import (
+    MIDNIGHT,
     MOVED_UNIT,
     TODAY,
     UNIT,
@@ -71,8 +73,9 @@ from tests.support.trash_operations import sibling_plant
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def test_daily_scheduler_prioritizes_tomorrow_after_istanbul_publication(
+def test_daily_dispatch_prioritizes_the_new_day_at_midnight(
     setup: tuple[System, Plant, JobProvider],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant, provider = setup
     mapping = manual_mapping(system, plant)
@@ -82,15 +85,19 @@ def test_daily_scheduler_prioritizes_tomorrow_after_istanbul_publication(
     assert dispatch_official_schedule(actor, now=earlier) == 1
     assert not OfficialScheduleJob.objects.filter(mapping=mapping, target_date=TODAY + DAY).exists()
     assert dispatch_official_schedule(actor, now=NOW) == 1
-    tomorrow = OfficialScheduleJob.objects.get(mapping=mapping, target_date=TODAY + DAY)
-    assert tomorrow.dispatched_at == NOW
+    assert not OfficialScheduleJob.objects.filter(mapping=mapping, target_date=TODAY + DAY).exists()
+    monkeypatch.setattr(timezone, "now", lambda: MIDNIGHT)
+    provider.retrieved_at = MIDNIGHT
+    assert dispatch_official_schedule(actor, now=MIDNIGHT) == 1
+    daily = OfficialScheduleJob.objects.get(mapping=mapping, target_date=TODAY + DAY)
+    assert daily.dispatched_at == MIDNIGHT
     assert OfficialScheduleJob.objects.filter(mapping=mapping, retry_until=None).count() == 6
-    assert reserve_official_schedule_jobs(NOW) != [tomorrow.pk]
-    assert run_official_schedule_job(tomorrow.pk, now=NOW)
+    assert daily.pk not in reserve_official_schedule_jobs(MIDNIGHT)
+    assert run_official_schedule_job(daily.pk, now=MIDNIGHT)
     assert provider.requests == [TODAY + DAY]
     snapshot = OfficialScheduleSnapshot.objects.get(mapping=mapping, target_date=TODAY + DAY)
     assert snapshot.officialschedulehour_set.filter(planned_mwh=0).count() == 24
-    assert not run_official_schedule_job(tomorrow.pk, now=NOW)
+    assert not run_official_schedule_job(daily.pk, now=MIDNIGHT)
     assert provider.requests == [TODAY + DAY]
 
 
@@ -108,14 +115,24 @@ def test_publication_gaps_retry_then_allow_backfill(
     assert queue_official_schedule_backfill(system.admin, plant.pk, day, day, now=NOW) == 1
     assert queue_official_schedule_backfill(system.admin, plant.pk, day, day, now=NOW) == 0
     job = OfficialScheduleJob.objects.get(mapping=mapping, target_date=day)
-    for expected in (1, 2, 3):
+    for expected, returns in ((1, 0), (2, 0), (2, 1), (2, 2), (2, 3)):
         current = job.available_at
         assert not run_official_schedule_job(job.pk, now=current)
         job.refresh_from_db()
-        assert job.attempts == expected
+        assert (job.status, job.attempts, job.automatic_returns) == (
+            EpiasJobStatus.PENDING,
+            expected,
+            returns,
+        )
         assert job.last_error == reason
+    assert not run_official_schedule_job(job.pk, now=job.available_at)
+    job.refresh_from_db()
     assert not OfficialScheduleSnapshot.objects.exists()
-    assert job.status == EpiasJobStatus.AWAITING_PUBLICATION
+    assert (job.status, job.attempts, job.last_error) == (
+        EpiasJobStatus.AWAITING_PUBLICATION,
+        3,
+        reason,
+    )
     retry = job.available_at + timedelta(hours=1)
     assert queue_official_schedule_backfill(system.admin, plant.pk, day, day, now=retry) == 1
     provider.available_hours = 24
@@ -309,7 +326,7 @@ def test_missing_and_rejected_credentials_pause_without_spending_attempts(
     provider.error = EpiasError("permanent_invalid_response", retryable=False)
     assert not run_official_schedule_job(job.pk, now=job.available_at)
     job.refresh_from_db()
-    assert job.status == EpiasJobStatus.FAILED
+    assert (job.status, job.attempts, job.automatic_returns) == (EpiasJobStatus.PENDING, 2, 1)
     assert job.last_error == EpiasJobError.PROVIDER_FAILURE
 
 
@@ -340,9 +357,10 @@ def test_archived_terminal_or_unavailable_job_reconciles_without_a_provider_call
         (EpiasJobStatus.SUCCEEDED, ""),
         (EpiasJobStatus.AWAITING_PUBLICATION, EpiasJobError.PARTIAL_DATA),
         (EpiasJobStatus.FAILED, EpiasJobError.PROVIDER_FAILURE),
-        (EpiasJobStatus.FAILED, EpiasJobError.ATTEMPTS_EXHAUSTED),
+        (EpiasJobStatus.PENDING, EpiasJobError.ATTEMPTS_EXHAUSTED),
         (EpiasJobStatus.PENDING, ""),
     ]
+    assert (rows[3].attempts, rows[3].automatic_returns) == (2, 1)
     assert revoke_official_schedule(mapping.pk, actor=system.admin)
     assert claim_official_schedule(rows[5].pk, NOW) is None
     rows[5].refresh_from_db()
@@ -611,15 +629,15 @@ def test_existing_production_connection_bootstraps_recent_history_and_basis_can_
     assert provider.organization_lookups == 1
     assert dispatch_official_schedule_discovery(discovery, now=NOW) == 0
     assert dispatch_official_schedule(plans, now=NOW) == 1
-    tomorrow = OfficialScheduleJob.objects.get(mapping=mapping, target_date=TODAY + DAY)
+    daily = OfficialScheduleJob.objects.get(mapping=mapping, target_date=TODAY)
     yesterday = OfficialScheduleJob.objects.get(mapping=mapping, target_date=TODAY - DAY)
-    assert tomorrow.dispatched_at == NOW
-    assert run_official_schedule_job(tomorrow.pk, now=NOW)
+    assert daily.dispatched_at == NOW
+    assert run_official_schedule_job(daily.pk, now=NOW)
     assert run_official_schedule_job(yesterday.pk, now=NOW)
     assert OfficialScheduleSnapshot.objects.filter(mapping=mapping).count() == 2
-    assert provider.discovery_days == [TODAY, TODAY + DAY, TODAY - DAY]
+    assert provider.discovery_days == [TODAY, TODAY, TODAY - DAY]
     assert provider.organization_lookups == 3
-    assert provider.requests == [TODAY + DAY, TODAY - DAY]
+    assert provider.requests == [TODAY, TODAY - DAY]
     assert EpiasCollectionJob.objects.filter(connection=meter).count() == pending_production
 
     client, actor = verified_admin()
@@ -730,6 +748,7 @@ def test_discovery_retry_after_applies_to_collection_and_ambiguous_needs_operato
 
 def test_confirmed_current_identity_change_holds_daily_until_effective_manual_mapping(
     setup: tuple[System, Plant, JobProvider],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant, provider = setup
     meter = connect(plant, system.admin)
@@ -741,16 +760,19 @@ def test_confirmed_current_identity_change_holds_daily_until_effective_manual_ma
     enqueue_official_schedule_jobs(NOW)
     historical = OfficialScheduleJob.objects.get(mapping=mapping, target_date=TODAY - DAY)
     stale_history = OfficialScheduleJob.objects.get(mapping=mapping, target_date=TODAY - 2 * DAY)
-    tomorrow = OfficialScheduleJob.objects.get(mapping=mapping, target_date=TODAY + DAY)
-    provider.changed_days.update((tomorrow.target_date, stale_history.target_date))
+    delivery_day = TODAY + DAY
+    provider.changed_days.update((delivery_day, stale_history.target_date))
     assert run_official_schedule_job(historical.pk, now=NOW)
     assert not run_official_schedule_job(stale_history.pk, now=NOW)
     discovery_job.refresh_from_db()
     assert discovery_job.status == EpiasJobStatus.SUCCEEDED
-    assert not run_official_schedule_job(tomorrow.pk, now=NOW)
+    enqueue_official_schedule_jobs(MIDNIGHT)
+    daily = OfficialScheduleJob.objects.get(mapping=mapping, target_date=delivery_day)
+    monkeypatch.setattr(timezone, "now", lambda: MIDNIGHT)
+    assert not run_official_schedule_job(daily.pk, now=MIDNIGHT)
     discovery_job.refresh_from_db()
     assert discovery_job.last_error == OfficialScheduleDiscoveryError.MAPPING_CHANGED
-    enqueue_official_schedule_jobs(NOW + DAY)
+    enqueue_official_schedule_jobs(MIDNIGHT + DAY)
     assert not OfficialScheduleJob.objects.filter(
         mapping=mapping, target_date=TODAY + 2 * DAY
     ).exists()
@@ -760,12 +782,12 @@ def test_confirmed_current_identity_change_holds_daily_until_effective_manual_ma
     later = configure_official_schedule(
         plant.pk,
         actor=system.admin,
-        starts_on=TODAY + DAY,
+        starts_on=delivery_day,
         ends_before=None,
         units=(MOVED_UNIT,),
     )
-    enqueue_official_schedule_jobs(NOW + DAY)
-    assert OfficialScheduleJob.objects.filter(mapping=later, target_date=TODAY + 2 * DAY).exists()
+    enqueue_official_schedule_jobs(MIDNIGHT)
+    assert OfficialScheduleJob.objects.filter(mapping=later, target_date=delivery_day).exists()
     assert OfficialScheduleSnapshot.objects.get(mapping=mapping).target_date == TODAY - DAY
 
 
@@ -778,7 +800,7 @@ def test_daily_reservation_precedes_discovery_and_discovery_precedes_history(
     manual = manual_mapping(system, sibling_plant(system), MOVED_UNIT)
     daily = OfficialScheduleJob.objects.create(
         mapping=manual,
-        target_date=TODAY + DAY,
+        target_date=TODAY,
         available_at=NOW,
         retry_until=NOW + DAY,
     )

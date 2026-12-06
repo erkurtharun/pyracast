@@ -28,6 +28,7 @@ def test_the_comparison_schema_types_reasons_without_exposing_selection_rules() 
         "no_forecast_at_time",
         "invalid_forecast_data",
         "incomplete_or_invalid_day",
+        "production_not_in_yet",
     }
     assert "rule" not in day
 

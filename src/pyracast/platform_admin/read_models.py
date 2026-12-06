@@ -30,7 +30,14 @@ from pyracast.forecasts.models import (
     ForecastSnapshot,
     SnapshotSourceKind,
 )
-from pyracast.metering.models import EpiasJobError, EpiasJobStatus
+from pyracast.metering.models import (
+    EpiasJobError,
+    EpiasJobStatus,
+    OfficialScheduleMapping,
+    ScheduleDiscoveryJob,
+)
+from pyracast.metering.official_schedule_scheduler import schedule_plants
+from pyracast.metering.official_schedule_status import ScheduleSteps, schedule_steps
 from pyracast.method_forecasts.grid_cells import grid_cell_changes
 from pyracast.method_forecasts.scheduler import (
     late_mornings,
@@ -388,9 +395,48 @@ def plant_list_context(
         }
 
 
+@dataclass(frozen=True, slots=True)
+class ScheduleOverviewRow:
+    name: str
+    company: str
+    location: str
+    url: str
+    steps: ScheduleSteps
+
+
+def _schedule_overview_rows(now: datetime) -> list[ScheduleOverviewRow]:
+    mapped = OfficialScheduleMapping.objects.filter(
+        plant_id=OuterRef("pk"), revoked_at__isnull=True
+    )
+    discovery = ScheduleDiscoveryJob.objects.filter(
+        connection_revision__connection__plant_id=OuterRef("pk")
+    )
+    candidates = (
+        schedule_plants()
+        .filter(Exists(mapped) | Exists(discovery))
+        .select_related("region__tenant")
+        .order_by("name", "pk")
+    )
+    rows = []
+    for plant in candidates:
+        steps = schedule_steps(plant, now)
+        if steps.review or steps.basis or steps.missed:
+            rows.append(
+                ScheduleOverviewRow(
+                    plant.name,
+                    plant.region.tenant.name,
+                    plant.region.name,
+                    reverse("admin:workspace_official_schedules", args=(plant.region_id,)),
+                    steps,
+                )
+            )
+    return rows
+
+
 def overview_context() -> dict[str, Any]:
+    now = timezone.now()
     regions = workspace_regions()
-    health = delivery_health(timezone.now())
+    health = delivery_health(now)
     counts = dict.fromkeys(RegionStatus.values, 0)
     counts.update(
         {
@@ -406,6 +452,7 @@ def overview_context() -> dict[str, Any]:
     ).count()
     return {
         "counts": counts,
+        "schedule_rows": _schedule_overview_rows(now),
         "review_plants": [
             summarize_plant(region)
             for region in regions.filter(status=RegionStatus.PENDING).order_by("created_at", "pk")[

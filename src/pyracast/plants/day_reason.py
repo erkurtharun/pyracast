@@ -8,3 +8,4 @@ class DayReason(models.TextChoices):
     NO_FORECAST_AT_TIME = "no_forecast_at_time"
     INVALID_FORECAST_DATA = "invalid_forecast_data"
     INCOMPLETE_OR_INVALID_DAY = "incomplete_or_invalid_day"
+    PRODUCTION_NOT_IN_YET = "production_not_in_yet"

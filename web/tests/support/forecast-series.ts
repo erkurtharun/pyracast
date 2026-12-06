@@ -181,9 +181,9 @@ export function methodComparison() {
         matched_hours: 0,
         hourly_mae_mwh: null,
         requested_days: 2,
-        relative_error: 0.1,
+
         daily_mae_mwh: 1,
-        daily_bias_mwh: 1,
+
         days: [
             {
                 date: "2026-11-10",
@@ -195,7 +195,7 @@ export function methodComparison() {
                     slot_at: "2026-11-09T06:00:00Z",
                     issued_at: "2026-11-09T06:15:00Z",
                 },
-                provisional_production: false,
+                provisional_production: "none",
                 hours: [],
             },
             {
@@ -205,7 +205,7 @@ export function methodComparison() {
                 predicted_energy_mwh: 12,
                 error_mwh: 2,
                 issue: forecastIssue,
-                provisional_production: false,
+                provisional_production: "none",
                 hours: [],
             },
         ],
@@ -261,6 +261,8 @@ export function hourlyComparison(): HourlyAnswer {
             {
                 ...issued,
                 date: earlier,
+                hourly_mae_mwh: 3.5,
+                matched_hours: 3,
                 issue: { ...forecastIssue, slot_at: "2026-11-09T06:00:00Z" },
                 hours: [
                     hour(earlier, 11, 20, 16.5),
@@ -271,7 +273,9 @@ export function hourlyComparison(): HourlyAnswer {
             {
                 ...issued,
                 date: methodDate,
-                provisional_production: true,
+                provisional_production: "some",
+                hourly_mae_mwh: 3.5,
+                matched_hours: 9,
                 hours: hours.map(([forecast, actual], index) =>
                     hour(methodDate, index + 7, forecast, actual, index === 9),
                 ),

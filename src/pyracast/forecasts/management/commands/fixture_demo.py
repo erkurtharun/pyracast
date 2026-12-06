@@ -8,7 +8,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from pyracast.accounts.authorization import is_platform_admin
-from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
+from pyracast.accounts.models import Tenant
 from pyracast.calculation import calculate
 from pyracast.connections.models import SiteBinding
 from pyracast.connections.operations import create_account
@@ -37,6 +37,7 @@ def _region(actor: User, tenant: Tenant) -> Region:
         name=REGION,
         latitude=39.9,
         longitude=32.8,
+        platform=True,
     )
 
 
@@ -52,6 +53,7 @@ def _plant(actor: User, region: Region) -> Plant:
             mounting_type=MountingType.TRACKING,
         ),
         Values(1, 1),
+        platform=True,
     )
 
 
@@ -88,23 +90,20 @@ def _binding(actor: User, region: Region) -> SiteBinding:
     return binding
 
 
-@transaction.atomic
 def _workspace(actor: User) -> Tenant:
-    User.objects.select_for_update().get(pk=actor.pk)
     name = f"Fixture demonstration (user {actor.pk})"
-    tenant = Tenant.objects.filter(
-        name=name, membership__user=actor, membership__role=WorkspaceRole.ADMIN
-    ).first()
-    if tenant is None:
-        tenant = Tenant.objects.create(name=name)
-        Membership.objects.create(user=actor, tenant=tenant, role=WorkspaceRole.ADMIN)
-    return tenant
+    for tenant in Tenant.objects.select_for_update().filter(name=name).order_by("pk"):
+        if not tenant.membership_set.exists():
+            return tenant
+    return Tenant.objects.create(name=name)
 
 
 def run_demo(actor: User) -> str:
-    tenant = _workspace(actor)
-    region = _region(actor, tenant)
-    plant = _plant(actor, region)
+    with transaction.atomic():
+        User.objects.select_for_update().get(pk=actor.pk)
+        tenant = _workspace(actor)
+        region = _region(actor, tenant)
+        _plant(actor, region)
     binding = _binding(actor, region)
     # A plant issuance needs a configuration older than the snapshot, so each step reads the clock.
     job = approve_region(actor, region.pk, binding.pk, timezone.now()).job
@@ -116,10 +115,7 @@ def run_demo(actor: User) -> str:
         job.refresh_from_db()
         if job.status != "succeeded":
             raise CommandError(f"The demo collection ended as {job.status}; run the command again.")
-    return (
-        f"/api/tenants/{tenant.pk}/regions/{region.pk}/plants/{plant.pk}/forecast/"
-        f"?date={job.target_date}"
-    )
+    return f"/admin/workspaces/{tenant.pk}/"
 
 
 class Command(BaseCommand):

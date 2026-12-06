@@ -96,6 +96,7 @@ observations.
 A gap in usable observations leaves the end unconfirmed. A sustained candidate's measured and
 expected totals cover the latest seven supported low days, which may be separated by gaps.
 The displayed comparison dates and matched hours identify which observations the totals use.
+The comparison guidance appears for workspace readers who can record or propose outages.
 Reviewers can use inverter telemetry, work orders, snow observations and grid restrictions to
 establish the cause and dates.
 
@@ -185,6 +186,8 @@ sequenceDiagram
 | `plants_productionobservation`, `metering_epiasconnection`, `metering_epiassnapshot`, `forecasts_forecastsnapshot`, `plants_calibrationactivation`, provider binding | R | After commit, in its own transaction: `prepare_calibration` reads these to decide whether a run is needed |
 
 ## Authorization
+
+A [support visit](support-visit.md) reads outages and the administrator's candidate evidence, with viewing controls only.
 
 - Route policy: `RoutePolicy` (`pyracast.api.permissions`) runs before validation: writes admit only active administrators of `tenant_id`, so a viewer gets 403 `workspace_admin_required` even for an invalid body; reads admit any member (`membership_required` otherwise). `SessionAuthentication` enforces CSRF on writes (403 `csrf_failed`). Region and plant must belong to the tenant and the region must not be trashed (`ScopedView.plant_queryset`).
 - Operation: `tenant_membership(role=admin, lock=True)` re-checks under `FOR UPDATE` on the tenant (serializes with administrator reassignment). The incident is fetched with `plant=plant`, so an id from another plant or tenant is a 404.

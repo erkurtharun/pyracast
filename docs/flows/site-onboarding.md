@@ -9,7 +9,7 @@ A workspace administrator adds a plant in two steps (Location and Plant). The wi
 - `POST /api/tenants/{t}/sites/` -> `pyracast.plants.site_api.SitesView.post` (`SiteInput.parameters()`, `SiteInput.location()`) -> `pyracast.plants.sites.submit_site`. Actor: workspace administrator.
 - `POST /api/tenants/{t}/regions/{r}/plants/` -> `pyracast.plants.api.PlantsView.post` -> `pyracast.plants.operations.create_plant`.
 - Console: `GET|POST /admin/workspaces/{id}/plants/new/` -> `pyracast.platform_admin.plants.new_plant` (`SiteForm`, validated through `SiteInput`) -> `submit_site(..., platform=True)`, then a redirect to the plant's review page (`/admin/plants/{id}/`). Actor: platform administrator.
-- Commands: `configure_plant` without `--plant-id` calls `create_plant` for an existing region (actor `--username`; with `--plant-id` it revises, see `plant-configuration-revision`); `fixture_demo` calls `submit_region` and `create_plant`. `submit_region` has no API route. No script or Dramatiq job.
+- Commands and smoke: `configure_plant` without `--plant-id` calls `create_plant` for an existing region (actor `--username`; with `--plant-id` it revises, see `plant-configuration-revision`). `fixture_demo` calls `submit_region` and `create_plant`. `deploy/smoke.sh` calls `submit_region` with platform authorization. `submit_region` has no API route.
 - Reads: `GET sites/` and the portfolio polling are `plant-portfolio`.
 
 - `POST /api/tenants/{t}/sites/location-check/` checks the coordinates before a save. Workspace administrators receive `204` for an available point, `location_already_exists` with the existing `region_id`, or a field error. The check leaves the workspace records unchanged.
@@ -67,7 +67,7 @@ sequenceDiagram
 
 - Authentication: `SessionAuthentication` with CSRF; `deliver` in `web/src/lib/api/lane.ts` sends `X-CSRFToken` on every change.
 - Route policy (`pyracast.api.permissions.ROUTE_POLICIES`): `sites/` POST and `regions/{r}/plants/` POST are admin routes, admitted only for an active administrator of `tenant_id`; `sites/` POST is throttled under `submission` (30 per hour and user). `PlantsView.post` then resolves the region in the tenant (`plant_queryset`), so an unknown or trashed region is 404.
-- Operation: `authorize_workspace_admin` (`pyracast.accounts.authorization`) in `submit_region` and `create_plant` locks the tenant and re-checks the role; `submit_site` runs both. Only the console passes `platform=True`, which requires an active staff superuser instead of a membership and still locks the tenant. The console's own gate is in `admin-console-access`.
+- Operation: `authorize_workspace_admin` (`pyracast.accounts.authorization`) in `submit_region` and `create_plant` locks the tenant and re-checks the role. `submit_site` runs both. The console and the local debug command `fixture_demo` pass `platform=True`, which requires an active staff superuser and locks the tenant. The console's own gate is in `admin-console-access`.
 - Database: `region_tenant_location_uniq`, `plant_region_uniq`, `plantsubmission_*_chk`, `region_latitude_chk`, `region_longitude_chk`, `region_status_chk`.
 - UI: the button and wizard are admin-only (`canManage`) as a convenience only.
 

@@ -559,12 +559,12 @@ def test_approved_plant_with_an_unvalidated_key_has_no_unavailable_approval_inst
     assert b">Approve plant</button>" not in response.content
 
 
-def test_console_links_open_the_account_and_customer_workspace_routes() -> None:
+def test_console_links_open_the_account_route_and_no_customer_workspace_route() -> None:
     client, _ = verified_admin()
     response = client.get(reverse("admin:workspace_settings"))
     assert response.status_code == 200
     assert response.content.count(b'href="/app/account/"') == 2
-    assert response.content.count(b'href="/app/w/"') == 2
+    assert b'href="/app/w/"' not in response.content
     assert b"/app/?" not in response.content
 
 
@@ -662,3 +662,26 @@ def test_a_move_to_the_antipode_is_half_the_circumference(
     start: tuple[float, float], end: tuple[float, float]
 ) -> None:
     assert distance_km(start, end) == pytest.approx(math.pi * MEAN_EARTH_RADIUS_KM)
+
+
+@pytest.mark.parametrize(
+    ("language", "label", "empty", "one"),
+    [("en", "Support visits", "None", "1 visit"), ("tr", "Destek ziyaretleri", "Yok", "1 ziyaret")],
+)
+def test_a_console_workspace_links_to_its_visit_record(
+    language: str,
+    label: str,
+    empty: str,
+    one: str,
+) -> None:
+    tenant = make_system().tenant
+    client, _ = verified_admin()
+    workspace = f"/admin/workspaces/{tenant.pk}/"
+    initial = client.get(workspace, headers={"Accept-Language": language})
+    assert label.encode() in initial.content
+    assert empty.encode() in initial.content
+    assert client.post(workspace + "open/", {"reason": "Ticket 12"}).status_code == 303
+    page = client.get(workspace, headers={"Accept-Language": language})
+    assert label.encode() in page.content
+    assert f'/admin/accounts/supportvisit/?tenant_id={tenant.pk}"'.encode() in page.content
+    assert one.encode() in page.content

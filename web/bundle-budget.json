@@ -1,18 +1,17 @@
 {
     "tolerancePercent": 1,
     "firstLoad": {
-        "/app": 663944,
-        "/app/w/[tenantId]": 696895,
-        "/app/w/[tenantId]/plants/[siteId]/[section]": 781330
+        "/app": 665846,
+        "/app/w/[tenantId]": 698380,
+        "/app/w/[tenantId]/plants/[siteId]/[section]": 776226
     },
     "onDemand": {
-        "Outages": 17148,
+        "Outages": 16965,
         "OutageCard": 5074,
         "OutageCandidates": 9912,
         "ProductionSection": 35151,
-        "ForecastPerformance": 19527,
-        "PlantPlanComparison": 6349,
-        "ReminderEditor": 14943,
+        "ForecastPerformance": 24986,
+        "ReminderEditor": 15503,
         "copyState": 7747,
         "english": 73776,
         "turkish": 80026

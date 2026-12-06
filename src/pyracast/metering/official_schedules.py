@@ -38,7 +38,10 @@ from pyracast.metering.official_schedule_precedence import (
     preferred_schedule_mappings,
     preferred_schedule_snapshots,
 )
-from pyracast.metering.official_schedule_scheduler import resume_shadowed_schedule_jobs
+from pyracast.metering.official_schedule_scheduler import (
+    resume_shadowed_schedule_jobs,
+    schedule_plants,
+)
 from pyracast.plants.models import MeasurementBasis, Plant, active_plant
 from pyracast.plants.plan_source import OfficialPlanHour
 from pyracast.regions.models import Region, approved_at_current_revision
@@ -54,12 +57,6 @@ class OfficialScheduleUnitInput:
     organization_id: int
     uevcb_id: int
     uevcb_eic: str
-
-
-def _plant_scope() -> QuerySet[Plant]:
-    return Plant.objects.active().filter(
-        approved_at_current_revision("region__"), region__timezone=TIMEZONE.key
-    )
 
 
 def _mappings() -> QuerySet[OfficialScheduleMapping]:
@@ -175,7 +172,7 @@ def configure_official_schedule(
     deadline: float | None = None,
 ) -> OfficialScheduleMapping:
     require_platform_admin(actor)
-    plant = _plant_scope().select_related("region").get(pk=plant_id)
+    plant = schedule_plants().select_related("region").get(pk=plant_id)
     _validate_units(units)
     if starts_on == date.max or (ends_before is not None and ends_before <= starts_on):
         raise EpiasError("invalid_epias_schedule_period", retryable=False)
@@ -187,7 +184,10 @@ def configure_official_schedule(
         Tenant.objects.select_for_update().get(pk=plant.region.tenant_id)
         Region.objects.select_for_update().get(pk=plant.region_id)
         plant = (
-            _plant_scope().select_related("region").select_for_update(of=("self",)).get(pk=plant_id)
+            schedule_plants()
+            .select_related("region")
+            .select_for_update(of=("self",))
+            .get(pk=plant_id)
         )
         _reject_shared_units(plant, ordered, starts_on, ends_before)
         matching = _mappings().filter(plant=plant, source=OfficialScheduleSource.MANUAL)
@@ -235,7 +235,7 @@ def _close_mapping(mapping: OfficialScheduleMapping, ends_before: date) -> None:
 
 def _trusted_meter_revisions() -> QuerySet[EpiasConnectionRevision]:
     return EpiasConnectionRevision.objects.filter(
-        connection__plant__in=_plant_scope(),
+        connection__plant__in=schedule_plants(),
         connection__enabled=True,
         revision=F("connection__revision"),
         eic=F("connection__eic"),
@@ -474,7 +474,7 @@ def collect_official_schedule(
     deadline: float | None = None,
     may_publish: Callable[[], bool] | None = None,
 ) -> OfficialScheduleSnapshot | None:
-    if target_date > timezone.localdate(timezone=TIMEZONE) + timedelta(days=1):
+    if target_date > timezone.localdate(timezone=TIMEZONE):
         raise EpiasError("invalid_epias_schedule_period", retryable=False)
     mapping = (
         preferred_schedule_mappings(_mappings(), target_date)

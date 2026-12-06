@@ -2,15 +2,14 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from math import fsum
-from typing import Any, cast
+from typing import Any, Literal, cast
 from zoneinfo import ZoneInfo
 
-from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 from django.utils.translation import gettext
 
-from pyracast.accounts.models import Membership, WorkspaceRole
+from pyracast.accounts.authorization import Reader
 from pyracast.errors import UNEXPECTED
 from pyracast.forecasts.faults import stored_data
 from pyracast.irradiance import local_day_bounds
@@ -134,6 +133,20 @@ class NativeSlot:
     effective: dict[str, Any] | None
 
 
+type ProvisionalProduction = Literal["none", "some", "all"]
+
+
+def _provisional_production(rows: list[Measurement]) -> ProvisionalProduction:
+    valid = [row for row in rows if row.quality != "invalid"]
+    provisional = sum(
+        row.snapshot is not None and row.snapshot.source_kind == "realtime_generation"
+        for row in valid
+    )
+    if provisional == 0:
+        return "none"
+    return "all" if provisional == len(valid) else "some"
+
+
 @dataclass(frozen=True)
 class NativeProductionDay:
     date: date
@@ -141,6 +154,7 @@ class NativeProductionDay:
     total_mwh: float | None
     complete: bool
     slots: tuple[NativeSlot, ...]
+    provisional_production: ProvisionalProduction = "none"
 
 
 @dataclass(frozen=True)
@@ -202,6 +216,7 @@ def native_production_days(
                 daylight_windows=daylight.windows,
                 total_mwh=_total(rows, daylight.windows or ((start, end),)),
                 complete=_coverage(rows, start, end),
+                provisional_production=_provisional_production(rows),
                 slots=tuple(
                     NativeSlot(begin, finish, slot_value(rows, begin, finish))
                     for begin, finish in _slots(rows, start, end, 60, native_intervals=True)
@@ -215,18 +230,6 @@ def native_production_days(
 def production_total(plant: Plant, day: date, now: datetime) -> float | None:
     """The day's production under `MEASUREMENT_POLICY`, or None unless it covers daylight."""
     return native_production_days(plant, day, day, now).days[0].total_mwh
-
-
-def _role(actor: User | None, plant: Plant) -> str | None:
-    if actor is None:
-        return None
-    return (
-        Membership.objects.filter(
-            user=actor, user__is_active=True, tenant_id=plant.region.tenant_id
-        )
-        .values_list("role", flat=True)
-        .first()
-    )
 
 
 def _earlier_configuration_heads(
@@ -263,7 +266,7 @@ def production_history(
     resolution_minutes: int = 60,
     daylight_only: bool = False,
     native_intervals: bool = False,
-    actor: User | None = None,
+    reader: Reader | None = None,
 ) -> dict[str, Any]:
     configuration = _current_configuration(plant)
     zone = configuration.timezone if configuration else plant.region.timezone
@@ -292,9 +295,8 @@ def production_history(
     earlier = _earlier_configuration_heads(heads, configuration)
     providers, effective = selected.selection.providers, selected.selection.effective
     current = configuration is not None and configuration_is_current(configuration)
-    role = _role(actor, plant)
-    may_edit = actor is None or role == WorkspaceRole.ADMIN
-    may_propose = role == WorkspaceRole.VIEWER
+    may_edit = reader is None or (reader.membership is not None and reader.administrator)
+    may_propose = reader is not None and reader.membership is not None and not reader.administrator
     days, intervals = [], []
     day = start_date
     while day <= end_date:

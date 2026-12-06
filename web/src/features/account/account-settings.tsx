@@ -29,7 +29,7 @@ export function AccountSettings() {
                 hasPassword={user.has_usable_password}
                 email={user.email}
             />
-            <KeptFiguresSetting />
+            {!user.is_platform_account && <KeptFiguresSetting />}
         </>
     );
 }

@@ -21,6 +21,7 @@ from pyracast.metering.models import (
     OfficialScheduleSource,
     ScheduleDiscoveryJob,
 )
+from pyracast.metering.official_schedule_gate import job_retry_at, shared_provider_pause_until
 from pyracast.metering.official_schedule_precedence import (
     preferred_schedule_days,
     preferred_schedule_mappings,
@@ -29,13 +30,27 @@ from pyracast.plants.models import Plant, active_plant
 from pyracast.regions.models import Region, approved_at_current_revision
 
 DAY = timedelta(days=1)
-PUBLICATION_CHECK = time(16)
 DAILY_RETRY = timedelta(days=1, hours=9)
+PUBLICATION_DEADLINE = DAILY_RETRY + 2 * DAY
+RETURN_PAUSES = (timedelta(hours=1), timedelta(hours=6), DAY)
 HISTORY_DAYS = 366
 HISTORY_PER_CYCLE = 24
 HISTORY_PER_MAPPING = 3
 RECHECK_WAIT = timedelta(hours=1)
 MISSED_STATUSES = (EpiasJobStatus.FAILED, EpiasJobStatus.AWAITING_PUBLICATION)
+PUBLICATION_GAPS = (EpiasJobError.UNPUBLISHED_DATA, EpiasJobError.PARTIAL_DATA)
+_RETURNING_JOBS = Q(automatic_returns__gt=0, recheck_requested_at__isnull=True)
+
+
+def days_begun(now: datetime) -> Q:
+    # A plan is requested only from its own delivery day.
+    return Q(target_date__lte=now.astimezone(TIMEZONE).date())
+
+
+def schedule_plants() -> QuerySet[Plant]:
+    return Plant.objects.active().filter(
+        approved_at_current_revision("region__"), region__timezone=TIMEZONE.key
+    )
 
 
 def eligible_mappings() -> QuerySet[OfficialScheduleMapping]:
@@ -69,6 +84,12 @@ def mapping_change_holds() -> QuerySet[ScheduleDiscoveryJob]:
     )
 
 
+def jobs_blocked_by_mapping_change(daily_jobs: Q) -> Q:
+    return (daily_jobs | _RETURNING_JOBS) & Q(
+        mapping__connection_revision_id__in=mapping_change_holds().values("connection_revision_id")
+    )
+
+
 def _unarchived_without_mapping_change() -> Q:
     archived = OfficialScheduleSnapshot.objects.filter(
         mapping_id=OuterRef("mapping_id"), target_date=OuterRef("target_date")
@@ -80,13 +101,44 @@ def _unarchived_without_mapping_change() -> Q:
     return Q(~Exists(archived), ~Exists(changed))
 
 
+def _before_publication_deadline(day: date, at: datetime, reason: str) -> bool:
+    return (
+        reason not in PUBLICATION_GAPS
+        or at < datetime.combine(day, time.min, TIMEZONE) + PUBLICATION_DEADLINE
+    )
+
+
+def automatic_return_window_open(job: OfficialScheduleJob, now: datetime, reason: str) -> bool:
+    today = now.astimezone(TIMEZONE).date()
+    first = today - (HISTORY_DAYS - 1) * DAY
+    return first <= job.target_date and _before_publication_deadline(job.target_date, now, reason)
+
+
+def automatic_return_at(job: OfficialScheduleJob, now: datetime, reason: str) -> datetime | None:
+    if (
+        job.automatic_returns >= len(RETURN_PAUSES)
+        or job.recheck_requested_at is not None
+        or not OfficialScheduleJob.objects.filter(
+            _unarchived_without_mapping_change(), pk=job.pk
+        ).exists()
+    ):
+        return None
+    pause_until = max(job.provider_pause_until or now, shared_provider_pause_until(now))
+    retry_at = job_retry_at(now, 0, pause_until, minimum=RETURN_PAUSES[job.automatic_returns])
+    return retry_at if automatic_return_window_open(job, retry_at, reason) else None
+
+
 def _resumable_jobs(jobs: QuerySet[OfficialScheduleJob]) -> QuerySet[OfficialScheduleJob]:
     return jobs.filter(
         _unarchived_without_mapping_change(),
+        Q(last_error__in=("", EpiasJobError.PROVIDER_FAILURE)) | Q(automatic_returns__gt=0),
         status=EpiasJobStatus.SUPERSEDED,
-        last_error__in=("", EpiasJobError.PROVIDER_FAILURE),
         recheck_requested_at__isnull=True,
     )
+
+
+def _daily_retry_until(day: date) -> datetime:
+    return datetime.combine(day, time.min, TIMEZONE) + DAILY_RETRY
 
 
 def _history_jobs(
@@ -125,6 +177,7 @@ def _history_jobs(
             mapping=mapping, target_date__range=(first_covered, last_covered)
         ).values_list("target_date", flat=True)
     )
+    today = now.astimezone(TIMEZONE).date()
     rows = []
     for offset in range((last_covered - first_covered).days + 1):
         day = last_covered - offset * DAY
@@ -133,36 +186,41 @@ def _history_jobs(
         if day in suspended:
             rows.append(suspended[day])
         elif day not in available_jobs:
-            rows.append(OfficialScheduleJob(mapping=mapping, target_date=day, available_at=now))
+            rows.append(
+                OfficialScheduleJob(
+                    mapping=mapping,
+                    target_date=day,
+                    available_at=now,
+                    retry_until=_daily_retry_until(day) if day == today else None,
+                )
+            )
         if len(rows) == limit:
             break
     return rows
 
 
 def enqueue_official_schedule_jobs(now: datetime) -> None:
-    local = now.astimezone(TIMEZONE)
-    today = local.date()
-    targets = (today, today + DAY) if local.time() >= PUBLICATION_CHECK else (today,)
-    daily_jobs: list[OfficialScheduleJob] = []
-    for target in targets:
-        expires_at = datetime.combine(target, time.min, TIMEZONE) + DAILY_RETRY
-        mappings = preferred_schedule_mappings(eligible_collection_mappings(), target).exclude(
-            connection_revision__official_schedule_discovery__last_error=(
-                OfficialScheduleDiscoveryError.MAPPING_CHANGED
-            )
+    today = now.astimezone(TIMEZONE).date()
+    expires_at = _daily_retry_until(today)
+    mappings = preferred_schedule_mappings(eligible_collection_mappings(), today).exclude(
+        connection_revision__official_schedule_discovery__last_error=(
+            OfficialScheduleDiscoveryError.MAPPING_CHANGED
         )
-        _resumable_jobs(
-            OfficialScheduleJob.objects.filter(mapping__in=mappings, target_date=target)
-        ).update(status=EpiasJobStatus.PENDING, dispatched_at=None)
-        daily_jobs.extend(
+    )
+    _resumable_jobs(
+        OfficialScheduleJob.objects.filter(mapping__in=mappings, target_date=today)
+    ).update(status=EpiasJobStatus.PENDING, dispatched_at=None)
+    OfficialScheduleJob.objects.bulk_create(
+        (
             OfficialScheduleJob(
-                mapping_id=identifier, target_date=target, available_at=now, retry_until=expires_at
+                mapping_id=identifier, target_date=today, available_at=now, retry_until=expires_at
             )
-            for identifier in mappings.exclude(collection_jobs__target_date=target).values_list(
+            for identifier in mappings.exclude(collection_jobs__target_date=today).values_list(
                 "pk", flat=True
             )
-        )
-    OfficialScheduleJob.objects.bulk_create(daily_jobs, ignore_conflicts=True)
+        ),
+        ignore_conflicts=True,
+    )
     floor = today - (HISTORY_DAYS - 1) * DAY
     batches = (
         eligible_collection_mappings()
@@ -263,7 +321,7 @@ def settled_collection_jobs(
 
 def missed_schedule_jobs(plant_id: int, today: date) -> QuerySet[OfficialScheduleJob]:
     first = today - (HISTORY_DAYS - 1) * DAY
-    days = collection_days(plant_id, first, today + DAY)
+    days = collection_days(plant_id, first, today)
     return _jobs_for_collection_days(days).filter(_missed_job())
 
 
@@ -293,25 +351,20 @@ def resume_shadowed_schedule_jobs(
         mapping__starts_on__lte=F("target_date"),
         target_date__gte=starts_on,
         status=EpiasJobStatus.SUPERSEDED,
-    ).exclude(
-        retry_until__gt=now,
-        mapping__connection_revision__official_schedule_discovery__last_error=(
-            OfficialScheduleDiscoveryError.MAPPING_CHANGED
-        ),
-    )
+    ).exclude(jobs_blocked_by_mapping_change(Q(retry_until__gt=now)))
     if ends_before is not None:
         jobs = jobs.filter(target_date__lt=ends_before)
-    rate_limited = Q(last_error=EpiasJobError.PROVIDER_FAILURE)
+    keep_schedule = Q(last_error=EpiasJobError.PROVIDER_FAILURE) | _RETURNING_JOBS
     jobs.update(
         status=EpiasJobStatus.PENDING,
-        attempts=Case(When(rate_limited, then=F("attempts")), default=Value(0)),
-        last_error="",
+        attempts=Case(When(keep_schedule, then=F("attempts")), default=Value(0)),
+        last_error=Case(When(_RETURNING_JOBS, then=F("last_error")), default=Value("")),
         dispatched_at=None,
         retry_until=Case(
-            When(~rate_limited & Q(retry_until__lte=now), then=Value(None)),
+            When(~keep_schedule & Q(retry_until__lte=now), then=Value(None)),
             default=F("retry_until"),
         ),
-        available_at=Case(When(rate_limited, then=F("available_at")), default=Value(now)),
+        available_at=Case(When(keep_schedule, then=F("available_at")), default=Value(now)),
     )
 
 

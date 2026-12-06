@@ -390,7 +390,7 @@ from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
 from django.db import connection, ProgrammingError
 from django.utils import timezone
-from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
+from pyracast.accounts.models import Tenant
 from pyracast.connections.operations import create_account
 from pyracast.forecasts.validation import validate_binding
 from pyracast.forecasts.models import ForecastResult
@@ -429,9 +429,8 @@ actor = User.objects.create_superuser(username='container-smoke', email='smoke@e
                                       password='container-smoke-password')
 EmailAddress.objects.create(user=actor, email=actor.email, primary=True, verified=True)
 tenant = Tenant.objects.create(name='Container smoke')
-Membership.objects.create(user=actor, tenant=tenant, role=WorkspaceRole.ADMIN)
 region = submit_region(actor, tenant.pk, name='Synthetic Ankara', latitude=39.9,
-                       longitude=32.8)
+                       longitude=32.8, platform=True)
 account = create_account(actor, provider='fixture', external_account_id='container-smoke')
 binding = SiteBinding.objects.create(
     region=region, region_revision=region.revision, latitude=region.latitude,
@@ -462,7 +461,7 @@ import django
 django.setup()
 from pyracast.accounts.language import LANGUAGES
 session = json.load(sys.stdin)
-signed_in_only = {"expires_at", "idle_seconds", "session_tag"}
+signed_in_only = {"expires_at", "idle_seconds", "session_tag", "support"}
 assert set(session) == {"user", "csrf_token", "language", *signed_in_only}, session
 assert session["user"] is None and session["language"] in LANGUAGES, session
 assert all(session[key] is None for key in signed_in_only), session

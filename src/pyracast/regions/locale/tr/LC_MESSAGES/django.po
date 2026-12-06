@@ -201,9 +201,6 @@ msgstr "Güncel sınır"
 msgid "Current location:"
 msgstr "Güncel konum:"
 
-msgid "Pyracast app"
-msgstr "Pyracast uygulaması"
-
 msgid "Panel capacity (MWp)"
 msgstr "Panel kurulu gücü (MWp)"
 
@@ -481,6 +478,9 @@ msgstr "Planlanan zaman kaçırıldı"
 msgid "Mounting"
 msgstr "Montaj"
 
+msgid "Connections needing attention"
+msgstr "İşlem gereken bağlantılar"
+
 msgid "Needs attention"
 msgstr "İşlem gerekiyor"
 
@@ -534,9 +534,6 @@ msgstr "Yok"
 
 msgid "No forecast yet."
 msgstr "Henüz tahmin yok."
-
-msgid "None saved yet"
-msgstr "Henüz kaydedilmedi"
 
 msgid "Not configured"
 msgstr "Yapılandırılmadı"
@@ -2113,8 +2110,8 @@ msgid_plural "%(counter)s members"
 msgstr[0] "%(counter)s üye"
 msgstr[1] "%(counter)s üye"
 
-msgid "You cannot remove your own membership from this console."
-msgstr "Bu konsoldan kendi üyeliğinizi kaldıramazsınız."
+msgid "Enter the email of the person you are inviting."
+msgstr "Davet ettiğiniz kişinin e-posta adresini girin."
 
 msgid "Confirm with your authenticator"
 msgstr "Doğrulama uygulamanızla onaylayın"
@@ -3544,32 +3541,14 @@ msgstr "Arşivlenmiş gün için doğrulama sıraya alındı."
 msgid "Verification is already queued or was requested recently."
 msgstr "Doğrulama zaten sırada veya yakın zamanda istendi."
 
-msgid "Publication and collection"
-msgstr "Yayın ve veri toplama"
+msgid "Latest saved plan"
+msgstr "Son kaydedilen plan"
 
-msgid "Pyracast checks for tomorrow's first official daily generation plan from 16:00 Türkiye time. Delayed or incomplete publication is retried."
-msgstr "Pyracast, yarının ilk resmî günlük üretim programını Türkiye saatiyle 16.00'dan itibaren kontrol eder. Yayın gecikir veya eksik olursa tekrar dener."
+msgid "Plan date"
+msgstr "Plan tarihi"
 
-msgid "Tomorrow's plan"
-msgstr "Yarının programı"
-
-msgid "Incomplete publication"
-msgstr "Eksik yayın"
-
-msgid "Collection failed"
-msgstr "Veri toplama başarısız"
-
-msgid "Awaiting collection or publication"
-msgstr "Veri toplama veya yayın bekleniyor"
-
-msgid "Waiting for the publication window"
-msgstr "Yayın saati bekleniyor"
-
-msgid "No verified mapping for this date"
-msgstr "Bu tarih için doğrulanmış eşleme yok"
-
-msgid "Latest archived plan"
-msgstr "Arşivdeki son plan"
+msgid "Saved at"
+msgstr "Kayıt zamanı"
 
 msgid "Verified market unit mappings"
 msgstr "Doğrulanmış piyasa birimi eşlemeleri"
@@ -3675,9 +3654,6 @@ msgstr "Bu kuruluş ve tarih için eşleşen doğrulanabilir birim bulunamadı."
 
 msgid "Confirm the market unit and dates"
 msgstr "Piyasa birimini ve tarihleri onaylayın"
-
-msgid "Unpublished"
-msgstr "Yayımlanmadı"
 
 msgid "No verified market unit matched"
 msgstr "Doğrulanmış piyasa birimi eşleşmedi"
@@ -3903,3 +3879,83 @@ msgstr "Verilerin kullanılacağı ilk gün"
 
 msgid "Use only letters A-Z, digits or hyphens."
 msgstr "Yalnızca A-Z harfleri, rakam veya kısa çizgi kullanın."
+
+msgid "Support visit"
+msgstr "Destek ziyareti"
+
+msgid "Support visits"
+msgstr "Destek ziyaretleri"
+
+msgid "Start support visit"
+msgstr "Destek ziyareti başlat"
+
+msgid "Return to visit"
+msgstr "Ziyarete dön"
+
+msgid "Start"
+msgstr "Başlangıç"
+
+msgid "Administrator"
+msgstr "Yönetici"
+
+msgid "End"
+msgstr "Bitiş"
+
+msgid "Left"
+msgstr "Ayrıldı"
+
+msgid "Expired"
+msgstr "Süresi doldu"
+
+msgid "Replaced"
+msgstr "Yenisi açıldı"
+
+msgid "Signed out"
+msgstr "Oturum kapatıldı"
+
+msgid "Rights lost"
+msgstr "Yetki kalktı"
+
+msgid "Platform administrator accounts cannot join a workspace."
+msgstr "Platform yöneticisi hesapları bir çalışma alanına katılamaz."
+
+msgid "Data accessed"
+msgstr "Erişilen veriler"
+
+msgid "Plants and settings"
+msgstr "Santraller ve ayarlar"
+
+msgid "Production"
+msgstr "Üretim"
+
+msgid "Outages"
+msgstr "Kesintiler"
+
+msgid "Inbox"
+msgstr "Gelen kutusu"
+
+msgid "Recycle bin"
+msgstr "Geri dönüşüm kutusu"
+
+msgid "Comparison"
+msgstr "Karşılaştırma"
+
+msgid "Support visit ended."
+msgstr "Destek ziyareti sona erdi."
+
+msgctxt "support entry"
+msgid "Reason"
+msgstr "Neden"
+
+msgctxt "support ending"
+msgid "Open"
+msgstr "Açık"
+
+msgctxt "support visit count"
+msgid "None"
+msgstr "Yok"
+
+msgid "%(counter)s visit"
+msgid_plural "%(counter)s visits"
+msgstr[0] "%(counter)s ziyaret"
+msgstr[1] "%(counter)s ziyaret"

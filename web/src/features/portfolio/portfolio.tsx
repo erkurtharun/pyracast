@@ -14,6 +14,7 @@ import { usePageTitle } from "@/ui/page-title";
 import { Empty, Notice, RefreshFailed } from "@/ui/ui";
 import { StatusTag, useLabel } from "@/ui/vocabulary";
 import { useWorkspace } from "@/features/workspace/workspace-shell";
+import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { DeletedNotice } from "@/features/trash/recent-deletion";
 
 type ReminderSummary = components["schemas"]["ReminderSummaryOutput"];
@@ -62,7 +63,7 @@ export function Portfolio() {
     const refresh = useRefresh();
     const { tenant } = useWorkspace();
     usePageTitle(`${t("plants")} · ${tenant.name}`);
-    const canManage = tenant.role === "admin";
+    const { manage: canManage, adminView, keep } = useWorkspaceCapabilities();
     const [creating, setCreating] = useState(false);
     const [search, setSearch] = useState("");
     const [status, setStatus] = useState("all");
@@ -85,7 +86,7 @@ export function Portfolio() {
         <>
             <div className="page-heading">
                 <div>
-                    <p className="eyebrow name">{tenant.name}</p>
+                    {keep && <p className="eyebrow name">{tenant.name}</p>}
                     <h1>
                         {t("plants")}{" "}
                         {sites.data && (
@@ -263,7 +264,7 @@ export function Portfolio() {
                         )}
                     </>
                 )}
-                {canManage && (
+                {adminView && (
                     <div className="portfolio-footer">
                         <button
                             className="text-button"

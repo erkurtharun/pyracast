@@ -389,6 +389,7 @@
         "cancelFailed": "Davet geri çekilemedi",
         "cancelled": "Davet geri çekildi.",
         "acceptFailed": "Davet kabul edilemedi",
+        "platformAccountCannotJoin": "Platform yöneticisi hesapları bir çalışma alanına katılamaz.",
         "sentOn": "Gönderildi: {date}",
         "expiresOn": "Son geçerlilik zamanı: {date}",
         "expiredOn": "Süresi doldu: {date}",
@@ -539,5 +540,13 @@
         "changedDeleted": "Bu değişiklik bu arada silindi. Değerlerinizi yeni değişiklik olarak kaydedebilirsiniz.",
         "changedNearby": "Yakındaki bir değişiklik bu arada düzenlendi. Listeyi kontrol edip yeniden kaydedin.",
         "sendAgain": "Yeniden gönder"
+    },
+    "Support": {
+        "label": "Destek ziyareti",
+        "viewOnly": "Salt okunur",
+        "ends": "Bitiş {time}",
+        "leave": "Ayrıl",
+        "ended": "Destek ziyareti sona erdi.",
+        "console": "Konsola dön"
     }
 }

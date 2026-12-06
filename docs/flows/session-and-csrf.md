@@ -1,10 +1,14 @@
 # Session lifetime, request serialisation, CSRF and session revocation
 
+In the entering session, `GET /api/session/` carries the ID, workspace and deadline of its current
+[support visit](support-visit.md). Visit requests use `X-Support-Visit` alongside `X-Session-Tag`.
+Leave posts to `/api/session/support/end/` with both headers and CSRF proof.
+
 Every browser request that carries a session cookie passes the same cross-cutting middleware. It serialises requests per session, applies the 90-day absolute and 30-day idle limits, and demands a CSRF token on allauth, `/admin/` and authenticated DRF mutations. The token comes from `GET /api/session/`. Credential changes end the user's other sessions. The dispatcher purges expired rows.
 
 ## Entry points
 
-- `GET /api/session/` (`pyracast.api.session.SessionView`, public): user projection (`can_admin`, `mfa_required`), `csrf_token`, language, `expires_at`, `idle_seconds` (null without a user), `session_tag`. `POST /api/session/language/` (`SessionLanguageView`) is the only DRF view with an explicit `csrf_protect`.
+- `GET /api/session/` (`pyracast.api.session.SessionView`, public): user projection (`can_admin`, `mfa_required`, `is_platform_account`), `csrf_token`, language, `expires_at`, `idle_seconds` (null without a user), `session_tag`. `is_platform_account` reports either platform flag. `POST /api/session/language/` (`SessionLanguageView`) is the only DRF view with an explicit `csrf_protect`.
 - Middleware in the order `accounts.E003` enforces (`pyracast.accounts.checks.SESSION_MIDDLEWARE`): `session_lock.SessionRequestSerialization` (advisory lock), `session_cookie.SessionCookie` (store and cookie), `AuthenticationMiddleware`, `session_tag.SessionTagCheck`, `middleware.SessionLifetime` (expiry, activity), `processes.PendingProcessAuthority` (ends processes and reauthentications resting on a changed account state). `signup.SignupMinimumAnswerTime` runs just outside the lock.
 - `pyracast.accounts.sessions.connect_session_lifecycle`, called from `AccountsConfig.ready`: `start_session` (`user_logged_in`: stamps, tag, authority record), `revoke_other_sessions` for `REVOKING_SIGNALS` and social disconnect, key rotation after a reauthentication, device-record cleanup on sign-out. TOTP activation and recovery-code replacement revoke in `mfa_views`; `reset_mfa` ends every session of the account.
 - `GET|DELETE /api/auth/browser/v1/auth/sessions` (`pyracast.accounts.devices.SessionsView`): the account's live sessions, ended by id (`features/account/signed-in-devices.tsx`).

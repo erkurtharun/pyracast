@@ -1,12 +1,12 @@
 from contextlib import AbstractContextManager
 from typing import Any, cast
 
-from django.contrib.auth.models import User
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_field
 from rest_framework import serializers
 from rest_framework.request import Request
 from rest_framework.response import Response
 
+from pyracast.accounts.authorization import Reader, WorkspaceAccess, access_of, confirm_access
 from pyracast.api import errors
 from pyracast.api.serializers import FiniteFloat, InputSerializer
 from pyracast.change_requests.queries import outage_proposal, own_pending_outages
@@ -93,22 +93,22 @@ class IncidentConflict(serializers.Serializer[dict[str, Any]]):
     current = IncidentListOutput()
 
 
-def outage_rows(
-    actor: User, tenant_id: int, plant_id: int, rows: list[PlantIncident]
-) -> list[dict[str, Any]]:
-    pending = own_pending_outages(actor, tenant_id, plant_id, [row.pk for row in rows])
+def outage_rows(reader: Reader, plant_id: int, rows: list[PlantIncident]) -> list[dict[str, Any]]:
+    pending = own_pending_outages(reader, plant_id, [row.pk for row in rows])
     return cast(
         list[dict[str, Any]],
         IncidentListOutput(rows, many=True, context={"pending": pending}).data,
     )
 
 
-def current_on_conflict(actor: User, tenant_id: int) -> AbstractContextManager[None]:
+def current_on_conflict(access: WorkspaceAccess, tenant_id: int) -> AbstractContextManager[None]:
     """A stale outage write answers with the outage it lost to as the actor's outage list shows
     it; the caller is already authorized."""
     return errors.current_on_conflict(
         operations.StaleIncidentError,
-        lambda stale: outage_rows(actor, tenant_id, stale.current.plant_id, [stale.current])[0],
+        lambda stale: outage_rows(
+            confirm_access(access, tenant_id), stale.current.plant_id, [stale.current]
+        )[0],
     )
 
 
@@ -134,11 +134,12 @@ class IncidentsView(ScopedView[PlantIncident]):
         responses=IncidentPage,
     )
     def get(self, request: Request, **_kwargs: Any) -> Response:
-        plant, actor, tenant_id = self.plant(), cast(User, request.user), self.kwargs["tenant_id"]
+        plant = self.plant()
+        reader = confirm_access(access_of(request._request), self.kwargs["tenant_id"])
         rows = PlantIncident.objects.filter(plant=plant).order_by("-starts_at", "-id")
         page = cast(list[PlantIncident], self.paginate_queryset(rows))
-        response = self.get_paginated_response(outage_rows(actor, tenant_id, plant.pk, page))
-        response.data.update(outage_proposal(actor, tenant_id, plant))
+        response = self.get_paginated_response(outage_rows(reader, plant.pk, page))
+        response.data.update(outage_proposal(reader, plant))
         return response
 
     @extend_schema(
@@ -161,7 +162,7 @@ class IncidentView(ScopedView[PlantIncident]):
         scope = self.scope()
         data = IncidentUpdate(data=request.data)
         data.is_valid(raise_exception=True)
-        with current_on_conflict(cast(User, request.user), kwargs["tenant_id"]):
+        with current_on_conflict(access_of(request._request), kwargs["tenant_id"]):
             row = operations.save_incident(
                 *scope, incident_id=kwargs["incident_id"], **data.validated_data
             )
@@ -176,7 +177,7 @@ class ResolveView(ScopedView[PlantIncident]):
         scope = self.scope()
         data = ResolveInput(data=request.data)
         data.is_valid(raise_exception=True)
-        with current_on_conflict(cast(User, request.user), kwargs["tenant_id"]):
+        with current_on_conflict(access_of(request._request), kwargs["tenant_id"]):
             row = operations.finish_incident(
                 *scope, incident_id=kwargs["incident_id"], **data.validated_data
             )
@@ -191,7 +192,7 @@ class CancelView(ScopedView[PlantIncident]):
         scope = self.scope()
         data = RevisionInput(data=request.data)
         data.is_valid(raise_exception=True)
-        with current_on_conflict(cast(User, request.user), kwargs["tenant_id"]):
+        with current_on_conflict(access_of(request._request), kwargs["tenant_id"]):
             row = operations.finish_incident(
                 *scope, incident_id=kwargs["incident_id"], cancel=True, **data.validated_data
             )

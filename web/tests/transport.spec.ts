@@ -71,6 +71,7 @@ const signedIn = (token: string) => ({
         has_usable_password: true,
         can_admin: false,
         mfa_required: false,
+        is_platform_account: false,
         language_preference: null,
     },
     csrf_token: token,
@@ -78,6 +79,7 @@ const signedIn = (token: string) => ({
     expires_at: "2026-11-18T22:00:00Z",
     idle_seconds: 30 * 24 * 60 * 60,
     session_tag: "member-session",
+    support: null,
 });
 const anonymous = (token: string) => ({
     ...signedIn(token),

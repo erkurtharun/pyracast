@@ -633,6 +633,88 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
             """,
         ("hosted_weather", "0001_initial"),
     ),
+    RowTrigger(
+        "supportvisit_close_once",
+        "accounts_supportvisit",
+        "BEFORE DELETE OR UPDATE",
+        "guard_supportvisit_change",
+        """
+            BEGIN
+                IF TG_OP = 'DELETE' THEN
+                    IF OLD.started_at <= statement_timestamp() - INTERVAL '365 days' THEN
+                        RETURN OLD;
+                    END IF;
+                ELSIF OLD.closed_at IS NULL AND NEW.closed_at IS NOT NULL
+                    AND to_jsonb(NEW) - 'closed_at' - 'closing' =
+                        to_jsonb(OLD) - 'closed_at' - 'closing' THEN
+                    RETURN NEW;
+                END IF;
+                RAISE EXCEPTION 'Support visits can only close once and are retained for 365 days'
+                    USING ERRCODE = '23514';
+            END;
+            """,
+        ("accounts", "0010_support_visits"),
+    ),
+    RowTrigger(
+        "supportread_insert_only",
+        "accounts_supportread",
+        "BEFORE DELETE OR UPDATE",
+        "guard_supportread_change",
+        """
+            BEGIN
+                IF TG_OP = 'DELETE'
+                    AND OLD.read_at <= statement_timestamp() - INTERVAL '365 days' THEN
+                    RETURN OLD;
+                END IF;
+                RAISE EXCEPTION 'Support reads are immutable and retained for 365 days'
+                    USING ERRCODE = '23514';
+            END;
+            """,
+        ("accounts", "0010_support_visits"),
+    ),
+    RowTrigger(
+        "membership_platform_account_guard",
+        "accounts_membership",
+        "BEFORE INSERT OR UPDATE OF user_id",
+        "guard_membership_platform_account",
+        """
+            DECLARE
+                platform_account boolean;
+            BEGIN
+                SELECT is_staff OR is_superuser INTO platform_account
+                FROM auth_user WHERE id = NEW.user_id FOR SHARE;
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'Workspace memberships require an existing account'
+                        USING ERRCODE = '23503';
+                END IF;
+                IF platform_account THEN
+                    RAISE EXCEPTION
+                        'Platform administrator accounts cannot hold a workspace membership'
+                        USING ERRCODE = '23514';
+                END IF;
+                RETURN NEW;
+            END;
+            """,
+        ("accounts", "0012_platform_accounts_hold_no_membership"),
+    ),
+    RowTrigger(
+        "user_platform_flags_guard",
+        "auth_user",
+        "BEFORE INSERT OR UPDATE OF id, is_staff, is_superuser",
+        "guard_user_platform_flags",
+        """
+            BEGIN
+                IF (NEW.is_staff OR NEW.is_superuser)
+                    AND EXISTS (SELECT 1 FROM accounts_membership WHERE user_id = NEW.id) THEN
+                    RAISE EXCEPTION
+                        'Platform administrator accounts cannot hold a workspace membership'
+                        USING ERRCODE = '23514';
+                END IF;
+                RETURN NEW;
+            END;
+            """,
+        ("accounts", "0012_platform_accounts_hold_no_membership"),
+    ),
     CompositeForeignKey(
         "plantsubmission_base_configuration_plant_fk",
         "plants_plantsubmission",

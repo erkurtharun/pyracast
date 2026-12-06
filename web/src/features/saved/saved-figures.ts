@@ -13,6 +13,7 @@ import {
     useSessionState,
     type Session,
 } from "@/lib/session-client";
+import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 
 type ShownPlant = {
     tenant: number;
@@ -53,15 +54,17 @@ export function subscribeOpened(listener: () => void) {
 }
 
 export function useShownPlant(shown: ShownPlant) {
+    const { keep } = useWorkspaceCapabilities();
     const { tenant, site, plant: id, name, workspace: named } = shown;
     useEffect(() => {
+        if (!keep) return;
         const current = { tenant, site, plant: id, name, workspace: named };
         plant = current;
         for (const listener of opened) listener();
         return () => {
             if (plant === current) plant = undefined;
         };
-    }, [tenant, site, id, name, named]);
+    }, [keep, tenant, site, id, name, named]);
 }
 
 export function useShownWorkspace(tenant: number | undefined) {
@@ -157,9 +160,16 @@ export function useSavedFigures(
 ) {
     const owner = sessionOwner(session);
     const user = session?.user?.id;
+    const platform = session?.user?.is_platform_account;
     const tag = session?.session_tag;
     useEffect(() => {
-        if (!SAVED_FIGURES || owner === undefined || user === undefined || !tag)
+        if (
+            !SAVED_FIGURES ||
+            platform ||
+            owner === undefined ||
+            user === undefined ||
+            !tag
+        )
             return;
         const shown: RefreshContext = {
             client,
@@ -193,7 +203,7 @@ export function useSavedFigures(
             unsubscribe();
             stopRefresh();
         };
-    }, [client, owner, user, tag]);
+    }, [client, owner, user, platform, tag]);
 }
 
 // `copy` is the last state the store confirmed; a read that fails keeps it.

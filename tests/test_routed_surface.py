@@ -30,6 +30,7 @@ API_ROUTES = sorted(
         ("api/invitations/accept/", ("POST",)),
         ("api/invitations/preview/", ("POST",)),
         ("api/session/", ("GET",)),
+        ("api/session/support/end/", ("POST",)),
         ("api/session/language/", ("POST",)),
         ("api/tenants/", ("GET",)),
         (TENANT + "change-requests/", ("GET",)),
@@ -148,9 +149,11 @@ CONSOLE_ROUTES = sorted(
         "admin/workspaces/<int:tenant_id>/members/<int:user_id>/removal/",
         "admin/workspaces/<int:tenant_id>/name/",
         "admin/workspaces/<int:tenant_id>/plants/new/",
+        "admin/workspaces/<int:tenant_id>/open/",
     ]
 )
 RECORD_BROWSER_MODELS = {
+    "accounts.supportvisit",
     "accounts.tenant",
     "accounts.workspaceadminchange",
     "accounts.workspacememberremoval",

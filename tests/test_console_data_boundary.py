@@ -19,6 +19,7 @@ from django.urls import URLPattern, reverse
 from pyracast.accounts.models import (
     Membership,
     OutboundMail,
+    SupportVisit,
     Tenant,
     WorkspaceAdminChange,
     WorkspaceMemberRemoval,
@@ -90,6 +91,7 @@ MARKERS = (
 
 RECORD_MODELS: tuple[type[Model], ...] = (
     Tenant,
+    SupportVisit,
     WorkspaceAdminChange,
     WorkspaceMemberRemoval,
     SiteBinding,
@@ -140,6 +142,7 @@ POST_ONLY = {
     "workspace_language",
     "logout",
     "workspace_decision",
+    "workspace_support_open",
     "workspace_invitation_reissue",
     "workspace_invitation_revocation",
     "workspace_provider_account_key",

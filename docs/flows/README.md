@@ -25,6 +25,7 @@ sections and a row here.
 | [app-entry-routing](app-entry-routing.md) | Open the app: session bootstrap and routing |
 | [installed-app](installed-app.md) | Install and run the app: manifest, worker and releases |
 | [saved-figures](saved-figures.md) | Keep figures on a device, refresh them and read them without a connection |
+| [support-visit](support-visit.md) | Open and record a read-only workspace visit from the console |
 
 ## Workspace and collaboration
 

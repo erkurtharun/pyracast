@@ -43,6 +43,7 @@ PINNED_LINE_KEYS = frozenset(
         "subject",
         "tenant_id",
         "target_id",
+        "site_id",
         "reason",
         "view",
         "method",
@@ -109,10 +110,16 @@ WRITTEN = frozenset(
         "invitation_denied",
         "workspace_member_removed",
         "workspace_admin_reassigned",
+        "support_entered",
+        "support_read",
+        "support_closed",
     }
 )
 CHANGES = frozenset(
     {
+        "support_entered",
+        "support_read",
+        "support_closed",
         "login_succeeded",
         "logout",
         "sessions_revoked",
@@ -582,3 +589,24 @@ def test_a_change_line_that_cannot_be_written_at_the_commit_is_reported_and_skip
     assert [record.getMessage() for record in caplog.records] == [
         "security_line_failed event=logout error_type=RuntimeError"
     ]
+
+
+def test_the_operator_channel_alerts_on_a_support_entry() -> None:
+    monitoring = (ROOT / "infra" / "terraform" / "monitoring.tf").read_text(encoding="utf-8")
+    security = monitoring.split('resource "google_monitoring_alert_policy" "security" {', 1)[1]
+    assert re.search(r'signal\s*=\s*"support_entered"\s*,\s*threshold\s*=\s*0\b', security)
+    assert re.search(
+        r"notification_channels\s*=\s*\[google_monitoring_notification_channel\.operator\.name\]",
+        security,
+    )
+
+
+def test_support_lines_name_the_visit_and_its_read_or_end() -> None:
+    details = {event.value: fields for event, fields in SECURITY_EVENT_DETAILS.items()}
+    assert {
+        event: details.get(event) for event in ("support_entered", "support_read", "support_closed")
+    } == {
+        "support_entered": frozenset({"tenant_id", "target_id"}),
+        "support_read": frozenset({"tenant_id", "target_id", "view", "site_id"}),
+        "support_closed": frozenset({"tenant_id", "target_id", "reason"}),
+    }

@@ -181,9 +181,10 @@ def test_viewer_reads_shared_records_and_changes_own_language() -> None:
     for suffix in (
         "sites/",
         f"regions/{system.region.pk}/location-change-requests/",
-        "trash/regions/",
     ):
         assert client.get(base + suffix).status_code == 200
+    trash = client.get(base + "trash/regions/")
+    assert (trash.status_code, trash.json()["code"]) == (403, "workspace_admin_required")
     response = client.post(
         "/api/session/language/", {"language": "tr"}, content_type="application/json"
     )

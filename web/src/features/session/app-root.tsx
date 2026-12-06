@@ -1,6 +1,7 @@
 "use client";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
+import { usePathname } from "next/navigation";
 import {
     useCallback,
     useEffect,
@@ -11,12 +12,14 @@ import {
 import { displayMessage } from "@/lib/api/errors";
 import { createQueryClient, QueryOwner } from "@/lib/api/query";
 import { captureInstallPrompt } from "@/lib/install-prompt";
+import { useNavigate } from "@/lib/leave-guard";
 import { reloadAfter, reloadPage } from "@/lib/on-demand";
-import { routes } from "@/lib/routes";
+import { isWorkspaceScreen, routes } from "@/lib/routes";
 import { browserErrors } from "@/i18n/browser";
 import {
     clearInvitationWith,
     confirmIdleSession,
+    forgetSupportDataWith,
     isCurrent,
     isHandoffFailure,
     loadSession,
@@ -52,8 +55,9 @@ clearInvitationWith(clearWorkspaceInvitation);
 
 export function AppRoot({ children }: { children: ReactNode }) {
     const [client] = useState(createQueryClient);
+    useEffect(() => forgetSupportDataWith(() => client.clear()), [client]);
     const { session, failure, fail, clear, retry } = useSessionBootstrap();
-    const { retired, signOut: leaving } = useSessionState();
+    const { retired, signOut: leaving, supportVisit } = useSessionState();
     const unchecked = useHandoffFailed();
     const handoff = useLanguageHandoff(session);
     const language = useSessionLanguage(session, handoff.status !== "ready");
@@ -87,7 +91,13 @@ export function AppRoot({ children }: { children: ReactNode }) {
                         <Screens
                             covered={unconfirmed && Boolean(session?.user)}
                         >
-                            {children}
+                            {supportVisit ? (
+                                <VisitScreen tenant={supportVisit.tenant_id}>
+                                    {children}
+                                </VisitScreen>
+                            ) : (
+                                children
+                            )}
                         </Screens>
                     </QueryOwner>
                 ) : language.status === "failed" ? (
@@ -324,6 +334,21 @@ function IdleSessionCheck() {
         if (document.visibilityState === "visible") confirmIdleSession();
     }, [now]);
     return null;
+}
+
+function VisitScreen({
+    tenant,
+    children,
+}: {
+    tenant: number;
+    children: ReactNode;
+}) {
+    const allowed = isWorkspaceScreen(tenant, usePathname());
+    const navigate = useNavigate();
+    useEffect(() => {
+        if (!allowed) navigate(routes.portfolio(tenant), "replace");
+    }, [allowed, navigate, tenant]);
+    return allowed ? children : null;
 }
 
 function Screens({

@@ -8,7 +8,7 @@ from django.core.exceptions import ValidationError
 from django.http import HttpRequest, HttpResponse, QueryDict
 from django.template.response import TemplateResponse
 from django.utils.translation import gettext as _
-from django.utils.translation import gettext_lazy
+from django.utils.translation import gettext_lazy, pgettext_lazy
 from django.views.decorators.debug import sensitive_variables
 
 from pyracast.accounts.inputs import SecondFactorReauthenticateInput
@@ -349,6 +349,10 @@ class ConfirmationForm(SecondFactorReauthenticateInput):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.fields["code"].label = gettext_lazy("Authenticator or recovery code")
+
+
+class SupportEntryForm(forms.Form):
+    reason = forms.CharField(max_length=200, label=pgettext_lazy("support entry", "Reason"))
 
 
 class WorkspaceSettingsForm(forms.Form):

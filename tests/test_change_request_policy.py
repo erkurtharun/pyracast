@@ -8,7 +8,7 @@ import pytest
 from django.contrib.auth.models import User
 from django.test import Client
 
-from pyracast.accounts.authorization import tenant_membership
+from pyracast.accounts.authorization import Reader, tenant_membership
 from pyracast.accounts.models import Membership
 from pyracast.accounts.operations import remove_workspace_member
 from pyracast.change_requests import queries
@@ -196,11 +196,11 @@ def test_visibility_pending_and_unread_rules_follow_the_membership(
     colleague_user = User.objects.create_user(username="colleague")
     colleague = Membership.objects.create(user=colleague_user, tenant=case.system.tenant)
 
-    assert set(policy.visible_requests(administrator)) == {proposal, outage}
-    assert set(policy.visible_requests(proposer)) == {proposal, outage}
-    assert set(policy.visible_requests(colleague)) == set()
-    assert policy.is_author(proposal, proposer)
-    assert not policy.is_author(proposal, administrator)
+    assert set(policy.visible_requests(Reader.for_member(administrator))) == {proposal, outage}
+    assert set(policy.visible_requests(Reader.for_member(proposer))) == {proposal, outage}
+    assert set(policy.visible_requests(Reader.for_member(colleague))) == set()
+    assert policy.is_author(proposal, Reader.for_member(proposer))
+    assert not policy.is_author(proposal, Reader.for_member(administrator))
     assert policy.workspace_counters(case.system.member, [administrator]) == {
         case.system.tenant.pk: (1, 0)
     }
@@ -210,7 +210,7 @@ def test_visibility_pending_and_unread_rules_follow_the_membership(
     remove_workspace_member(case.system.member, case.system.tenant.pk, case.proposer.pk)
     rejoined = Membership.objects.create(user=case.proposer, tenant=case.system.tenant)
 
-    assert set(policy.visible_requests(rejoined)) == set()
+    assert set(policy.visible_requests(Reader.for_member(rejoined))) == set()
     assert policy.workspace_counters(case.proposer, [rejoined]) == {
         case.system.tenant.pk: (None, 0)
     }

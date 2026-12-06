@@ -76,7 +76,7 @@ uv run --locked pyracast fixture_demo --username USERNAME_SHOWN_BY_BOOTSTRAP
 
 `bootstrap_admin` asks for a password and shows a private authenticator QR code, setup key and
 link; keep them out of logs. `fixture_demo` creates a synthetic plant and its first forecast
-without RabbitMQ or provider requests; its output is a fixture, not an accuracy reference. See
+without RabbitMQ or provider requests. Open the printed console workspace path to start a support visit. See
 [platform administrator bootstrap](docs/flows/platform-admin-bootstrap.md) and
 [fixture demo](docs/flows/fixture-demo.md).
 

@@ -6,8 +6,8 @@ Settings shows current coordinates and the pending request or latest outcome to 
 
 ## Entry points
 
-- `RegionSettings` and `LocationRequests` (`web/src/features/plant/region-settings.tsx`) render Settings > Location in `PlantWorkspace`. The administrator's form accepts a decimal comma and a pasted coordinate pair as in [site onboarding](site-onboarding.md). The server derives the time zone from the rounded location.
-- `GET|POST /api/tenants/{t}/regions/{r}/location-change-requests/` -> `LocationChangeRequestsView` (`src/pyracast/api/views.py`) with `LocationChangeInput` and `LocationChangeOutput`. Actor: workspace administrator (POST, throttled under `submission`), any member (GET). The view calls `request_location_change` (`src/pyracast/regions/operations.py`).
+- `RegionSettings` and `LocationRequests` (`web/src/features/plant/region-settings.tsx`) render Settings > Location in `PlantWorkspace`; a support visit sees what a viewer sees. The administrator's form accepts a decimal comma and a pasted coordinate pair as in [site onboarding](site-onboarding.md). The server derives the time zone from the rounded location.
+- `GET|POST /api/tenants/{t}/regions/{r}/location-change-requests/` -> `LocationChangeRequestsView` (`src/pyracast/api/views.py`) with `LocationChangeInput` and `LocationChangeOutput`. Actor: workspace administrator (POST, throttled under `submission`), any member or bound support visit (GET). The view calls `request_location_change` (`src/pyracast/regions/operations.py`).
 - `POST .../location-change-requests/{id}/withdraw/` -> `LocationChangeWithdrawView` -> `withdraw_location_change`. Actor: workspace administrator.
 - Review: the plant page's "Location change requests" panel shows the great-circle distance of the move (`read_models.distance_km`) and a consequence block with one paragraph per consequence. It explains that the plant needs approval again at its new location. Approve and Reject post `approve_location` or `reject_location` to `POST /admin/plants/{region}/decision/`, handled by `platform_admin.plant_review.decision`. The overview and plant list link to this panel. The `RegionLocationChangeRequest` changelist is read-only.
 - Console correction: `correct_location` (platform administrator) runs a request and its approval in one transaction from the plant details page before first approval (`plant-configuration-revision`). A pending request blocks direct correction. The console uses the shared number rule (`platform_admin.plants.PlantNumberField`) and recognizes pasted pairs (`admin-workspace.js`).
@@ -71,6 +71,8 @@ sequenceDiagram
 | `connections_sitebinding` | R | Read for the first-setup check only; old bindings and configurations keep their recorded location |
 
 ## Authorization
+
+A [support visit](support-visit.md) shows the current location and the latest request or outcome directly, with no change form.
 
 - View: `RoutePolicy` (`src/pyracast/api/permissions.py`) lists the request route as `GET` member and `POST` admin, the withdraw route as `POST` admin; session CSRF applies. `tenant_region` needs a live region of that tenant.
 - Operation: `authorize_workspace_admin` (tenant row lock, active administrator membership) opens request and withdrawal; `require_platform_admin` (active staff superuser) opens approve, reject and `correct_location`. The console adds its gate (`admin-console-access`): MFA evidence, a proof by the authenticator within the last hour for every request and a recent confirmation for every unsafe one.

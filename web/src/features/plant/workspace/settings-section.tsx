@@ -7,7 +7,7 @@ import { ApiError, DisplayError } from "@/lib/api/errors";
 import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { plantExport } from "@/lib/exports";
-import type { PlantAddress, PlantView } from "@/lib/routes";
+import { plantViews, type PlantAddress, type PlantView } from "@/lib/routes";
 import {
     EicField,
     MountingField,
@@ -56,15 +56,16 @@ export function SettingsSection({
     const csvFile = useTranslations("CsvFile");
     const canManage = useCanManageWorkspace();
     const editable = canManage && !region.edit_blocked_reason;
+    const labels = {
+        configuration: t("technicalDetails"),
+        location: t("location"),
+        reminders: t("emailReminders"),
+    };
     return (
         <>
             <ViewNav
                 label={t("plantSettings")}
-                views={[
-                    ["configuration", t("technicalDetails")],
-                    ["location", t("location")],
-                    ["reminders", t("emailReminders")],
-                ]}
+                views={plantViews.settings.map((name) => [name, labels[name]])}
                 current={view}
                 onSelect={(next) => show({ view: next })}
             />

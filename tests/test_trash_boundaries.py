@@ -5,7 +5,8 @@ import pytest
 from django.core.management import CommandError
 from django.utils import timezone
 
-from pyracast.accounts.models import Tenant
+from pyracast.accounts.authorization import Member
+from pyracast.accounts.models import Membership, Tenant
 from pyracast.background.failures import PhaseOutcome
 from pyracast.connections.contracts import ProviderData
 from pyracast.connections.currency import binding_is_current
@@ -51,7 +52,7 @@ def test_trashed_location_blocks_domain_and_restores_access(
         reset_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk)
     with pytest.raises(Region.DoesNotExist):
         plant_outlook(
-            system.member,
+            Member(Membership.objects.get(user=system.member, tenant=system.tenant)),
             system.tenant.pk,
             system.region.pk,
             plant.pk,

@@ -8,6 +8,7 @@ from rest_framework.generics import GenericAPIView
 from rest_framework.request import Request
 from rest_framework.response import Response
 
+from pyracast.accounts.authorization import access_of, confirm_access
 from pyracast.change_requests import operations
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.queries import (
@@ -43,7 +44,7 @@ class RequestView(GenericAPIView[ChangeRequest]):
         status: int = 200,
     ) -> Response:
         with transaction.atomic():
-            data = request_summary(cast(User, request.user), tenant_id, act())
+            data = request_summary(access_of(request._request), tenant_id, act())
         return Response(ChangeRequestSummaryOutput(data).data, status=status)
 
 
@@ -72,7 +73,7 @@ class IncidentRequestsView(RequestView):
     def post(self, request: Request, tenant_id: int, region_id: int, plant_id: int) -> Response:
         data = IncidentRequestInput(data=request.data)
         data.is_valid(raise_exception=True)
-        with current_on_conflict(cast(User, request.user), tenant_id):
+        with current_on_conflict(access_of(request._request), tenant_id):
             return self.summary(
                 request,
                 tenant_id,
@@ -90,9 +91,9 @@ class InboxView(RequestView):
         filters.pop("page", None)
         query = InboxQuery(data=filters)
         query.is_valid(raise_exception=True)
-        actor = cast(User, request.user)
-        page = self.paginate_queryset(inbox(actor, tenant_id, **query.validated_data))
-        rows = request_summaries(actor, tenant_id, list(page or []))
+        reader = confirm_access(access_of(request._request), tenant_id)
+        page = self.paginate_queryset(inbox(reader, **query.validated_data))
+        rows = request_summaries(reader, list(page or []))
         return self.get_paginated_response(
             ChangeRequestSummaryOutput(cast(Any, rows), many=True).data
         )
@@ -116,7 +117,7 @@ class DetailView(RequestView):
     def get(self, request: Request, tenant_id: int, request_id: int) -> Response:
         return Response(
             ChangeRequestOutput(
-                request_detail(cast(User, request.user), tenant_id, request_id)
+                request_detail(access_of(request._request), tenant_id, request_id)
             ).data
         )
 

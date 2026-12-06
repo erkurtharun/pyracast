@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Self
 
 from django.conf import settings
@@ -85,6 +85,97 @@ class Membership(models.Model):
                 name="%(class)s_tenant_administrator_uniq",
             ),
             choices_check("role", WorkspaceRole),
+        )
+
+
+class SupportClosing(models.TextChoices):
+    LEFT = "left", gettext_lazy("Left")
+    EXPIRED = "expired", gettext_lazy("Expired")
+    REPLACED = "replaced", gettext_lazy("Replaced")
+    SIGNED_OUT = "signed_out", gettext_lazy("Signed out")
+    REVOKED = "revoked", gettext_lazy("Rights lost")
+
+
+class SupportScreen(models.TextChoices):
+    PORTFOLIO = "portfolio", gettext_lazy("Plants and settings")
+    FORECAST = "forecast", gettext_lazy("Forecast")
+    COMPARISON = "comparison", gettext_lazy("Comparison")
+    PRODUCTION = "production", gettext_lazy("Production")
+    OUTAGES = "outages", gettext_lazy("Outages")
+    LOCATION = "location", gettext_lazy("Location change requests")
+    EMAIL = "email", gettext_lazy("Forecast email")
+    INBOX = "inbox", gettext_lazy("Inbox")
+    MEMBERS = "members", gettext_lazy("Members")
+    TRASH = "trash", gettext_lazy("Recycle bin")
+
+
+class SupportVisit(models.Model):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    tenant_id = models.PositiveBigIntegerField(db_index=True)
+    workspace = models.CharField(max_length=200)
+    reason = models.CharField(max_length=200)
+    session_digest = models.CharField(max_length=64)
+    started_at = models.DateTimeField()
+    ends_at = models.DateTimeField()
+    closed_at = models.DateTimeField(null=True, blank=True)
+    closing = models.CharField(max_length=10, choices=SupportClosing, null=True)
+
+    class Meta:
+        verbose_name = gettext_lazy("Support visit")
+        verbose_name_plural = gettext_lazy("Support visits")
+        constraints = (
+            models.UniqueConstraint(
+                fields=("user",),
+                condition=models.Q(closed_at__isnull=True),
+                name="supportvisit_one_open_uniq",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    ends_at__gt=models.F("started_at"),
+                    ends_at__lte=models.F("started_at") + timedelta(minutes=30),
+                ),
+                name="supportvisit_window_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(closed_at__isnull=True, closing__isnull=True)
+                | (
+                    models.Q(
+                        closing__isnull=False,
+                        closed_at__isnull=False,
+                        closed_at__gte=models.F("started_at"),
+                        closed_at__lte=models.F("ends_at"),
+                    )
+                    & (
+                        ~models.Q(closing=SupportClosing.EXPIRED)
+                        | models.Q(closed_at=models.F("ends_at"))
+                    )
+                ),
+                name="supportvisit_closing_chk",
+            ),
+            choices_check("closing", SupportClosing, name="supportvisit_closing_reason_chk"),
+            models.CheckConstraint(
+                condition=~models.Q(reason__regex=r"^\s*$"), name="supportvisit_reason_chk"
+            ),
+        )
+
+    def __str__(self) -> str:
+        return self.workspace
+
+
+class SupportRead(models.Model):
+    visit = models.ForeignKey(SupportVisit, on_delete=models.PROTECT, related_name="reads")
+    screen = models.CharField(max_length=10, choices=SupportScreen)
+    site_id = models.PositiveBigIntegerField(null=True)
+    read_at = models.DateTimeField()
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("visit", "screen", "site_id"),
+                nulls_distinct=False,
+                name="supportread_once_uniq",
+            ),
+            choices_check("screen", SupportScreen),
         )
 
 

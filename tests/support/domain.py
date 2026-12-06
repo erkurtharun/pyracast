@@ -6,6 +6,7 @@ from django.contrib.auth.models import User
 from django.db import connection
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.connections.contracts import ProviderData
 from pyracast.connections.models import ProviderAccount, SiteBinding
@@ -31,6 +32,10 @@ def declared_start(plant: Plant) -> date:
     record = declaration(plant)
     assert record is not None
     return record.production_start
+
+
+def member_access(user: User, tenant_id: int) -> Member:
+    return Member(Membership.objects.get(user=user, tenant_id=tenant_id))
 
 
 def provider_key(name: str = "TEST_KEY") -> str:

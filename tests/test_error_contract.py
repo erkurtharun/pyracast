@@ -92,6 +92,14 @@ def database(cause: type[Exception]) -> Trigger:
     return raising(factory)
 
 
+def ended_support_visit(monkeypatch: pytest.MonkeyPatch, accept: str) -> Any:
+    client, tenant = signed_in(None)
+    return client.get(
+        f"/api/tenants/{tenant.pk}/sites/",
+        headers={**language(accept), "X-Support-Visit": "1"},
+    )
+
+
 def signed_in(role: str | None) -> tuple[Client, Tenant]:
     tenant = Tenant.objects.create(name="Workspace")
     user = User.objects.create_user(username="person", email="person@example.com")
@@ -313,6 +321,12 @@ CASES: dict[str, Case] = {
         "You are not a member of this workspace.",
         "Bu çal\u0131şma alan\u0131n\u0131n üyesi değilsiniz.",
         members_page(None),
+    ),
+    "support_ended": Case(
+        403,
+        "Support visit ended.",
+        "Destek ziyareti sona erdi.",
+        ended_support_visit,
     ),
     "workspace_admin_required": Case(
         403,
@@ -577,6 +591,12 @@ CASES: dict[str, Case] = {
         "This account already belongs to the workspace.",
         "Bu hesap zaten çal\u0131şma alan\u0131n\u0131n üyesi.",
         domain("DomainError", "invitation_member_exists"),
+    ),
+    "platform_account_cannot_join": Case(
+        400,
+        "Platform administrator accounts cannot join a workspace.",
+        "Platform yöneticisi hesaplar\u0131 bir çal\u0131şma alan\u0131na kat\u0131lamaz.",
+        domain("DomainError", "platform_account_cannot_join"),
     ),
     "workspace_admin_not_removable": Case(
         400,

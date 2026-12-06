@@ -38,7 +38,7 @@ def _rows(sheet: Worksheet) -> list[tuple[Any, ...]]:
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("language", ["en", "tr"])
-def test_automatic_workbook_scores_the_closest_forecast_in_daily_hourly_and_plan_rows(
+def test_automatic_workbook_exports_both_measures_and_hourly_values(
     series_reads: SeriesReads, language: str
 ) -> None:
     read = series_reads
@@ -83,7 +83,7 @@ def test_automatic_workbook_scores_the_closest_forecast_in_daily_hourly_and_plan
         headers={"Accept-Language": language},
     )
     assert response.status_code == 200, response.content
-    daily, hourly, plan = load_workbook(BytesIO(response.content)).worksheets
+    daily, hourly = load_workbook(BytesIO(response.content)).worksheets
     reference = slot.replace(tzinfo=None)
     daylight_hours = 11
     measured_mwh = 24 * meter_hour_mwh
@@ -92,37 +92,75 @@ def test_automatic_workbook_scores_the_closest_forecast_in_daily_hourly_and_plan
     [incomplete_row] = [row for row in daily_rows if row[0].date() == incomplete_day]
     target_hours = [row for row in _rows(hourly)[1:] if row[0].date() == target]
     if language == "tr":
-        date_heading, start, end, hour, actual, plan_heading, difference, reference_heading = (
+        date_heading, start, end, actual, plan_heading, difference, reference_heading = (
             "Tarih",
             "Başlang\u0131ç",
             "Bitiş",
-            "Saat başlang\u0131c\u0131",
             "Gerçekleşen (MWh)",
             "Santral plan\u0131 (KGÜP), MWh",
-            "Tahmin \u2212 gerçekleşen (MWh)",
+            "Pyracast \u2212 gerçekleşen (MWh)",
             "Tahmin saati",
         )
     else:
-        date_heading, start, end, hour, actual, plan_heading, difference, reference_heading = (
+        date_heading, start, end, actual, plan_heading, difference, reference_heading = (
             "Date",
             "Start",
             "End",
-            "Hour starting",
             "Actual (MWh)",
             "Plant plan (KGÜP), MWh",
-            "Forecast \u2212 actual (MWh)",
+            "Pyracast \u2212 actual (MWh)",
             "Forecast time",
         )
     columns = (actual, "Pyracast (MWh)", plan_heading)
-    assert _rows(daily)[0] == (date_heading, *columns, difference, reference_heading)
-    assert _rows(hourly)[0] == (start, end, *columns, difference, reference_heading)
-    assert _rows(plan)[0] == (hour, *columns, reference_heading)
+    plan_difference, forecast_error, plan_error, hours, provisional = (
+        (
+            "Plan \u2212 gerçekleşen (MWh)",
+            "Pyracast ortalama saatlik hata (MW)",
+            "Santral plan\u0131 ortalama saatlik hata (MW)",
+            "Karş\u0131laşt\u0131r\u0131lan saat",
+            "Geçici",
+        )
+        if language == "tr"
+        else (
+            "Plan \u2212 actual (MWh)",
+            "Pyracast average hourly error (MW)",
+            "Plant plan average hourly error (MW)",
+            "Hours compared",
+            "Provisional",
+        )
+    )
+    assert _rows(daily)[0] == (
+        date_heading,
+        *columns,
+        difference,
+        plan_difference,
+        forecast_error,
+        plan_error,
+        hours,
+        provisional,
+        reference_heading,
+    )
+    assert _rows(hourly)[0] == (
+        start,
+        end,
+        *columns,
+        difference,
+        plan_difference,
+        provisional,
+        reference_heading,
+    )
+    assert daily["B2"].number_format == hourly["C2"].number_format == "#,##0.00"
     assert daily_rows[0] == (
         datetime.combine(target, time.min),
         measured_mwh,
         closest_mwh,
         None,
         closest_mwh - measured_mwh,
+        None,
+        1,
+        2,
+        1,
+        None,
         reference,
     )
     assert incomplete_row == (
@@ -131,14 +169,20 @@ def test_automatic_workbook_scores_the_closest_forecast_in_daily_hourly_and_plan
         daylight_hours * fallback_power_mw,
         None,
         None,
+        None,
+        4,
+        None,
+        10,
+        None,
         fallback_slot.replace(tzinfo=None),
     )
     assert [row[3] for row in target_hours] == [closest_power_mw] * daylight_hours
     assert [(row[0], row[4]) for row in target_hours if row[4] is not None] == [
         (noon, planned_hour_mwh)
     ]
-    assert [row[6] for row in target_hours] == [reference] * daylight_hours
-    assert _rows(plan)[1] == (noon, meter_hour_mwh, closest_power_mw, planned_hour_mwh, reference)
+    assert [row[-1] for row in target_hours] == [reference] * daylight_hours
+    [noon_row] = [row for row in target_hours if row[0] == noon]
+    assert noon_row[5:8] == (1, 2, None)
 
 
 @pytest.mark.django_db(transaction=True)
@@ -265,21 +309,21 @@ def test_unpriced_plan_export_distinguishes_simulated_and_unavailable_forecasts(
                 "End",
                 "Actual (MWh)",
                 "Pyracast (MWh)",
-                "Forecast \u2212 actual (MWh)",
+                "Pyracast \u2212 actual (MWh)",
                 "Forecast time",
             ),
             "comparison",
         ),
         (
             "tr",
-            ("Günlük karşılaştırma", "Saatlik karşılaştırma"),  # noqa: RUF001
+            ("Günlük karş\u0131laşt\u0131rma", "Saatlik karş\u0131laşt\u0131rma"),
             (
                 "Tarih",
-                "Başlangıç",  # noqa: RUF001
+                "Başlang\u0131ç",
                 "Bitiş",
                 "Gerçekleşen (MWh)",
                 "Pyracast (MWh)",
-                "Tahmin \u2212 gerçekleşen (MWh)",
+                "Pyracast \u2212 gerçekleşen (MWh)",
                 "Tahmin saati",
             ),
             "karsilastirma",
@@ -342,7 +386,7 @@ def test_workbook_contains_daily_and_hourly_values_for_the_applied_range(
     assert daily["E3"].is_date
     assert hourly["A2"].is_date
     assert daily["B2"].data_type == daily["C2"].data_type == "n"
-    assert daily["B2"].number_format == "#,##0.000"
+    assert daily["B2"].number_format == "#,##0.00"
     date_label, start, end, *measures = labels
     header, first, populated, blank = _rows(daily)
     assert header == (date_label, *measures)
@@ -361,7 +405,7 @@ def test_workbook_contains_daily_and_hourly_values_for_the_applied_range(
         estimated["error_mwh"],
         archived_slot,
     )
-    assert missing["reason"] == "incomplete_or_invalid_day"
+    assert missing["reason"] == "production_not_in_yet"
     assert blank[0] == datetime.combine(local_day(-1), time.min)
     assert blank[1:] == (None,) * 4
     header, *hours = _rows(hourly)

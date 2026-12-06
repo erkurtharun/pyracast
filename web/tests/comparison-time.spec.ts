@@ -18,7 +18,7 @@ const labels = {
         start: "Start date",
         reason: "No forecast at the chosen time",
         download: "Download Excel",
-        count: "Days compared",
+        count: "2 days compared",
         suffix: "comparison",
         closest: "Closest to actual of recent forecasts",
         range: "Date range",
@@ -29,7 +29,7 @@ const labels = {
         start: "Başlangıç tarihi",
         reason: "Seçilen saatte tahmin yok",
         download: "Excel indir",
-        count: "Karşılaştırılan günler",
+        count: "2 gün karşılaştırıldı",
         suffix: "karsilastirma",
         closest: "Son tahminlerden gerçeğe en yakın",
         range: "Tarih aralığı",
@@ -55,7 +55,7 @@ for (const language of ["en", "tr"] as const) {
             }),
         );
         await page.goto(address + range);
-        await expect(page.getByRole("table")).toBeVisible();
+        await expect(page.locator(".comparison-list-table")).toBeVisible();
         await expect(
             page.getByText(words.count, { exact: true }),
         ).toBeVisible();
@@ -215,21 +215,21 @@ for (const language of ["en", "tr"] as const) {
             await expect(select).toBeFocused();
             await expect.poll(() => params().get("time")).toBe("08:50");
             earlierRefusal?.resolve();
-            await expect(
-                page
-                    .getByRole("table")
-                    .locator("tbody tr")
-                    .last()
-                    .getByRole("cell")
-                    .last(),
-            ).toContainText("08:50");
+            await expect(page.locator(".comparison-day-heading")).toContainText(
+                "08:50",
+            );
             await expect(
                 page.getByText(words.closest, { exact: true }),
             ).toHaveCount(0);
             expect(requests.at(-1)?.get("start_date")).toBe("2026-11-10");
             expect(requests.at(-1)?.get("forecast_time")).toBe("08:50");
             await expect(
-                page.getByText(words.count, { exact: true }),
+                page.getByText(
+                    language === "tr"
+                        ? "1 gün karşılaştırıldı"
+                        : "1 day compared",
+                    { exact: true },
+                ),
             ).toBeVisible();
             await page
                 .getByText(/^(Days not compared|Karşılaştırılamayan günler)/)
@@ -296,7 +296,7 @@ test("invalid drafts stay in the form and a refused address restores the default
         return route.fulfill({ json: methodComparison() });
     });
     await page.goto(address + "&date=2026-11-09" + range);
-    const table = page.getByRole("table");
+    const table = page.locator(".comparison-list-table");
     await expect(table).toBeVisible();
     const displayed = await table.textContent();
     const initial = page.url();
@@ -427,7 +427,7 @@ for (const returnToRefused of [false, true]) {
                 returnToRefused ? /&end=2026-11-11$/ : /time=08%3A50$/,
             );
             await expect(time).toHaveValue(returnToRefused ? "" : "08:50");
-            await expect(page.getByRole("table")).toBeVisible();
+            await expect(page.locator(".comparison-list-table")).toBeVisible();
             expect(unexpected).toEqual([]);
         },
     );

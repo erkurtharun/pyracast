@@ -14,12 +14,32 @@
         <span class="stat-value">{{ counts.approved }}</span><span class="stat-label">{% translate "Approved" %}</span></a></li>
       <li><a class="stat" href="{% url 'admin:workspace_plants' %}?status=suspended">
         <span class="stat-value">{{ counts.suspended }}</span><span class="stat-label">{% translate "Suspended" %}</span></a></li>
-      <li><span class="stat"><span class="stat-value">{{ counts.needs_attention }}</span><span class="stat-label">{% translate "Needs attention" %}</span></span></li>
+      <li><span class="stat"><span class="stat-value">{{ counts.needs_attention }}</span><span class="stat-label">{% translate "Connections needing attention" %}</span></span></li>
     </ul>
   </section>
 
   <div class="columns">
     <div class="stack">
+    {% if schedule_rows %}
+      <section class="panel" aria-labelledby="plant-schedule-title">
+        <div class="panel-head"><h2 id="plant-schedule-title">{% translate "Plant schedule (KGÜP)" %}</h2></div>
+        <ul class="rows">
+          {% for plant in schedule_rows %}
+            <li class="row">
+              <div class="row-main">
+                <a class="row-title" href="{{ plant.url }}">{{ plant.name }}</a>
+                <p class="row-meta">{{ plant.company }}{% if plant.location != plant.name %} · {{ plant.location }}{% endif %}</p>
+              </div>
+              <div class="form-actions">
+                {% if plant.steps.review %}<a class="btn btn--quiet" href="{{ plant.url }}?advanced=1#catalog-title">{% translate "Review mapping" %}<span class="visually-hidden"> {{ plant.name }}</span></a>{% endif %}
+                {% if plant.steps.basis %}<a class="btn btn--quiet" href="{{ plant.url }}#basis-title">{% translate "Confirm basis" %}<span class="visually-hidden"> {{ plant.name }}</span></a>{% endif %}
+                {% if plant.steps.missed %}<a class="btn btn--quiet" href="{{ plant.url }}#missed-title">{% blocktranslate count count=plant.steps.missed %}Try {{ count }} day again{% plural %}Try {{ count }} days again{% endblocktranslate %}<span class="visually-hidden"> {{ plant.name }}</span></a>{% endif %}
+              </div>
+            </li>
+          {% endfor %}
+        </ul>
+      </section>
+    {% endif %}
     <section class="panel" aria-labelledby="queue-title">
       <div class="panel-head">
         <h2 id="queue-title">{% translate "Review queue" %}</h2>

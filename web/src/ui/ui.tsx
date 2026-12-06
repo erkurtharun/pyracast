@@ -2,7 +2,6 @@
 import { useTranslations } from "next-intl";
 import { useEffect, useRef, type ReactNode } from "react";
 import type { Loaded } from "@/lib/api/query";
-import { MISSING } from "@/lib/format/number";
 import { deviceZone } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 
@@ -67,35 +66,6 @@ export function Notice({
             tabIndex={focus ? -1 : undefined}
         >
             {children}
-        </div>
-    );
-}
-export function Stat({
-    label,
-    value,
-    unit,
-    note,
-}: {
-    label: string;
-    value: unknown;
-    unit?: string;
-    note?: string;
-}) {
-    const format = useFormat();
-    const shown = typeof value === "string" ? value : format.recorded(value);
-    return (
-        <div className="stat">
-            <span>{label}</span>
-            <strong>
-                {shown}
-                {unit && shown !== MISSING && (
-                    <>
-                        {" "}
-                        <small>{unit}</small>
-                    </>
-                )}
-            </strong>
-            {note && <span>{note}</span>}
         </div>
     );
 }

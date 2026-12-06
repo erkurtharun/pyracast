@@ -242,36 +242,51 @@ async function workspace(
                 intervals,
                 quality_flags: [],
             };
-            const active = incident?.status === "active";
             data = {
                 date: "2026-11-12",
                 timezone: region.timezone,
                 freshness: "fresh",
                 source_kind: "forecasts",
                 result,
-                outage_scenario: active
-                    ? {
-                          evaluated_at: "2026-11-11T12:00:00Z",
-                          status: unknownImpact
-                              ? "unknown_impact"
-                              : "estimated",
-                          incident_revision_ids: [incident?.revision],
-                          incidents: [incident],
-                          result: {
-                              ...result,
-                              quality_flags: configurationChanged
-                                  ? ["outage_configuration_changed"]
-                                  : [],
-                              energy_mwh: unknownImpact ? null : 0,
-                              partial_energy_mwh: 0,
-                              intervals: intervals.map((row) => ({
-                                  ...row,
-                                  mean_power_mw: unknownImpact ? null : 0,
+                outage_scenario:
+                    incident?.status === "active"
+                        ? {
+                              evaluated_at: "2026-11-11T12:00:00Z",
+                              status: unknownImpact
+                                  ? "unknown_impact"
+                                  : "estimated",
+                              incident_revision_ids: [incident?.revision],
+                              incidents: [
+                                  {
+                                      id: incident.id,
+                                      revision: incident.revision,
+                                      kind: incident.kind,
+                                      starts_at: incident.starts_at,
+                                      ends_at: incident.ends_at,
+                                      available_dc_mw: incident.available_dc_mw,
+                                      available_inverter_mw:
+                                          incident.available_inverter_mw,
+                                      available_export_mw:
+                                          incident.available_export_mw,
+                                      declared_configuration_id:
+                                          incident.declared_configuration_id,
+                                  },
+                              ],
+                              result: {
+                                  ...result,
+                                  quality_flags: configurationChanged
+                                      ? ["outage_configuration_changed"]
+                                      : [],
                                   energy_mwh: unknownImpact ? null : 0,
-                              })),
-                          },
-                      }
-                    : null,
+                                  partial_energy_mwh: 0,
+                                  intervals: intervals.map((row) => ({
+                                      ...row,
+                                      mean_power_mw: unknownImpact ? null : 0,
+                                      energy_mwh: unknownImpact ? null : 0,
+                                  })),
+                              },
+                          }
+                        : null,
             };
         } else throw new Error(`Unmocked ${method} ${path}`);
         await route.fulfill({ json: data });

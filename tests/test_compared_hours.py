@@ -1,15 +1,38 @@
 from datetime import UTC, date, datetime, time, timedelta
 from itertools import pairwise
+from math import copysign
 from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
 
+from pyracast.plants.compared_hours import rounded_sum
 from pyracast.plants.production import NativeProductionDay, NativeSlot
 
 DAY = date(2026, 12, 5)
 START = datetime.combine(DAY, time.min, ZoneInfo("Europe/Istanbul")).astimezone(UTC)
 HOUR = timedelta(hours=1)
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        ([], None),
+        ([0.0, 0.0], 0.0),
+        ([0.1, 0.2], 0.3),
+        ([9999999999999.99], 9999999999999.99),
+        ([5e12, 5e12], None),
+        ([1e15], None),
+        ([1e308, 1.0], None),
+    ],
+)
+def test_hourly_error_sum_keeps_hundredths_within_its_bounds(
+    values: list[float], expected: float | None
+) -> None:
+    total = rounded_sum(values)
+    assert total == expected
+    if total == 0:
+        assert copysign(1, total) == 1
 
 
 def _at(hour: float) -> datetime:

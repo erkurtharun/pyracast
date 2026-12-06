@@ -26,6 +26,55 @@ test("a platform operator fetches plant schedule history after manual or automat
     const end = range.getByLabel(/^Through:?$/);
     const progress = page.getByRole("region", { name: "Collection progress" });
 
+    await test.step("open the waiting basis step from the Turkish overview by keyboard", async () => {
+        await page.goto("/admin/");
+        await page.getByRole("button", { name: "Türkçe" }).click();
+        const panel = page.getByRole("region", {
+            name: "Santral planı (KGÜP)",
+        });
+        const plant = {
+            name: "Basis solar plant",
+            exact: true,
+        };
+        const row = panel.getByRole("listitem").filter({
+            has: page.getByRole("link", plant),
+        });
+        const basis = row.getByRole("link", {
+            name: "Ölçüm esasını doğrula Basis solar plant",
+            exact: true,
+        });
+        await expect(row).toBeVisible();
+        await page.evaluate(() => {
+            const sizes = Array.from(document.querySelectorAll("body, body *"))
+                .filter((element) => element instanceof HTMLElement)
+                .map((element) => ({
+                    element,
+                    size: Number.parseFloat(getComputedStyle(element).fontSize),
+                }));
+            for (const { element, size } of sizes) {
+                element.style.fontSize = `${size * 2}px`;
+            }
+        });
+        expect(
+            await page.evaluate(
+                () =>
+                    document.documentElement.scrollWidth <=
+                    document.documentElement.clientWidth,
+            ),
+        ).toBe(true);
+        await row.getByRole("link", plant).focus();
+        await page.keyboard.press("Tab");
+        await expect(basis).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expect(page).toHaveURL(
+            `/admin/plants/${process.env.BROWSER_KGUP_BASIS_REGION!}/official-schedules/#basis-title`,
+        );
+        await expect(page.locator("h3#basis-title:target")).toHaveText(
+            "Planın neyi ölçtüğünü doğrulayın",
+        );
+        await page.getByRole("button", { name: "English" }).click();
+    });
+
     await test.step("recover catalog access and use the selected unit", async () => {
         await page.goto(`/admin/plants/${process.env.BROWSER_KGUP_REGION!}/`);
         await page.getByRole("link", { name: "Plant schedule (KGÜP)" }).click();

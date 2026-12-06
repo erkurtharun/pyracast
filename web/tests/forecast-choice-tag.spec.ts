@@ -251,7 +251,9 @@ for (const language of ["en", "tr"] as const) {
                     exact: true,
                 }),
             });
-            await expect(panel.locator(".stats").first()).toBeVisible();
+            await expect(
+                panel.locator(".comparison-score").first(),
+            ).toBeVisible();
             await expect(
                 panel.getByText(words.closest, { exact: true }),
             ).toHaveCount(0);

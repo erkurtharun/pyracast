@@ -13,13 +13,14 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from pyracast.accounts import support
 from pyracast.accounts.authorization import has_platform_admin_session, requires_admin_mfa
 from pyracast.accounts.language import (
     save_user_language,
     set_language_cookie,
     user_language,
 )
-from pyracast.accounts.models import Language
+from pyracast.accounts.models import Language, SupportClosing
 from pyracast.accounts.session_tag import session_tag
 from pyracast.accounts.sessions import absolute_end, idle_seconds
 from pyracast.api.serializers import InputSerializer
@@ -32,6 +33,7 @@ class SessionUserOutput(serializers.Serializer[Any]):
     has_usable_password = serializers.BooleanField(read_only=True)
     can_admin = serializers.SerializerMethodField()
     mfa_required = serializers.SerializerMethodField()
+    is_platform_account = serializers.SerializerMethodField()
     language_preference = serializers.SerializerMethodField()
 
     @staticmethod
@@ -42,8 +44,19 @@ class SessionUserOutput(serializers.Serializer[Any]):
     def get_mfa_required(user: User) -> bool:
         return requires_admin_mfa(user)
 
+    @staticmethod
+    def get_is_platform_account(user: User) -> bool:
+        return requires_admin_mfa(user)
+
     def get_can_admin(self, user: User) -> bool:
         return has_platform_admin_session(self.context["request"])
+
+
+class SessionSupportOutput(serializers.Serializer[Any]):
+    visit_id = serializers.IntegerField(source="pk")
+    tenant_id = serializers.IntegerField()
+    workspace = serializers.CharField()
+    ends_at = serializers.DateTimeField()
 
 
 class SessionOutput(serializers.Serializer[Any]):
@@ -53,6 +66,7 @@ class SessionOutput(serializers.Serializer[Any]):
     expires_at = serializers.DateTimeField(allow_null=True)
     idle_seconds = serializers.IntegerField(allow_null=True)
     session_tag = serializers.CharField(allow_null=True)
+    support = SessionSupportOutput(allow_null=True)
 
 
 def _limits(request: Request) -> dict[str, datetime | int | None]:
@@ -74,6 +88,8 @@ def http_request(request: Request) -> HttpRequest:
 def session_output(request: Request) -> dict[str, Any]:
     user = request.user
     django_request = http_request(request)
+    tag = session_tag(django_request)
+    visit = support.current_visit(django_request)
     return {
         "user": (
             SessionUserOutput(user, context={"request": django_request}).data
@@ -83,7 +99,8 @@ def session_output(request: Request) -> dict[str, Any]:
         "csrf_token": get_token(django_request),
         "language": django_request.LANGUAGE_CODE,
         **_limits(request),
-        "session_tag": session_tag(request._request),
+        "session_tag": tag,
+        "support": SessionSupportOutput(visit).data if visit is not None else None,
     }
 
 
@@ -97,6 +114,16 @@ class SessionView(APIView):
 
 class LanguageInput(InputSerializer):
     language = serializers.ChoiceField(choices=Language.choices)
+
+
+@method_decorator(never_cache, name="dispatch")
+class SessionSupportEndView(APIView):
+    @extend_schema(request=None, responses={204: None})
+    def post(self, request: Request) -> Response:
+        django_request = http_request(request)
+        if visit := support.named_visit(django_request):
+            support.close(visit, SupportClosing.LEFT, request=django_request)
+        return Response(status=204)
 
 
 @extend_schema(auth=[])

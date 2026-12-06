@@ -89,9 +89,11 @@ Rejection takes the Tenant, Region, Plant and ChangeRequest locks and the same s
 
 ## Authorization
 
+A [support visit](support-visit.md) can read the pending inbox, decision history and request details without marking outcomes seen or exposing personal markers and review actions.
+
 - Session authentication for every endpoint; DRF enforces CSRF on the POSTs of a signed-in session. Anonymous callers get 401.
 - Route policy (`pyracast.api.permissions.ROUTE_POLICIES`): approve and reject are `ADMIN` routes (active administrator membership, checked before the body is validated); the inbox and detail GETs are `MEMBER` routes.
-- Operations re-check: `pyracast.accounts.authorization.tenant_membership(role=admin, lock=True)` reads the membership, then locks the tenant and reads it again (again inside `change_production`, `save_incident`, `finish_incident`); reads use `tenant_membership` without a lock.
+- Recheck: reads resolve the reader with `pyracast.accounts.authorization.confirm_access`. Approval and rejection use `tenant_membership(role=admin, lock=True)` to read the membership, lock the tenant and read it again. `change_production`, `save_incident` and `finish_incident` repeat the write check.
 - Row scope in `change_requests.policy.visible_requests`: the request's location must not be trashed and the request belongs to the tenant; admins see every request, others only rows where both `proposed_by` and `proposer_membership_id` match the current membership, so a rejoined user does not regain old requests. `inbox`, `request_detail` and `request_summaries` use the same policy. Only a reviewer receives `review_fingerprint`. Platform staff status grants nothing here.
 
 ## Failure paths

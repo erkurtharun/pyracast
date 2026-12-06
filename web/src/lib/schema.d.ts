@@ -68,6 +68,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/session/support/end/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["session_support_end_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tenants/": {
         parameters: {
             query?: never;
@@ -1354,6 +1370,7 @@ export interface components {
          *     * `permission_denied` - Permission Denied
          *     * `invalid_proxy_headers` - Invalid Proxy Headers
          *     * `membership_required` - Membership Required
+         *     * `support_ended` - Support Ended
          *     * `workspace_admin_required` - Workspace Admin Required
          *     * `admin_edits_directly` - Admin Edits Directly
          *     * `platform_admin_required` - Platform Admin Required
@@ -1396,6 +1413,7 @@ export interface components {
          *     * `incident_capacity_exceeded` - Incident Capacity Exceeded
          *     * `production_implausible` - Production Implausible
          *     * `invitation_unavailable` - Invitation Unavailable
+         *     * `platform_account_cannot_join` - Platform Account Cannot Join
          *     * `invitation_member_exists` - Invitation Member Exists
          *     * `workspace_admin_not_removable` - Workspace Admin Not Removable
          *     * `member_unavailable` - Member Unavailable
@@ -1443,6 +1461,7 @@ export interface components {
             | "permission_denied"
             | "invalid_proxy_headers"
             | "membership_required"
+            | "support_ended"
             | "workspace_admin_required"
             | "admin_edits_directly"
             | "platform_admin_required"
@@ -1485,6 +1504,7 @@ export interface components {
             | "incident_capacity_exceeded"
             | "production_implausible"
             | "invitation_unavailable"
+            | "platform_account_cannot_join"
             | "invitation_member_exists"
             | "workspace_admin_not_removable"
             | "member_unavailable"
@@ -2278,7 +2298,10 @@ export interface components {
             predicted_energy_mwh: number | null;
             /** Format: double */
             error_mwh: number | null;
-            provisional_production: boolean;
+            provisional_production: components["schemas"]["ProvisionalProductionEnum"];
+            matched_hours: number;
+            /** Format: double */
+            hourly_mae_mwh: number | null;
             hours: components["schemas"]["PerformanceHour"][];
             plan_comparison:
                 components["schemas"]["PlanComparisonDayOutput"] | null;
@@ -2288,13 +2311,15 @@ export interface components {
          *     * `no_forecast_at_time` - No Forecast At Time
          *     * `invalid_forecast_data` - Invalid Forecast Data
          *     * `incomplete_or_invalid_day` - Incomplete Or Invalid Day
+         *     * `production_not_in_yet` - Production Not In Yet
          * @enum {string}
          */
         PerformanceDayReasonEnum:
             | "forecast_not_available"
             | "no_forecast_at_time"
             | "invalid_forecast_data"
-            | "incomplete_or_invalid_day";
+            | "incomplete_or_invalid_day"
+            | "production_not_in_yet";
         /**
          * @description * `matched` - matched
          *     * `missing` - missing
@@ -2328,20 +2353,8 @@ export interface components {
             forecast_time: string | null;
             requested_days: number;
             matched_days: number;
-            /**
-             * Format: double
-             * @description Sum of absolute daily errors over actual production.
-             */
-            relative_error: number | null;
-            /**
-             * Format: double
-             * @description Sum of absolute daily errors divided by the sum of the larger actual or forecast energy for each matched day. Null when the denominator is zero.
-             */
-            daily_energy_difference_ratio: number | null;
             /** Format: double */
             daily_mae_mwh: number | null;
-            /** Format: double */
-            daily_bias_mwh: number | null;
             matched_hours: number;
             /**
              * Format: double
@@ -2353,7 +2366,6 @@ export interface components {
         };
         PlanComparisonDayOutput: {
             source: components["schemas"]["SourceEnum"];
-            source_version: string;
             measurement_basis:
                 | (
                       | components["schemas"]["MeasurementBasisEnum"]
@@ -2379,11 +2391,11 @@ export interface components {
             /** Format: double */
             planned_energy_mwh: number | null;
             /** Format: double */
-            matched_actual_energy_mwh: number | null;
+            plan_error_mwh: number | null;
             /** Format: double */
-            matched_planned_energy_mwh: number | null;
+            plan_hourly_mae_mwh: number | null;
             /** Format: double */
-            matched_forecast_energy_mwh: number | null;
+            forecast_hourly_mae_mwh: number | null;
             hours: components["schemas"]["PlanComparisonHourOutput"][];
         };
         PlanComparisonHourOutput: {
@@ -2414,16 +2426,23 @@ export interface components {
             matched_hours: number;
             planned_hours: number;
             provisional_hours: number;
+            compared_hour_days: number;
+            forecast_closer_days: number;
+            plan_closer_days: number;
+            equal_days: number;
+            compared_plan_days: number;
             /** Format: double */
-            plan_absolute_error_mwh: number | null;
+            plan_daily_mae_mwh: number | null;
             /** Format: double */
-            forecast_absolute_error_mwh: number | null;
-            /** Format: double */
-            absolute_error_reduction_mwh: number | null;
+            forecast_daily_mae_mwh: number | null;
             /** Format: double */
             plan_hourly_mae_mwh: number | null;
             /** Format: double */
             forecast_hourly_mae_mwh: number | null;
+            /** Format: double */
+            plan_hourly_error_sum_mwh: number | null;
+            /** Format: double */
+            forecast_hourly_error_sum_mwh: number | null;
             financial_scenario:
                 components["schemas"]["PlanFinancialScenarioOutput"] | null;
         };
@@ -2909,6 +2928,13 @@ export interface components {
             source_kind: string;
         };
         /**
+         * @description * `none` - none
+         *     * `some` - some
+         *     * `all` - all
+         * @enum {string}
+         */
+        ProvisionalProductionEnum: "none" | "some" | "all";
+        /**
          * @description * `to` - To
          *     * `cc` - Cc
          *     * `bcc` - Bcc
@@ -3170,6 +3196,14 @@ export interface components {
             expires_at: string | null;
             idle_seconds: number | null;
             session_tag: string | null;
+            support: components["schemas"]["SessionSupportOutput"] | null;
+        };
+        SessionSupportOutput: {
+            visit_id: number;
+            tenant_id: number;
+            workspace: string;
+            /** Format: date-time */
+            ends_at: string;
         };
         SessionUserOutput: {
             id: number;
@@ -3178,6 +3212,7 @@ export interface components {
             readonly has_usable_password: boolean;
             readonly can_admin: boolean;
             readonly mfa_required: boolean;
+            readonly is_platform_account: boolean;
             readonly language_preference: string | null;
         };
         /**
@@ -3564,6 +3599,60 @@ export interface operations {
             };
             /** @description Send the request as JSON. */
             415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    session_support_end_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No response body */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
