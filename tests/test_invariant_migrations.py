@@ -10,6 +10,7 @@ import pytest
 from django.apps.registry import Apps
 from django.db import connection, models, transaction
 from django.db.models import F
+from django.utils import timezone
 from psycopg import sql
 
 from pyracast.connections.models import ProviderAccount, SiteBinding
@@ -20,7 +21,7 @@ from pyracast.forecasts.models import (
 )
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.plants.models import CalibrationRun, Plant, ProductionObservation
-from tests.support.capacity_normalization import normalize, scaled_system
+from tests.support.capacity_normalization import normalize, scaled_binding
 from tests.support.domain import NOW, System, make_system
 from tests.support.invariants import (
     BINDING_REVISION_RULE,
@@ -87,6 +88,12 @@ NEW_CHECKS = {
     },
     "plants_plant": {"plant_automation_chk"},
     "notifications_notificationdelivery": {"notificationdelivery_lease_chk"},
+}
+LEASE_MIGRATIONS = {
+    "forecasts_collectionjob": ("forecasts", "0003_lease_import_and_archive_checks"),
+    "metering_epiascollectionjob": ("metering", "0003_lease_check_and_snapshot_trigger"),
+    "plants_calibrationrun": ("plants", "0003_lease_check_and_observation_trigger"),
+    "notifications_notificationdelivery": ("notifications", "0003_delivery_lease_check"),
 }
 PLANT_TABLES = ("plants_calibrationrun", "plants_plant")
 # The audit as the columns before the naming migrations spell it, on the tables that exist then.
@@ -571,7 +578,7 @@ def test_lease_migrations_refuse_leases_no_writer_produces(
     assert set(audit()) == {f"{table}: {LEASE_RULES[table]}"}
 
     with pytest.raises(ValueError, match=rf"{table} holds 1 row.*lease"):
-        forward()
+        migrate(LEASE_MIGRATIONS[table])
 
     assert check not in checks(table)
     assert stored_row(rows) == kept
@@ -650,7 +657,9 @@ def test_collection_migration_refuses_reference_imports_of_another_shape(
 
 
 def _legacy_normalized_reference(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, target = scaled_system(monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system = make_system(approved=True)
+    target = scaled_binding(system)
     actual_snapshot_for(system, date(2026, 11, 7))
     normalize(system, target)
     CollectionJob.objects.create(

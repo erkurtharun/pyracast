@@ -19,7 +19,7 @@ from pyracast.method_forecasts.retrospective_throttle import live_priority
 from pyracast.plants.models import MountingType, PlantConfiguration
 from pyracast.regions.models import Region, RegionStatus
 from tests.support.method_issues import capacity_of, enroll
-from tests.support.retrospective import DAY, NOW, SLOT, TIMES, retrospective_plant
+from tests.support.retrospective import DAY, ENROLLED, NOW, SLOT, TIMES, retrospective_plant
 from tests.support.trash_operations import sibling_plant
 
 DAY_STEP = timedelta(days=1)
@@ -105,7 +105,7 @@ def test_the_run_state_follows_the_dispatch_order(
             mounting_type=MountingType.TRACKING
         )
         other.refresh_from_db()
-        other_facts = enroll(system, other, monkeypatch, at=NOW)
+        other_facts = enroll(system, other, monkeypatch, at=ENROLLED)
         other_request = start_retrospective(
             system.admin,
             other.region_id,

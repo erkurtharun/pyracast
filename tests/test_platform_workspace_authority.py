@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -19,7 +20,8 @@ from pyracast.accounts.models import (
     WorkspaceRole,
 )
 from pyracast.accounts.operations import remove_workspace_member
-from pyracast.plants.capacity import Values
+from pyracast.method_forecasts.capacity_save import save_capacity
+from pyracast.plants.capacity import Correct, Values, capacity_rows
 from pyracast.plants.models import Plant, PlantCapacityRow, PlantSubmission
 from pyracast.plants.operations import create_plant, revise_plant
 from pyracast.plants.parameters import PlantParameters
@@ -28,6 +30,7 @@ from pyracast.regions.models import Region, RegionLocationChangeRequest
 from pyracast.regions.operations import request_location_change, submit_region
 from tests.support.api import verified_admin
 from tests.support.domain import System, declared_start, make_system, plant_today
+from tests.support.method_issues import capacity_of
 from tests.support.outbox import deliver_mail
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
@@ -99,7 +102,18 @@ def test_platform_authority_runs_workspace_operations_without_membership() -> No
         ),
         platform=True,
     )
-    assert PlantCapacityRow.objects.get(capacity__plant=plant).dc_capacity_mw == 3
+    declared = capacity_of(plant)
+    (row,) = capacity_rows(declared)
+    save_capacity(
+        platform,
+        tenant_id,
+        region.pk,
+        plant.pk,
+        declared.revision,
+        Correct(replace(row, dc_capacity_mw=3)),
+        platform=True,
+    )
+    assert [row.dc_capacity_mw for row in capacity_rows(capacity_of(plant))] == [3]
     assert Plant.objects.get(pk=plant.pk).name == "Renamed plant"
 
     change = request_location_change(

@@ -423,7 +423,10 @@ NUMERIC_FIELDS = ("inverter_capacity_mw",)
 
 
 def _declared_hash(**values: Any) -> str:
-    return fingerprint_of([(Plant(pk=1, name="P"), PlantSubmission(**values))])
+    plant = Plant(pk=1, name="P")
+    row = {"entry": 1, "first_day": "2026-01-10", "export_limit_mw": 40.0, "dc_capacity_mw": 52.0}
+    vars(plant)["capacity_version"] = {"revision": 1, "rows": [row]}
+    return fingerprint_of([(plant, PlantSubmission(**values))])
 
 
 @pytest.mark.parametrize(

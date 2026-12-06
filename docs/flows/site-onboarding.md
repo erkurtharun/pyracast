@@ -40,7 +40,7 @@ sequenceDiagram
     Op->>Op: "check name, derive the zone and check the location"
     Op->>DB: "BEGIN, lock tenant, check admin and six-decimal location, insert region, audit region_created"
     Op->>DB: "lock tenant again, lock region, check no active plant, insert plant, submission, event"
-    alt duplicate location, blocked region or lock timeout
+    alt duplicate location or lock timeout
         Op-->>V: "error, whole transaction rolled back"
         V-->>UI: "400 (location_already_exists with region_id) or 503"
         UI-->>A: "earliest step with a refused field opened and focused, or the error notice; Open existing for a held location"
@@ -59,7 +59,7 @@ sequenceDiagram
 | `regions_region`, `plants_plant` | R/W | Region insert (`status=pending`, `revision=1`, coordinates rounded to 6 decimals), duplicate probe, `FOR UPDATE` in `create_plant`; plant insert after an active-plant probe, named from the request's `name` |
 | `plants_plantsubmission`, `plants_plantevent` | W | `update_or_create` of the technical declaration (later edits by `revise_plant`); event `submission_saved`; `updated_at` is shown as "Last changed" on the review page and decides nothing |
 | `plants_plantcapacity`, `plants_plantcapacityrow` | W | Capacity revision 1 and its initial row are saved with the declaration |
-| `plants_plantconfiguration`, `plants_plantevent`, `plants_calibrationrun`, `connections_sitebinding`, `connections_provideraccount`, `metering_epiasconnection` | R/W | Scoped endpoint on an approved region with a current binding only: configuration revision 1, event `configuration_created`, supersede update and EPIAS probe (both empty for a new plant), see rules |
+| `plants_plantconfiguration`, `plants_plantevent`, `plants_calibrationrun`, `connections_sitebinding`, `connections_provideraccount`, `metering_epiasconnection` | R/W | Scoped endpoint on a region approved at its current revision only: configuration revision 1 (with the approved site binding, if any), event `configuration_created`, supersede update and EPIAS probe (both empty for a new plant), see rules |
 | `regions_auditevent` | W | `region_created` ("Plant sent for approval") once per region `submit_region` creates, rolled back with a failed site |
 | `django_session` | R/W | Session authentication under a per-session advisory lock |
 
@@ -84,7 +84,7 @@ sequenceDiagram
 | Same tenant, same six-decimal coordinates as an active region | 400 `location_already_exists`, body `LocationRefusal` with the holder's `region_id`; the wizard offers to open it |
 | Region already has an active plant (scoped endpoint, concurrent submit) | 400 `location_already_has_plant` |
 | Scoped endpoint with unknown, foreign or trashed region | 404 `not_found` |
-| Scoped endpoint on a suspended region, or an approved one without a current approved binding | 400 `plant_edit_blocked` with the reason, no plant row; the screen shows the reason instead of the wizard |
+| Scoped endpoint on a suspended region | 400 `plant_edit_blocked` with the reason, no plant row; the screen shows the reason instead of the wizard |
 | Tenant or region lock not granted within 5 s | 503 `busy`, `Retry-After: 1`; a deadlock is 503 `database_conflict`, a statement over 60 s 503 `request_timeout` |
 | Another request of the same session holds its advisory lock over 5 s | 429 `session_busy`, `Retry-After: 1`; the browser repeats a request once |
 | Console: invalid form, or the operation refuses | 400 page with the field errors; a duplicate location reads "This workspace already has a plant at this location."; a lock failure saves nothing and returns to the console page with a message |
@@ -96,7 +96,7 @@ sequenceDiagram
 - Lock order: tenant row, then (new) region insert, then tenant again (already held) and region row `FOR UPDATE`, then plant insert. The tenant lock serializes concurrent submits; the unique indexes are the backstop (an `IntegrityError` is not mapped and would be a 500).
 - Location identity is the tenant plus latitude and longitude rounded half away from zero to six decimals, ignoring trashed regions. Stored coordinates are the rounded values; the bin offer compares with the same rounding (`site-location.ts` `canonicalCoordinate`) and offers the most recently deleted restorable plant at the place, saying how many more share it.
 - The required panel capacity and export limit become [the first capacity row](plant-capacity.md). The required production start is a plant-local day at or before today. `capacities_from` defaults to production start and must be between production start and plant-local today, inclusive.
-- `_save_plant_parameters` decides the shape: a pending or rejected region stores a `PlantSubmission` and no configuration. An approved region with a current binding gets configuration revision 1 at once, with no plant-approval step; any other region is refused by `operations.plant_edit_block`.
+- `_save_plant_parameters` decides the shape: a suspended region is refused by `operations.plant_edit_block`. A region approved at its current revision gets configuration revision 1 at once, with or without a site binding and with no plant-approval step; any other region stores a `PlantSubmission` and no configuration.
 - Through `sites/` and the console one `name` names both region and plant; through the scoped endpoint the plant takes the form's name. A later plant rename records `plant_renamed` and, when the region name differs, also renames the region and records `region_renamed`.
 - Plant values are one `PlantParameters` built in the view from `PlantInput` before any transaction, and `submit_region` checks the location, zone and name before it writes, so a bad plant never leaves a region.
 - The console asks for production start before the first capacity date. Declaration field refusals put the specific text under `fields` with the shared `invalid_request` message.

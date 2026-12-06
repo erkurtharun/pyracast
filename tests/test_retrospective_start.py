@@ -103,7 +103,8 @@ def test_the_period_ends_before_live_work_and_starts_after_weather_and_meter_his
 
 
 @pytest.mark.parametrize(
-    "missing", ["facts", "configuration", "tracking", "approval", "zone", "days", "active"]
+    "missing",
+    ["facts", "configuration", "tracking", "approval", "zone", "days", "active", "facts_cell"],
 )
 def test_the_period_requires_an_approved_tracking_plant_with_eligible_days(
     monkeypatch: pytest.MonkeyPatch, missing: str
@@ -129,6 +130,8 @@ def test_the_period_requires_an_approved_tracking_plant_with_eligible_days(
             pending_slot(plant, datetime(2026, 4, 3, 5, 40, tzinfo=UTC))
         elif missing == "active":
             trash_region(system.member, system.tenant.pk, system.region.pk)
+        elif missing == "facts_cell":
+            Region.objects.filter(pk=system.region.pk).update(latitude=39.5, longitude=35.5)
     plant.refresh_from_db()
     assert computable_period(plant, NOW) is None
 
@@ -361,6 +364,7 @@ def test_postgresql_refuses_an_invalid_request(
         )
     values: dict[str, SqlValue] = {
         "plant_id": plant.pk,
+        "capacity_id": capacity_of(plant).pk,
         "facts_id": facts.pk,
         "actor_id": system.admin.pk,
         "first_day": DAY,
@@ -376,10 +380,10 @@ def test_postgresql_refuses_an_invalid_request(
     ):
         cursor.execute(
             "INSERT INTO method_forecasts_retrospectiverequest "
-            "(plant_id, facts_id, actor_id, first_day, last_day, times, created_at, "
+            "(plant_id, capacity_id, facts_id, actor_id, first_day, last_day, times, created_at, "
             "status, finished_at) "
-            "VALUES (%(plant_id)s, %(facts_id)s, %(actor_id)s, %(first_day)s, %(last_day)s, "
-            "'[\"09:50\"]', %(created_at)s, %(status)s, %(finished_at)s)",
+            "VALUES (%(plant_id)s, %(capacity_id)s, %(facts_id)s, %(actor_id)s, %(first_day)s, "
+            "%(last_day)s, '[\"09:50\"]', %(created_at)s, %(status)s, %(finished_at)s)",
             values | change,
         )
     assert violated_constraint(error.value) == constraint

@@ -11,7 +11,12 @@ from pyracast.forecasts.faults import snapshot_row
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.forecasts.sources import snapshot_rows
 from pyracast.irradiance import local_day_bounds
-from pyracast.plants.capacity import Row, capacity_rows, in_force, latest_capacity, local_day
+from pyracast.plants.capacity import (
+    Row,
+    covering,
+    in_force,
+    local_day,
+)
 from pyracast.plants.models import (
     CalibrationActivation,
     CalibrationRun,
@@ -44,16 +49,13 @@ def power_intervals(
     configuration: PlantConfiguration,
     *,
     model_version: str,
+    rows: tuple[Row, ...],
     source_intervals: tuple[dict[str, Any], ...] | None = None,
-    rows: tuple[Row, ...] | None = None,
 ) -> tuple[PowerInterval, ...]:
     result = []
     binding = configuration.binding
     if binding is None or not isfinite(binding.capacity_kw) or binding.capacity_kw <= 0:
         raise ValueError("Invalid reference capacity")
-    if rows is None:
-        capacity = latest_capacity(configuration.plant_id, as_of=snapshot.collected_at)
-        rows = capacity_rows(capacity) if capacity is not None else ()
     for row in snapshot_rows(snapshot) if source_intervals is None else source_intervals:
         with snapshot_row(row, snapshot.pk):
             begin, stop, power = _source_row(row)
@@ -165,14 +167,9 @@ def forecast_payload(
     resolution_minutes: int,
     *,
     model_version: str,
-    rows: tuple[Row, ...] | None = None,
+    rows: tuple[Row, ...],
 ) -> dict[str, object]:
-    if rows is None:
-        revision = latest_capacity(configuration.plant_id, as_of=snapshot.collected_at)
-        rows = capacity_rows(revision) if revision is not None else ()
-    capacity = in_force(rows, target_date)
-    if capacity is None:
-        raise ValueError("Forecasts require capacity for their target day.")
+    capacity = covering(rows, target_date)
     limit = power_limit(configuration, capacity.export_limit_mw)
     start, end = local_day_bounds(target_date, configuration.timezone)
     selected = snapshot_rows(snapshot)

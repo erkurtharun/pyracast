@@ -83,14 +83,15 @@ def activation_blocker(
         or not provider_configuration_is_current(configuration)
     ):
         return ActivationBlocker.CONFIGURATION_CHANGED
-    capacity = latest_capacity(plant.pk)
-    if capacity is None or capacity.pk != run.capacity_id:
-        return ActivationBlocker.CONFIGURATION_CHANGED
     if not production_identity_current(run):
         return ActivationBlocker.PRODUCTION_SOURCE_CHANGED
     current = current_activation(plant, configuration)
     if current is not None and current.calibration_id == run.pk:
         return None
+    # An active factor outlives capacity edits and the cutover; only a switch needs the list.
+    capacity = latest_capacity(plant.pk)
+    if capacity is None or capacity.pk != run.capacity_id:
+        return ActivationBlocker.CONFIGURATION_CHANGED
     if exclusions_changed(run, now):
         return ActivationBlocker.OUTAGE_HISTORY_CHANGED
     if (current.pk if current else None) != run.comparison_activation_id:

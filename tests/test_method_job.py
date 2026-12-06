@@ -28,6 +28,7 @@ from tests.support.method_issues import (
 )
 from tests.support.method_issues import (
     VERSION,
+    capacity_of,
     enroll,
     fake_version,
     neutral_plant,
@@ -482,6 +483,7 @@ def test_issue_rows_refuse_invalid_status_mode_version_or_missing_payloads(
     row: dict[str, int | date | str | None] = {
         "plant_id": plant.pk,
         "configuration_id": plant.current_configuration_id,
+        "capacity_id": capacity_of(plant).pk,
         "facts_id": facts.pk,
         "version": VERSION,
         "slot_at": SLOT,
@@ -496,9 +498,9 @@ def test_issue_rows_refuse_invalid_status_mode_version_or_missing_payloads(
     accepted_day = SLOT.date() + timedelta(days=2)
     insert = (
         "INSERT INTO plants_methodissue "
-        "(plant_id, configuration_id, facts_id, version, slot_at, reference_at, target_date, "
-        "cutoff_at, issued_at, mode, origin, status, inputs, diagnostics) "
-        "VALUES (%(plant_id)s, %(configuration_id)s, %(facts_id)s, %(version)s, "
+        "(plant_id, configuration_id, capacity_id, facts_id, version, slot_at, reference_at, "
+        "target_date, cutoff_at, issued_at, mode, origin, status, inputs, diagnostics) "
+        "VALUES (%(plant_id)s, %(configuration_id)s, %(capacity_id)s, %(facts_id)s, %(version)s, "
         "%(slot_at)s, %(reference_at)s, %(target_date)s, %(cutoff_at)s, %(issued_at)s, "
         "%(mode)s, %(origin)s, %(status)s, '{}', '{}')"
     )
@@ -592,6 +594,47 @@ def test_a_slot_failure_saves_the_reason_for_every_target_day(
         if failure == "method_error"
         else []
     )
+
+
+@pytest.mark.parametrize(
+    ("point", "issued"),
+    [((39.5, 35.5), False), ((39.004, 34.996), True)],
+    ids=["other_cell", "same_cell"],
+)
+def test_a_moved_plant_issues_only_with_an_altitude_recorded_in_its_cell(
+    monkeypatch: pytest.MonkeyPatch, point: tuple[float, float], issued: bool
+) -> None:
+    from pyracast.method_forecasts.runtime import deliver_method_issue
+    from pyracast.plants.models import MethodIssue
+    from pyracast.regions.models import Region
+
+    system, plant = neutral_plant(monkeypatch)
+    enroll(system, plant, monkeypatch)
+    latitude, longitude = point
+    Region.objects.filter(pk=system.region.pk).update(latitude=latitude, longitude=longitude)
+    type(system.binding).objects.filter(pk=system.binding.pk).update(
+        latitude=latitude, longitude=longitude
+    )
+    assert plant.current_configuration_id is not None
+    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
+        latitude=latitude, longitude=longitude
+    )
+    calls = fake_version(monkeypatch)
+    weather_transport(monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: SLOT)
+    job = pending_slot(plant)
+
+    deliver_method_issue(job.pk)
+
+    statuses = list(MethodIssue.objects.filter(plant=plant).values_list("status", flat=True))
+    job.refresh_from_db()
+    if issued:
+        assert statuses == ["issued"] * 3
+        assert calls
+    else:
+        assert statuses == ["facts_incomplete"] * 3
+        assert (job.status, job.last_error) == ("failed", "facts_incomplete")
+        assert calls == []
 
 
 def test_local_calibration_leaves_the_versioned_forecast_unchanged(

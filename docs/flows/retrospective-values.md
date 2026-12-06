@@ -24,7 +24,9 @@ to use live issues.
   Use `stored` to replay saved issues and verify input digests, or to read a finished unit's
   refusal. Each mode prints one canonical JSON line per day and update time, in that order.
   The only accepted `--time` is the period's morning reference in plant time. It is also the
-  default. Trial uses the current time as its input vintage. Both modes are read-only.
+  default. Trial uses the current time as its input vintage. Both modes are read-only and read
+  the plant in the snapshot they compute from. A new calculation needs forecast details recorded
+  in the plant's current 0.01-degree cell; stored reads keep the same period limits without it.
   Stored output includes an entry with null status for an untouched slot.
 
 ## Sequence
@@ -123,6 +125,7 @@ the console updates the results, form, history and authenticator notice in place
 | Transient failure | Allow up to three attempts, then complete the unit with `attempts_exhausted`. |
 | Lease lost before completion | Leave data untouched. |
 | Plant trashed, region not approved or request closed at claim or completion | Leave data untouched. |
+| Location revision changed between claim and completion | Store nothing and make the unit due again at once without spending an attempt. |
 | Live work becomes due or an update window opens before claim | Clear the reservation and leave the unit eligible without spending an attempt. |
 | Publication fails or the unit is never claimed | The reservation expires and a quiet cycle can send the unit again. |
 | Command run by a user without active platform administrator access, or plant missing or inactive | Exit with code 2. |

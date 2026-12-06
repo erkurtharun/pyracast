@@ -17,7 +17,7 @@ from pyracast.forecasts.sources import stored_intervals
 from pyracast.forecasts.trust import reference_problems
 from pyracast.irradiance import local_day_bounds
 from pyracast.openmeteo.satellite import HOUR, SatelliteRequest, SatelliteSeries
-from pyracast.plants.capacity import Row, in_force, local_day
+from pyracast.plants.capacity import Row, covering, local_day
 from pyracast.plants.measurements import Measurement
 from pyracast.plants.models import MountingType, ObservationQuality, PlantConfiguration
 from pyracast.plants.outage_signals import DetectionHour, ReferencePiece
@@ -100,9 +100,7 @@ def solcast_hours(
                 or left in pieces
             ):
                 continue
-            capacity = in_force(rows, local_day(left, configuration.timezone))
-            if capacity is None:
-                continue
+            capacity = covering(rows, local_day(left, configuration.timezone))
             power = reference_power_mw(
                 configuration,
                 left,

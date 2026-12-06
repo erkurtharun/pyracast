@@ -14,12 +14,12 @@ from pyracast.forecasts.timing import update_start
 from pyracast.forecasts.validation import validate_binding
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.plants.approval import approve_region
-from pyracast.plants.models import Plant, PlantConfiguration
+from pyracast.plants.models import Plant, PlantConfiguration, PlantMethodFacts
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.operations import configure_binding, correct_location
 from tests.support.admin_setup import admin_system
 from tests.support.domain import NOW, FakeAdapter, make_system
-from tests.support.migrations import forward, migrate, row_values
+from tests.support.migrations import forward, leaf_nodes, migrate, row_values, table_columns
 
 pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.usefixtures("leaf")]
 
@@ -47,6 +47,13 @@ def _legacy_delivery(apps: Apps, schedule_id: int, binding_id: int, when: dateti
         preparation_deadline=when,
     )
     return int(delivery.pk)
+
+
+def _before_declaration_cutover() -> None:
+    migrate(
+        *(node for node in leaf_nodes() if node[0] != "plants"),
+        ("plants", "0018_capacity_only_in_list"),
+    )
 
 
 def test_upgrade_keeps_the_live_approval_slot_and_each_historical_location(
@@ -136,7 +143,7 @@ def test_upgrade_keeps_the_live_approval_slot_and_each_historical_location(
     )
     old_delivery = _legacy_delivery(apps, schedule.pk, system.binding.pk, old_approval)
     new_delivery = _legacy_delivery(apps, schedule.pk, current.pk, NOW)
-    forward()
+    _before_declaration_cutover()
 
     assert update_start(Region.objects.get(pk=region_id)) == before
     morning = datetime(2026, 11, 10, 5, 40, tzinfo=UTC)
@@ -152,9 +159,12 @@ def test_upgrade_keeps_the_live_approval_slot_and_each_historical_location(
         "approved_at": before,
     }
     plant = Plant.objects.get(pk=legacy.pk)
-    configuration = plant.current_configuration
-    assert configuration is not None
-    assert configuration.region_revision == Region.objects.get(pk=region_id).revision
+    assert (
+        Plant.objects.values_list("current_configuration__region_revision", flat=True).get(
+            pk=plant.pk
+        )
+        == Region.objects.get(pk=region_id).revision
+    )
     for binding in (system.binding, current):
         binding.refresh_from_db()
         assert row_values(
@@ -171,6 +181,19 @@ def test_upgrade_keeps_the_live_approval_slot_and_each_historical_location(
         ) == {
             "region_revision": revision,
         }
+    # The configured plant needs facts (plants 0017) and has been at two points.
+    tables = ("plants_plantsubmission", "plants_plantconfiguration", "plants_plantmethodfacts")
+    columns = {table: table_columns(table) for table in tables}
+    recorded = PlantMethodFacts.objects.filter(plant_id=legacy.pk)
+    stored = row_values(recorded)
+    with pytest.raises(
+        RuntimeError,
+        match=f"Plant {legacy.pk}: forecast details of a plant that has been at more than one "
+        "location",
+    ):
+        forward()
+    assert {table: table_columns(table) for table in tables} == columns
+    assert row_values(recorded) == stored
 
 
 @pytest.mark.parametrize("trashed", [False, True], ids=["suspended", "trashed"])

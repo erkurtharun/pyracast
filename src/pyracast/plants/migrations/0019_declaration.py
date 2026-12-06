@@ -41,6 +41,37 @@ def preflight(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
                   AND configuration.created_at <= facts.recorded_at
             )
             UNION ALL
+            -- Business decision: the cutover does not reconstruct where the facts of a plant that
+            -- has been at more than one point were recorded. A region's point changes only by an
+            -- approved request, so one that targets the current point keeps the plant at one point
+            -- when a configuration of an earlier or equal revision shows the point it started from.
+            SELECT 'Plant', plant.id,
+                   'forecast details of a plant that has been at more than one location'
+            FROM plants_plant AS plant
+            JOIN regions_region AS region ON region.id = plant.region_id
+            WHERE EXISTS (SELECT 1 FROM plants_plantmethodfacts WHERE plant_id = plant.id)
+              AND (
+                  EXISTS (
+                      SELECT 1 FROM plants_plantconfiguration AS configuration
+                      WHERE configuration.plant_id = plant.id
+                        AND (configuration.latitude, configuration.longitude)
+                            IS DISTINCT FROM (region.latitude, region.longitude)
+                  )
+                  OR EXISTS (
+                      SELECT 1 FROM regions_regionlocationchangerequest AS change
+                      WHERE change.region_id = plant.region_id AND change.status = 'approved'
+                        AND (
+                            (change.latitude, change.longitude)
+                                IS DISTINCT FROM (region.latitude, region.longitude)
+                            OR NOT EXISTS (
+                                SELECT 1 FROM plants_plantconfiguration AS configuration
+                                WHERE configuration.plant_id = plant.id
+                                  AND configuration.region_revision <= change.base_revision
+                            )
+                        )
+                  )
+              )
+            UNION ALL
             SELECT 'Plant', plant.id, 'latest capacity revision needs a dated row'
             FROM plants_plant AS plant
             WHERE NOT EXISTS (
@@ -116,19 +147,13 @@ class Migration(migrations.Migration):
                 WHERE declaration.plant_id = dates.plant_id
                 """,
                 "ALTER TABLE plants_plantmethodfacts DISABLE TRIGGER plantmethodfacts_immutable",
+                # The preflight leaves each plant with facts at one point: its region's.
                 """
                 UPDATE plants_plantmethodfacts AS facts
-                SET latitude = location.latitude, longitude = location.longitude
-                FROM plants_plantmethodfacts AS recorded
-                CROSS JOIN LATERAL (
-                    SELECT latitude, longitude
-                    FROM plants_plantconfiguration AS configuration
-                    WHERE configuration.plant_id = recorded.plant_id
-                      AND configuration.created_at <= recorded.recorded_at
-                    ORDER BY configuration.created_at DESC, configuration.revision DESC
-                    LIMIT 1
-                ) AS location
-                WHERE facts.id = recorded.id
+                SET latitude = region.latitude, longitude = region.longitude
+                FROM plants_plant AS plant
+                JOIN regions_region AS region ON region.id = plant.region_id
+                WHERE plant.id = facts.plant_id
                 """,
                 "SET CONSTRAINTS ALL IMMEDIATE",
                 "ALTER TABLE plants_plantmethodfacts ENABLE TRIGGER plantmethodfacts_immutable",

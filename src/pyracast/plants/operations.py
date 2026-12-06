@@ -29,17 +29,13 @@ from pyracast.plants.calibration_runs import (
 )
 from pyracast.plants.capacity import (
     EARLIER_DAY,
-    Correct,
-    Row,
     Values,
-    apply,
     capacity_rows,
+    current_capacity,
     declare_capacity,
     first_capacity_day,
     in_force,
-    latest_capacity,
     local_day,
-    record_capacity_change,
 )
 from pyracast.plants.events import record_plant_event
 from pyracast.plants.models import (
@@ -260,40 +256,6 @@ def revise_plant_outcome(
         return PlantRevision(plant, before, changed)
 
 
-def revise_pending_declaration(
-    actor: User,
-    plant: Plant,
-    region: Region,
-    parameters: PlantParameters,
-    capacity: tuple[int, tuple[Row, ...]],
-    first_row: Row,
-) -> bool:
-    revision, before = capacity
-    operation = Correct(first_row)
-    now = timezone.now()
-    after = apply(
-        operation,
-        before,
-        before,
-        today=local_day(now, region.timezone),
-        production_start=parameters.production_start,
-        plant=plant,
-    )
-    changed = _save_plant_parameters(
-        actor,
-        plant,
-        region,
-        parameters,
-        expected_revision=plant.parameters_revision,
-        earliest_day=(after or before)[0].first_day,
-    )
-    if after is not None:
-        record_capacity_change(
-            actor, plant, revision + 1, operation, before, after, now, platform=True
-        )
-    return changed or after is not None
-
-
 def _save_plant_parameters(
     actor: User,
     plant: Plant,
@@ -394,9 +356,7 @@ def request_calibration(
             raise ValidationError(
                 gettext("Choose a period of 7 to 90 days that ends before today.")
             )
-        capacity = latest_capacity(plant.pk)
-        if capacity is None:
-            raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
+        capacity = current_capacity(plant.pk)
         row = in_force(capacity_rows(capacity), local_day(now, configuration.timezone))
         if row is None:
             raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)

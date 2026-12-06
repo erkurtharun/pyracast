@@ -56,6 +56,7 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     TENANT + "members/": {"GET": (ADMIN, None)},
     TENANT + "members/<int:user_id>/": {"DELETE": (ADMIN, None)},
     TENANT + "sites/": {"GET": (MEMBER, None), "POST": (ADMIN, SUBMISSION)},
+    TENANT + "sites/location-check/": {"POST": (ADMIN, SUBMISSION)},
     TENANT + "trash/regions/": {"GET": (MEMBER, None)},
     REGION: {"DELETE": (ADMIN, None)},
     REGION + "location-change-requests/": {
@@ -69,6 +70,7 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     REGION + "restore/": {"POST": (ADMIN, SUBMISSION)},
     REGION + "resubmit/": {"POST": (ADMIN, SUBMISSION)},
     PLANT: {"PUT": (ADMIN, None)},
+    PLANT + "capacity/": {"POST": (ADMIN, None)},
     PLANT + "change-requests/incidents/": {"POST": (MEMBER, SUBMISSION)},
     PLANT + "change-requests/production/": {"POST": (MEMBER, IMPORT)},
     PLANT + "days/": {"GET": (MEMBER, DAYS)},
@@ -136,6 +138,7 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     REGION + "restore/": {"POST": OK},
     REGION + "resubmit/": {"POST": INVALID},
     PLANT: {"PUT": INVALID},
+    PLANT + "capacity/": {"POST": INVALID},
     PLANT + "change-requests/incidents/": {"POST": INVALID},
     PLANT + "change-requests/production/": {"POST": INVALID},
     PLANT + "days/": {"GET": OK},

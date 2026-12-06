@@ -1,5 +1,5 @@
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import date, datetime
 from itertools import pairwise
 from math import isfinite
@@ -8,23 +8,18 @@ from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import User
 from django.contrib.postgres.expressions import ArraySubquery
-from django.db import transaction
-from django.db.models import F, Max, OuterRef, QuerySet, Subquery
+from django.db.models import F, OuterRef, QuerySet, Subquery
 from django.db.models.functions import JSONObject
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
-from pyracast.accounts.authorization import authorize_workspace_admin
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.plants.models import (
     CapacityOrigin,
     Plant,
     PlantCapacity,
     PlantCapacityRow,
-    PlantEventAction,
-    PlantMethodFacts,
 )
-from pyracast.plants.parameters import declaration
 from pyracast.regions.models import Region
 
 POSITIVE_CAPACITY = _("Enter a value above 0.")
@@ -90,8 +85,8 @@ class CapacityRowJSON(RowDetails):
 
 
 class CapacityConflictError(ConflictError):
-    def __init__(self, plant: Plant, entry: int) -> None:
-        super().__init__(ErrorCode.CAPACITY_ENTRY_CHANGED, details={"entry": entry})
+    def __init__(self, plant: Plant) -> None:
+        super().__init__(ErrorCode.CAPACITY_ENTRY_CHANGED)
         self.current = plant
 
 
@@ -99,8 +94,15 @@ def in_force[T: Dated](rows: Sequence[T], day: date) -> T | None:
     return next((row for row in reversed(rows) if row.first_day <= day), None)
 
 
-def history_start(facts: PlantMethodFacts, capacity: PlantCapacity) -> date:
-    return max(facts.history_from, capacity_rows(capacity)[0].first_day)
+def covering[T: Dated](rows: Sequence[T], day: date) -> T:
+    """The row in force on a day the caller's own bounds keep on or after the earliest row."""
+    if (row := in_force(rows, day)) is None:
+        raise ValueError(f"The capacity list starts after {day.isoformat()}.")
+    return row
+
+
+def history_start(history_from: date, capacity: PlantCapacity) -> date:
+    return max(history_from, capacity_rows(capacity)[0].first_day)
 
 
 def first_difference(before: Sequence[Row], after: Sequence[Row]) -> date | None:
@@ -120,6 +122,9 @@ def check_rows(
     *,
     day_field: str = "first_day",
 ) -> None:
+    """Field errors in one fixed order: a row in force today, no row before the production start,
+    positive values, distinct days, then differing neighbours, which exist only once every day is
+    distinct."""
     ordered = sorted(rows, key=lambda row: row.first_day)
     if not ordered or ordered[0].first_day > today:
         raise DomainError(ErrorCode.INVALID_REQUEST, EARLIER_DAY, field=day_field)
@@ -139,9 +144,37 @@ def check_rows(
                 field="first_day",
                 details={"entry": entry},
             )
+    for previous, row in pairwise(ordered):
         if previous.values == row.values:
             message = EQUAL_AFTER if previous.entry == changed_entry else EQUAL_BEFORE
             raise DomainError(ErrorCode.INVALID_REQUEST, message, field="export_limit_mw")
+
+
+def valid_rows(
+    rows: Sequence[Row], today: date, production_start: date, changed_entry: int
+) -> bool:
+    try:
+        check_rows(rows, today, production_start, changed_entry)
+    except DomainError:
+        return False
+    return True
+
+
+def neighbours(rows: Sequence[Row], entry: int) -> tuple[Row | None, Row | None]:
+    """The rows on either side of an entry in a list ordered by first day."""
+    index = next(index for index, row in enumerate(rows) if row.entry == entry)
+    before = rows[index - 1] if index else None
+    after = rows[index + 1] if index + 1 < len(rows) else None
+    return before, after
+
+
+def joins_equal_rows(before: Row | None, after: Row | None, moved: Row) -> bool:
+    return (
+        before is not None
+        and after is not None
+        and before.values == after.values
+        and not before.first_day < moved.first_day < after.first_day
+    )
 
 
 def apply(
@@ -153,6 +186,13 @@ def apply(
     production_start: date,
     plant: Plant,
 ) -> list[Row] | None:
+    """The new list, or None when the latest list already holds the request.
+
+    The one order of checks: the targeted entry (unknown, already as requested, changed since);
+    for a delete, its neighbours as shown; for a move, the rows it leaves now being equal, a
+    conflict only when the move was valid on the shown list, as only a reload resolves it; then
+    the field errors of `check_rows` on the latest list.
+    """
     if isinstance(operation, Add):
         request = operation.row
         existing = next((row for row in latest if row.first_day == request.first_day), None)
@@ -173,15 +213,27 @@ def apply(
         if current == (None if isinstance(operation, Delete) else operation.row):
             return None
         if current != original:
-            raise CapacityConflictError(plant, entry)
+            raise CapacityConflictError(plant)
         result = [row for row in latest if row.entry != entry]
+        before, after = neighbours(latest, entry)
+        shown = neighbours(base, entry)
         if isinstance(operation, Delete):
+            # A delete lets the row before run on and may merge the row after away, so it holds
+            # only on the neighbours its confirmation showed.
+            if (before, after) != shown:
+                raise CapacityConflictError(plant)
             if in_force(result, today) is None:
                 raise DomainError(ErrorCode.INVALID_REQUEST, DELETE_CURRENT, field="entry")
-            index = list(latest).index(original)
-            if 0 < index < len(latest) - 1 and latest[index - 1].values == latest[index + 1].values:
-                del result[index]
+            if before and after and before.values == after.values:
+                result.remove(after)
         else:
+            if joins_equal_rows(before, after, operation.row) and valid_rows(
+                [*(row for row in base if row.entry != entry), operation.row],
+                today,
+                production_start,
+                entry,
+            ):
+                raise CapacityConflictError(plant)
             result.append(operation.row)
     check_rows(result, today, production_start, entry)
     return sorted(result, key=lambda row: row.first_day)
@@ -194,6 +246,13 @@ def latest_capacity(plant_id: int, *, as_of: datetime | None = None) -> PlantCap
     else:
         revisions = revisions.order_by("-revision")
     return revisions.prefetch_related("rows").first()
+
+
+def current_capacity(plant_id: int) -> PlantCapacity:
+    """Every plant has a list from its creation (decision 2), so none is a broken invariant."""
+    return (
+        PlantCapacity.objects.filter(plant_id=plant_id).prefetch_related("rows").latest("revision")
+    )
 
 
 def capacity_rows_subquery(capacity_id: OuterRef) -> ArraySubquery:
@@ -234,11 +293,10 @@ def with_latest_capacity(plants: QuerySet[Plant]) -> QuerySet[Plant]:
     return plants.annotate(capacity_version=Subquery(revision))
 
 
-def plant_capacity(plant: Plant) -> tuple[int, tuple[Row, ...]] | None:
+def plant_capacity(plant: Plant) -> tuple[int, tuple[Row, ...]]:
     if (version := getattr(plant, "capacity_version", None)) is not None:
         return version["revision"], decode_capacity_rows(version["rows"])
-    if (capacity := latest_capacity(plant.pk)) is None:
-        return None
+    capacity = current_capacity(plant.pk)
     return capacity.revision, capacity_rows(capacity)
 
 
@@ -325,111 +383,3 @@ def declare_capacity(
         recorded_at=now,
         origin=CapacityOrigin.PLATFORM if platform else CapacityOrigin.WORKSPACE,
     )
-
-
-def save_capacity(
-    actor: User,
-    tenant_id: int,
-    region_id: int,
-    plant_id: int,
-    revision: int,
-    operation: Operation,
-    *,
-    platform: bool = False,
-) -> Plant:
-    from pyracast.plants.operations import EDIT_BLOCK_MESSAGES, _locked_plant, plant_edit_block
-
-    with transaction.atomic():
-        authorize_workspace_admin(actor, tenant_id, platform=platform)
-        region = Region.objects.active().select_for_update().get(pk=region_id, tenant_id=tenant_id)
-        plant = _locked_plant(pk=plant_id, region=region)
-        plant.region = region
-        if block := plant_edit_block(region):
-            raise DomainError(ErrorCode.PLANT_EDIT_BLOCKED, EDIT_BLOCK_MESSAGES[block])
-        record = declaration(plant)
-        if record is None:
-            raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
-        latest = PlantCapacity.objects.filter(plant=plant).latest("revision")
-        before = capacity_rows(latest)
-        if platform and (
-            not isinstance(operation, Correct)
-            or plant.current_configuration_id is not None
-            or operation.row.entry != before[0].entry
-        ):
-            raise DomainError(ErrorCode.INVALID_REQUEST)
-        if revision == latest.revision:
-            base = before
-        else:
-            original = PlantCapacity.objects.filter(plant=plant, revision=revision).first()
-            if original is None:
-                raise DomainError(ErrorCode.INVALID_REQUEST, field="revision")
-            base = capacity_rows(original)
-        if isinstance(operation, Add):
-            highest = PlantCapacityRow.objects.filter(capacity__plant=plant).aggregate(
-                last=Max("entry")
-            )["last"]
-            operation = Add(replace(operation.row, entry=highest + 1))
-        now = timezone.now()
-        today = local_day(now, region.timezone)
-        after = apply(
-            operation,
-            base,
-            before,
-            today=today,
-            production_start=record.production_start,
-            plant=plant,
-        )
-        if after is not None:
-            record_capacity_change(
-                actor,
-                plant,
-                latest.revision + 1,
-                operation,
-                before,
-                after,
-                now,
-                platform=platform,
-            )
-        return plant
-
-
-def record_capacity_change(
-    actor: User,
-    plant: Plant,
-    revision: int,
-    operation: Operation,
-    before: Sequence[Row],
-    after: Sequence[Row],
-    now: datetime,
-    *,
-    platform: bool,
-) -> None:
-    from pyracast.plants.calibration_runs import SupersedeReason, supersede_open_runs
-    from pyracast.plants.events import record_plant_event
-
-    stored = record_capacity(
-        plant,
-        after,
-        actor=actor,
-        revision=revision,
-        recorded_at=now,
-        origin=CapacityOrigin.PLATFORM if platform else CapacityOrigin.WORKSPACE,
-    )
-    record_plant_event(
-        PlantEventAction.CAPACITY_CHANGED,
-        plant_id=plant.pk,
-        actor=actor,
-        details={
-            "revision": stored.revision,
-            "operation": type(operation).__name__.lower(),
-            "before": [details(row) for row in before],
-            "after": [details(row) for row in after],
-        },
-    )
-    supersede_open_runs([plant.pk], SupersedeReason.CAPACITY_CHANGED, now)
-    if (changed := first_difference(before, after)) is not None and changed <= local_day(
-        now, plant.region.timezone
-    ):
-        from pyracast.method_forecasts.outage_runtime import recheck_capacity_history
-
-        recheck_capacity_history(plant, changed, now)

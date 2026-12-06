@@ -213,7 +213,7 @@ sequenceDiagram
 
 ## Capacity and outage history
 
-An outage revision keeps its declared panel capacity. An outage that starts before the capacity list uses its first row. Scans pin the list when they claim work and use the values for each day. A [capacity change](plant-capacity.md) affecting processed days queues a bounded recheck while keeping decided candidates.
+An outage revision keeps its declared panel capacity. Every create and edit, also one that changes only the notes, records the panel capacity in force on the start day, so it rescales the reported panels when that value differs from the previous revision's. An outage that starts before the capacity list uses its first row. Scans pin the list when they claim work and use the values for each day. A [capacity change](plant-capacity.md) affecting processed days queues a bounded recheck while keeping decided candidates.
 
 ## Rules and invariants
 

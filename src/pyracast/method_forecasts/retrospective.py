@@ -31,6 +31,7 @@ from pyracast.regions.models import RegionStatus
 from pyracast.update_clock import MORNING_UTC, morning_clock
 
 from .gate import DAY
+from .inputs import recorded_in_cell
 from .models import (
     MethodSlotJob,
     RequestStatus,
@@ -70,8 +71,12 @@ class Slot:
     slot_at: datetime
 
 
-def latest_facts(plant: Plant) -> PlantMethodFacts | None:
-    return PlantMethodFacts.objects.filter(plant=plant).order_by("-revision").first()
+def latest_facts(plant: Plant, as_of: datetime) -> PlantMethodFacts | None:
+    return (
+        PlantMethodFacts.objects.filter(plant=plant, recorded_at__lte=as_of)
+        .order_by("-revision")
+        .first()
+    )
 
 
 def _slot_on(day: date) -> Slot:
@@ -89,7 +94,9 @@ def _period(
         return None
 
     zone = ZoneInfo(region.timezone)
-    first = max(SINGLE_RUNS_FROM.date() + 2 * DAY, history_start(facts, capacity) + 60 * DAY)
+    first = max(
+        SINGLE_RUNS_FROM.date() + 2 * DAY, history_start(facts.history_from, capacity) + 60 * DAY
+    )
     first_job = (
         MethodSlotJob.objects.filter(plant=plant)
         .order_by("slot_at")
@@ -126,14 +133,23 @@ def computable_period(plant: Plant, now: datetime) -> Period | None:
     return selection.period if selection is not None else None
 
 
+def stored_period(plant: Plant, now: datetime) -> Period | None:
+    # Saved days stay readable after a move; only a new calculation needs facts of the cell.
+    inputs = _latest_inputs(plant, now)
+    return _period(plant, now, *inputs) if inputs is not None else None
+
+
 def requested_slots(
     plant: Plant,
     first: date,
     last: date,
     times: tuple[str, ...] | None,
     now: datetime,
+    *,
+    stored: bool = False,
 ) -> tuple[Slot, ...]:
-    return _requested_slots(computable_period(plant, now), first, last, times)
+    period = stored_period(plant, now) if stored else computable_period(plant, now)
+    return _requested_slots(period, first, last, times)
 
 
 def _requested_slots(
@@ -341,13 +357,21 @@ def selection_plant(region_id: int) -> Plant | None:
     )
 
 
-def read_selection(plant: Plant | None, now: datetime) -> Selection | None:
-    if plant is None or (facts := latest_facts(plant)) is None:
-        return None
+def _latest_inputs(plant: Plant, now: datetime) -> tuple[PlantMethodFacts, PlantCapacity] | None:
     capacity = latest_capacity(plant.pk, as_of=now)
-    if capacity is None:
+    facts = latest_facts(plant, now)
+    return (facts, capacity) if capacity is not None and facts is not None else None
+
+
+def read_selection(plant: Plant | None, now: datetime) -> Selection | None:
+    if plant is None or (inputs := _latest_inputs(plant, now)) is None:
         return None
-    return Selection(plant, facts, capacity, _period(plant, now, facts, capacity))
+    facts, capacity = inputs
+    region = plant.region
+    in_cell = recorded_in_cell(facts, region.latitude, region.longitude)
+    return Selection(
+        plant, facts, capacity, _period(plant, now, facts, capacity) if in_cell else None
+    )
 
 
 @dataclass(frozen=True)

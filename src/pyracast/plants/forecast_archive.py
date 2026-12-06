@@ -106,6 +106,7 @@ def _prepare_for_configuration(
     prepared = []
     for offset in range(3):
         day = first + timedelta(days=offset)
+        # A zone change can put the collection day before the earliest row.
         if in_force(rows, day) is None:
             continue
         start, end = local_day_bounds(day, configuration.timezone)

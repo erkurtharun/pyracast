@@ -1,3 +1,4 @@
+import sys
 from contextlib import suppress
 from datetime import date
 from itertools import pairwise
@@ -38,6 +39,10 @@ def _valid(periods: list[Period], today: date) -> bool:
     )
 
 
+def _pair(export: object, dc: object) -> str:
+    return f"{export} MW / {dc} MWp"
+
+
 def preflight(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
     plant_model = cast("Any", apps.get_model("plants", "Plant"))
     configuration_model = apps.get_model("plants", "PlantConfiguration")
@@ -45,6 +50,7 @@ def preflight(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
     alias = schema_editor.connection.alias
     now = timezone.now()
     errors: list[str] = []
+    differing: list[str] = []
     for plant in (
         plant_model.objects.using(alias)
         .select_related("region", "current_configuration", "submission")
@@ -64,20 +70,25 @@ def preflight(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
         if configured and latest is None:
             rules.append("a configuration requires recorded facts")
         submission = getattr(plant, "submission", None)
+        current = next((row[1:] for row in reversed(periods) if row[0] <= today), None)
         if configured and latest is not None:
-            current = next((row[1:] for row in reversed(periods) if row[0] <= today), None)
             configuration = plant.current_configuration
-            if configuration is None or current != (
-                configuration.export_limit_mw,
-                configuration.dc_capacity_mw,
-            ):
-                rules.append("current configuration does not match the capacity in force")
-            if (
-                submission is not None
-                and submission.base_configuration_id == plant.current_configuration_id
-                and current != (submission.export_limit_mw, submission.dc_capacity_mw)
-            ):
-                rules.append("a submission awaiting approval declares other capacity values")
+            declared = (configuration.export_limit_mw, configuration.dc_capacity_mw)
+            # Owner's decision of 5 December 2026: the dated list is the truth at the cutover; a
+            # configuration pair that differs is reported and enters no capacity row.
+            if current is not None and current != declared:
+                differing.append(
+                    f"plants: plant {plant.pk}: configuration {_pair(*declared)}, "
+                    f"capacity in force {_pair(*current)}"
+                )
+        # Also before a first approval: a recorded list is copied and the submission's pair dropped.
+        if (
+            latest is not None
+            and submission is not None
+            and submission.base_configuration_id == plant.current_configuration_id
+            and current != (submission.export_limit_mw, submission.dc_capacity_mw)
+        ):
+            rules.append("a submission awaiting approval declares other capacity values")
         if not configured and (
             submission is None
             or submission.export_limit_mw is None
@@ -88,6 +99,8 @@ def preflight(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
             errors.append(f"Plant {plant.pk}: {', '.join(rules)}")
     if errors:
         raise RuntimeError("Capacity cutover refused:\n" + "\n".join(errors))
+    for line in differing:
+        sys.stdout.write(f"\n  {line}\n")
 
 
 def copy_capacity(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:

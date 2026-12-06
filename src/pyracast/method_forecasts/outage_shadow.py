@@ -26,7 +26,7 @@ from pyracast.incidents.candidates import Interval, pending_intervals_as_of
 from pyracast.incidents.detection_state import OutageReferenceDecision
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import EpiasConnectionRevision
-from pyracast.plants.capacity import history_start, in_force
+from pyracast.plants.capacity import covering, history_start
 from pyracast.plants.compared_hours import compared_hours, finite_mean
 from pyracast.plants.method_outlook import retrospective_value
 from pyracast.plants.models import (
@@ -122,9 +122,7 @@ def _prediction(row: MethodIssue, inputs: MethodInput) -> DayForecast:
 
 def _hourly(day: DayForecast, inputs: MethodInput) -> list[dict[str, Any]]:
     start, end = local_day_bounds(day.day, inputs.plant.timezone)
-    capacity = in_force(inputs.plant.facts_by_date, day.day)
-    if capacity is None:
-        raise ValueError("An issued day requires capacity.")
+    capacity = covering(inputs.plant.facts_by_date, day.day)
     result = forecast(
         tuple(PowerInterval(hour.start, hour.start + HOUR, hour.power_mw) for hour in day.hours),
         start=start,
@@ -228,7 +226,7 @@ def _evaluate_issue(row: ScopedMethodIssue, now: datetime) -> Trial:
         _, target_end = local_day_bounds(row.target_date, zone)
         if target_end > now:
             return replace(report, status="target_not_complete")
-        first, _ = local_day_bounds(history_start(row.facts, row.capacity), zone)
+        first, _ = local_day_bounds(history_start(row.facts.history_from, row.capacity), zone)
         support = pending_intervals_as_of(
             row.plant_id,
             known_by=row.reference_at - timedelta(microseconds=1),

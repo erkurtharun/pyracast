@@ -37,13 +37,10 @@ class FiniteFloat(serializers.FloatField):
     default_error_messages: ClassVar[dict[str, StrOrPromise]] = {
         "required": ENTER_A_VALUE,
         "above": gettext_lazy("Enter a number greater than %(limit)s."),
-        "below": gettext_lazy("Enter a number less than %(limit)s."),
     }
 
-    def __init__(
-        self, *, above: float | None = None, below: float | None = None, **kwargs: Any
-    ) -> None:
-        self.above, self.below = above, below
+    def __init__(self, *, above: float | None = None, **kwargs: Any) -> None:
+        self.above = above
         super().__init__(**kwargs)
 
     def to_internal_value(self, data: Any) -> float:
@@ -52,8 +49,6 @@ class FiniteFloat(serializers.FloatField):
         value = super().to_internal_value(data)
         if self.above is not None and value <= self.above:
             raise serializers.ValidationError(self.error_messages["above"] % {"limit": self.above})
-        if self.below is not None and value >= self.below:
-            raise serializers.ValidationError(self.error_messages["below"] % {"limit": self.below})
         return value
 
 

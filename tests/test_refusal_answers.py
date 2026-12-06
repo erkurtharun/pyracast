@@ -239,7 +239,10 @@ def test_a_calibration_of_earlier_technical_details_asks_for_a_new_calibration(
         system.region.pk,
         plant.pk,
         PlantParameters(
-            production_start=declared_start(plant), mounting_type="fixed", name="Changed"
+            production_start=declared_start(plant),
+            mounting_type="fixed",
+            name="Changed",
+            inverter_capacity_mw=140,
         ),
     )
 

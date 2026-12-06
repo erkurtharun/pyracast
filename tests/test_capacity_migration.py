@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, cast
 
@@ -240,11 +241,140 @@ def test_upgrade_copies_each_dated_list_and_links_existing_issues_and_declaratio
         reset_to_leaf()
 
 
+EARLIER = {"first_day": "2025-06-02", "export_limit_mw": 40.5, "dc_capacity_mw": 52.25}
+IN_FORCE = {"first_day": "2026-04-14", "export_limit_mw": 45.5, "dc_capacity_mw": 58.75}
+
+
 @pytest.mark.parametrize(
-    "violation", ["no facts", "different pair", "no limit", "equal rows", "pending pair"]
+    ("export", "panels", "reported"),
+    [
+        pytest.param(44.5, 57.25, True, id="both-fields"),
+        pytest.param(None, 57.25, True, id="no-limit"),
+        pytest.param(45.5, 58.75, False, id="equal"),
+    ],
+)
+def test_upgrade_keeps_the_dated_list_and_reports_a_configuration_that_differs(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    export: float | None,
+    panels: float,
+    reported: bool,
+) -> None:
+    apps = migrate_schema(PREVIOUS)
+    try:
+        system, plant = configured_plant(apps)
+        historical(apps, "plants", "PlantConfiguration").filter(
+            pk=plant.current_configuration_id
+        ).update(export_limit_mw=export, dc_capacity_mw=panels)
+        revisions = [
+            facts_revision(apps, system, plant.pk, 1, [EARLIER]),
+            facts_revision(apps, system, plant.pk, 2, [EARLIER, IN_FORCE]),
+        ]
+        slot = MORNING - timedelta(days=3)
+        issued = {
+            "payloads": {
+                "60": {
+                    "limit_mw": 45.5,
+                    "configuration": {"dc_capacity_mw": panels, "export_limit_mw": export},
+                }
+            },
+            "steps": [{"start": slot.isoformat(), "power_mw": 12.5}],
+            "outage_scenarios": {"60": {"status": "estimated"}},
+        }
+        issue = apps.get_model("plants", "MethodIssue")._default_manager.create(
+            plant_id=plant.pk,
+            configuration_id=plant.current_configuration_id,
+            facts_id=revisions[1].pk,
+            version="open-blend-v2",
+            slot_at=slot,
+            reference_at=slot,
+            target_date=date(2026, 12, 8),
+            cutoff_at=slot + timedelta(days=1),
+            issued_at=slot,
+            mode="paid",
+            status="issued",
+            **issued,
+        )
+        incident = apps.get_model("incidents", "PlantIncident")._default_manager.create(
+            plant_id=plant.pk,
+            declared_configuration_id=plant.current_configuration_id,
+            kind="panels",
+            title="Unavailable panels",
+            notes="",
+            starts_at=MORNING - timedelta(days=2),
+            available_dc_mw=20,
+            created_by_id=system.member.pk,
+            updated_by_id=system.member.pk,
+        )
+        monkeypatch.setattr(timezone, "now", lambda: MORNING)
+        capsys.readouterr()
+        migrate(TARGET)
+
+        report = (
+            f"plants: plant {plant.pk}: configuration {export} MW / {panels} MWp, "
+            f"capacity in force 45.5 MW / 58.75 MWp"
+        )
+        output = capsys.readouterr().out
+        assert output.count(f"plant {plant.pk}:") == (1 if reported else 0)
+        assert (report in output) is reported
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT capacity.revision, capacity.recorded_at, capacity.actor_id, capacity.origin,
+                       row.entry, row.first_day, row.export_limit_mw, row.dc_capacity_mw
+                  FROM plants_plantcapacity capacity
+                  JOIN plants_plantcapacityrow row ON row.capacity_id = capacity.id
+                 WHERE capacity.plant_id = %s
+                 ORDER BY capacity.revision, row.first_day
+                """,
+                [plant.pk],
+            )
+            assert cursor.fetchall() == [
+                (
+                    facts.revision,
+                    facts.recorded_at,
+                    facts.actor_id,
+                    "system",
+                    entry,
+                    date.fromisoformat(row["first_day"]),
+                    row["export_limit_mw"],
+                    row["dc_mw"],
+                )
+                for facts in revisions
+                for entry, row in enumerate(facts.facts, start=1)
+            ]
+            cursor.execute(
+                """
+                SELECT issue.payloads, issue.steps, issue.outage_scenarios, capacity.revision
+                  FROM plants_methodissue issue
+                  JOIN plants_plantcapacity capacity ON capacity.id = issue.capacity_id
+                 WHERE issue.id = %s
+                """,
+                [issue.pk],
+            )
+            *frozen, pinned = cursor.fetchone()
+            assert [json.loads(value) for value in frozen] == list(issued.values())
+            assert pinned == 2
+            cursor.execute(
+                "SELECT declared_dc_mw FROM incidents_plantincident WHERE id = %s", [incident.pk]
+            )
+            assert cursor.fetchone() == (panels,)
+    finally:
+        reset_to_leaf()
+
+
+@pytest.mark.parametrize(
+    ("violation", "rule"),
+    [
+        ("no facts", "a configuration requires recorded facts"),
+        ("no limit", "a submission requires both capacity values"),
+        ("equal rows", "latest dated capacity list is invalid"),
+        ("pending pair", "a submission awaiting approval declares other capacity values"),
+        ("first approval pair", "a submission awaiting approval declares other capacity values"),
+    ],
 )
 def test_upgrade_refuses_inconsistent_plant_data_without_changing_schema(
-    monkeypatch: pytest.MonkeyPatch, violation: str
+    monkeypatch: pytest.MonkeyPatch, violation: str, rule: str
 ) -> None:
     apps = migrate_schema(PREVIOUS)
     try:
@@ -264,11 +394,11 @@ def test_upgrade_refuses_inconsistent_plant_data_without_changing_schema(
             facts_revision(apps, system, plant.pk, 1, [first, SECOND])
         if violation == "no limit":
             plant_id = declare_pending(apps, system, export=None)
-        if violation == "different pair":
-            historical(apps, "plants", "PlantConfiguration").filter(
-                pk=plant.current_configuration_id
-            ).update(export_limit_mw=98)
-        rule = ""
+        if violation == "first approval pair":
+            with monkeypatch.context() as declared:
+                declared.setattr(timezone, "now", lambda: MORNING - timedelta(days=5))
+                plant_id = declare_pending(apps, system, export=40)
+            facts_revision(apps, system, plant_id, 1, [EARLIER])
         if violation == "pending pair":
             historical(apps, "plants", "PlantSubmission").create(
                 plant_id=plant_id,
@@ -278,9 +408,9 @@ def test_upgrade_refuses_inconsistent_plant_data_without_changing_schema(
                 dc_capacity_mw=131,
                 export_limit_mw=100,
             )
-            rule = ".*a submission awaiting approval declares other capacity values"
-        with pytest.raises(RuntimeError, match=rf"(?is)plant\s+{plant_id}\b{rule}"):
+        with pytest.raises(RuntimeError) as refusal:
             migrate(CAPACITY)
+        assert str(refusal.value) == f"Capacity cutover refused:\nPlant {plant_id}: {rule}"
         with connection.cursor() as cursor:
             assert "plants_plantcapacity" not in connection.introspection.table_names(cursor)
             assert {

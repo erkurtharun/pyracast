@@ -30,7 +30,7 @@ def test_report_uses_the_pinned_issue_and_outage_without_external_work(
     system, plant, delivery, facts = method_email
     selected = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50)
     monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=1))
-    outage = incident(system, plant, SLOT - timedelta(hours=2), None)
+    outage = incident(system, plant, SLOT - timedelta(hours=2), None, available_dc_mw=46)
     sources = (RequestAttempt, CollectionJob, ForecastSnapshot)
     counts = [model.objects.count() for model in sources]
 

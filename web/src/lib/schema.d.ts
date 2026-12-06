@@ -906,12 +906,6 @@ export interface components {
         BindingHealthEnum: "unknown" | "healthy" | "error";
         /** @enum {unknown} */
         BlankEnum: "";
-        CapacityConflictOutput: {
-            code: components["schemas"]["ErrorCode"];
-            message: string;
-            current: components["schemas"]["PlantOutput"];
-            entry: number;
-        };
         CapacityOperationInput: {
             operation: components["schemas"]["OperationEnum"];
             revision: number;
@@ -5040,7 +5034,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CapacityConflictOutput"];
+                    "application/json": components["schemas"]["PlantConflict"];
                 };
             };
             /** @description Send the request as JSON. */

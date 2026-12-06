@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 import pytest
 from django.conf import LazySettings
 from django.db import OperationalError, connection
+from django.db.models import F
 from django.utils import timezone
 
 from pyracast.connections.models import SiteBinding
@@ -21,6 +22,7 @@ from pyracast.plants.models import (
     PlantConfiguration,
     ProductionObservation,
 )
+from pyracast.regions.models import Region
 from pyracast.solar import daylight_window
 from pyracast.trash import trash_region
 from tests.support.concurrency import committed_elsewhere
@@ -235,7 +237,9 @@ def test_a_stored_issue_uses_first_daylight_at_the_site_in_force_at_delivery(
     )
 
 
-@pytest.mark.parametrize("reason", ["too_few_members", "unsupported_mounting", "method_error"])
+@pytest.mark.parametrize(
+    "reason", ["too_few_members", "unsupported_mounting", "method_error", "facts_incomplete"]
+)
 def test_refused_units_keep_the_reason_without_saving_an_issue(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings, reason: str
 ) -> None:
@@ -244,6 +248,8 @@ def test_refused_units_keep_the_reason_without_saving_an_issue(
     system, plant, facts = retrospective_plant(monkeypatch)
     recorded_access(monkeypatch, settings)
     request = start(system, facts)
+    if reason == "facts_incomplete":
+        Region.objects.filter(pk=system.region.pk).update(latitude=39.5, longitude=35.5)
     if reason == "unsupported_mounting":
         assert plant.current_configuration_id is not None
         PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
@@ -265,6 +271,38 @@ def test_refused_units_keep_the_reason_without_saving_an_issue(
         reason,
         "finished",
     )
+    assert not MethodIssue.objects.filter(plant=plant).exists()
+
+
+def test_a_move_approved_during_the_calculation_voids_its_result(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
+
+    system, plant, facts = retrospective_plant(monkeypatch)
+    recorded_access(monkeypatch, settings)
+    unit = start(system, facts).units.get()
+
+    def move_and_reapprove() -> None:
+        committed_elsewhere(
+            lambda: Region.objects.filter(pk=system.region.pk).update(
+                latitude=39.5,
+                longitude=35.5,
+                revision=F("revision") + 1,
+                approved_revision=F("revision") + 1,
+            )
+        )
+
+    fake_version(monkeypatch, before_return=move_and_reapprove)
+    deliver_retrospective_unit(unit.pk)
+    unit.refresh_from_db()
+    assert (unit.status, unit.outcome, unit.attempts, unit.available_at) == ("retry", "", 0, NOW)
+    assert (unit.lease_token, unit.lease_expires_at) == (None, None)
+    assert not MethodIssue.objects.filter(plant=plant).exists()
+
+    deliver_retrospective_unit(unit.pk)
+    unit.refresh_from_db()
+    assert (unit.status, unit.outcome, unit.reason) == ("done", "not_computed", "facts_incomplete")
     assert not MethodIssue.objects.filter(plant=plant).exists()
 
 

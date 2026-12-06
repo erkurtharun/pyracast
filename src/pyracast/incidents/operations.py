@@ -18,7 +18,7 @@ from pyracast.incidents.models import (
     IncidentRevision,
     PlantIncident,
 )
-from pyracast.plants.capacity import Row, capacity_rows, in_force, latest_capacity, local_day
+from pyracast.plants.capacity import Row, capacity_rows, current_capacity, in_force, local_day
 from pyracast.plants.incident_policy import incident_period
 from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.plants.preparation import incidents_changed
@@ -59,11 +59,8 @@ def lock_incident_plant(
     return plants.get(pk=plant_id, region_id=region_id)
 
 
-def capacity_at_start(configuration: PlantConfiguration, start: datetime) -> Row | None:
-    revision = latest_capacity(configuration.plant_id)
-    if revision is None:
-        return None
-    rows = capacity_rows(revision)
+def capacity_at_start(configuration: PlantConfiguration, start: datetime) -> Row:
+    rows = capacity_rows(current_capacity(configuration.plant_id))
     return in_force(rows, local_day(start, configuration.timezone)) or rows[0]
 
 
@@ -100,8 +97,6 @@ def _validate(values: dict[str, Any], configuration: PlantConfiguration, now: da
             ErrorCode.INVALID_REQUEST, _("Enter notes of at most 2,000 characters."), field="notes"
         )
     capacity = capacity_at_start(configuration, start)
-    if capacity is None:
-        raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
     for field, baseline in (
         ("available_dc_mw", capacity.dc_capacity_mw),
         ("available_inverter_mw", configuration.inverter_capacity_mw),

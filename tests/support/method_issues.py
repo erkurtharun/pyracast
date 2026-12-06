@@ -10,7 +10,7 @@ from django.contrib.auth.models import User
 from django.utils import timezone
 
 from pyracast.irradiance import local_day_bounds
-from pyracast.plants.capacity import Row, latest_capacity, record_capacity
+from pyracast.plants.capacity import Row, capacity_rows, latest_capacity, record_capacity
 from pyracast.plants.models import (
     CapacityOrigin,
     MountingType,
@@ -18,6 +18,7 @@ from pyracast.plants.models import (
     PlantCapacity,
     PlantConfiguration,
 )
+from pyracast.regions.models import Region
 from tests.support.domain import System, provider_key
 from tests.support.hosted_weather import recorded_history, refuse_socket
 from tests.support.plant_operations import make_plant
@@ -43,6 +44,19 @@ def capacity_of(plant: Plant) -> PlantCapacity:
     return capacity
 
 
+def capacity_at(plant: Plant, moment: datetime) -> PlantCapacity:
+    capacity = latest_capacity(plant.pk, as_of=moment)
+    assert capacity is not None
+    return capacity
+
+
+def rows_at(plant_id: int, moment: datetime) -> tuple[Row, ...]:
+    """The rows a reader selects for a forecast collected at `moment`."""
+    capacity = latest_capacity(plant_id, as_of=moment)
+    assert capacity is not None
+    return capacity_rows(capacity)
+
+
 def enrol_capacity(
     plant: Plant, actor: User, at: datetime, rows: tuple[Row, ...] = FACTS
 ) -> PlantCapacity:
@@ -55,6 +69,11 @@ def enrol_capacity(
         recorded_at=at,
         revision=1 if revision is None else revision.revision + 1,
     )
+
+
+def region_point(plant: Plant) -> tuple[float, float]:
+    """The plant's location as stored now; a cached region may predate a move."""
+    return Region.objects.values_list("latitude", "longitude").get(pk=plant.region_id)
 
 
 def neutral_plant(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
@@ -80,15 +99,17 @@ def enroll(
     monkeypatch: pytest.MonkeyPatch,
     *,
     at: datetime = SLOT - timedelta(days=4),
+    rows: tuple[Row, ...] = FACTS,
 ) -> PlantMethodFacts:
     from pyracast.plants.models import PlantMethodFacts
 
+    latitude, longitude = region_point(plant)
     with monkeypatch.context() as clock:
         clock.setattr(timezone, "now", lambda: at)
-        enrol_capacity(plant, system.admin, at)
+        enrol_capacity(plant, system.admin, at, rows)
         return PlantMethodFacts.objects.create(
-            latitude=plant.region.latitude,
-            longitude=plant.region.longitude,
+            latitude=latitude,
+            longitude=longitude,
             plant=plant,
             revision=1,
             altitude_m=1000,

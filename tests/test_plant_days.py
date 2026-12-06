@@ -413,7 +413,8 @@ def test_a_plant_without_a_configuration_answers_each_day_as_its_reads(
 
 @pytest.mark.parametrize(
     ("caps", "status"),
-    [({}, "estimated"), ({"available_dc_mw": None}, "unknown_impact")],
+    # 40 of 92 MWp scales the 120 MW issue below its 76 MW export cap.
+    [({"available_dc_mw": 40}, "estimated"), ({"available_dc_mw": None}, "unknown_impact")],
     ids=["estimated", "unknown-impact"],
 )
 def test_an_outage_day_carries_its_affected_figures(

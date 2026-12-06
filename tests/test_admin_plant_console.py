@@ -8,14 +8,17 @@ from typing import Any
 
 import pytest
 from django.apps import apps
+from django.contrib.auth.models import User
 from django.db.models import QuerySet
+from django.http import Http404
 from django.test import Client
 from django.utils import timezone
 
 from pyracast.accounts.models import Tenant
 from pyracast.forecasts.validation import validate_binding
+from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.plants.approval import approve_region, decide_review
-from pyracast.plants.capacity import Add, Row, Values, save_capacity
+from pyracast.plants.capacity import Add, Row, Values
 from pyracast.plants.models import (
     Plant,
     PlantCapacityRow,
@@ -35,6 +38,7 @@ from pyracast.regions.models import (
 )
 from pyracast.regions.operations import request_location_change
 from tests.support.api import verified_admin
+from tests.support.concurrency import behind_open_transaction, committed_elsewhere
 from tests.support.domain import NOW, FakeAdapter, System, make_system, plant_today
 from tests.support.ob4 import SiteFree, site_free_approval
 from tests.support.ob4 import site_free as site_free
@@ -486,6 +490,42 @@ def test_adding_a_plant_lands_on_its_page_and_confirms_creation() -> None:
     assert ">Plant Console solar created.</p>" in html
     assert f'href="/admin/plants/{region.pk}/details/"' in html
     assert f'href="/admin/workspaces/{tenant.pk}/"' in html
+
+
+def test_adding_a_plant_waits_for_a_demotion_and_is_refused() -> None:
+    tenant = Tenant.objects.create(name="Console customer")
+    client, operator = verified_admin()
+    url = f"/admin/workspaces/{tenant.pk}/plants/new/"
+    audit_records = AuditEvent.objects.count()
+
+    def demote() -> None:
+        User.objects.filter(pk=operator.pk).update(is_superuser=False)
+
+    _, response = behind_open_transaction(demote, lambda: client.post(url, site_values()))
+
+    assert response.status_code == 403, response.content
+    assert not Region.objects.filter(tenant=tenant).exists()
+    assert not Plant.objects.filter(region__tenant=tenant).exists()
+    assert AuditEvent.objects.count() == audit_records
+
+
+def test_adding_a_plant_to_a_workspace_removed_meanwhile_answers_not_found(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.plants.sites import submit_site
+
+    tenant = Tenant.objects.create(name="Console customer")
+    client, _ = verified_admin()
+
+    def removed_first(*args: Any, **kwargs: Any) -> Region:
+        committed_elsewhere(lambda: Tenant.objects.filter(pk=tenant.pk).delete())
+        return submit_site(*args, **kwargs)
+
+    monkeypatch.setattr("pyracast.platform_admin.plants.submit_site", removed_first)
+    response = client.post(f"/admin/workspaces/{tenant.pk}/plants/new/", site_values())
+
+    assert response.status_code == 404, response.content
+    assert not Region.objects.exists()
 
 
 @pytest.mark.parametrize(
@@ -940,5 +980,26 @@ def test_a_details_page_opened_before_an_approval_cannot_save_onto_the_console_p
     refused = client.post(f"/admin/plants/{system.region.pk}/details/", opened)
 
     assert refused.status_code == 404
+    configuration = PlantConfiguration.objects.get(plant=plant)
+    assert (configuration.revision, configuration.inverter_capacity_mw) == (1, None)
+
+
+def test_a_details_save_that_finds_the_plant_approved_under_its_lock_answers_not_found() -> None:
+    system = make_system()
+    plant = create_plant(
+        system.member,
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
+        Values(100, 130),
+    )
+    client, operator = verified_admin()
+    form = PlantDetailsForm(details(client, system.region, inverter_capacity_mw="140"))
+    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
+    approve_region(system.admin, system.region.pk, system.binding.pk, NOW)
+
+    with pytest.raises(Http404):
+        save_plant_details(operator, system.region.pk, form)
+
     configuration = PlantConfiguration.objects.get(plant=plant)
     assert (configuration.revision, configuration.inverter_capacity_mw) == (1, None)

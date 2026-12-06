@@ -1810,9 +1810,6 @@ msgstr "Yeniden giriş yapın."
 msgid "Enter a number greater than %(limit)s."
 msgstr "%(limit)s değerinden büyük bir sayı girin."
 
-msgid "Enter a number less than %(limit)s."
-msgstr "%(limit)s değerinden küçük bir sayı girin."
-
 msgid "Provider account created"
 msgstr "Sağlayıcı hesabı oluşturuldu"
 
