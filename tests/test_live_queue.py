@@ -1,7 +1,7 @@
 import os
 import time
 import uuid
-from datetime import timedelta
+from datetime import date, timedelta
 from threading import Thread
 from types import SimpleNamespace
 
@@ -135,6 +135,9 @@ def test_rabbitmq_delivers_both_outage_jobs_and_redelivery_is_safe(
         source=OutageReferenceSource.SOLCAST,
         evidence={},
     )
+    scan = OutageDetectionScan.objects.create(
+        plant=plant, configuration_id=plant.current_configuration_id, next_scan_at=NOW
+    )
     sample = OutageShadowSample.objects.create(
         plant=plant, target_date=NOW.date() - timedelta(days=2), next_attempt_at=NOW
     )
@@ -155,7 +158,6 @@ def test_rabbitmq_delivers_both_outage_jobs_and_redelivery_is_safe(
     worker.start()
     try:
         assert dispatch_outage_detection(detector, now=NOW) == 1
-        scan = OutageDetectionScan.objects.get(plant=plant)
         assert dispatch_outage_shadow(shadow, now=NOW) == 1
         detector.send(scan.pk)
         shadow.send(sample.pk)
@@ -172,7 +174,8 @@ def test_rabbitmq_delivers_both_outage_jobs_and_redelivery_is_safe(
     sample.refresh_from_db()
     assert scan.evaluated_at == NOW
     assert scan.claimed_until is None
-    assert scan.data_status == DetectionDataStatus.MISSING_PRODUCTION
+    assert scan.processed_through == date(2025, 10, 23) + timedelta(days=10)
+    assert scan.data_status == DetectionDataStatus.PENDING
     assert not OutageCandidate.objects.filter(plant=plant).exists()
     assert sample.evaluated_at == NOW
     assert sample.attempts == 1

@@ -99,7 +99,6 @@ def _new_pairs(now: datetime) -> list[tuple[int, date]]:
     pending = with_evidence_meter(
         OutageCandidateEvidence.objects.filter(
             pk=Subquery(latest_evidence),
-            shadow_eligible=True,
             candidate__plant_id=OuterRef("plant_id"),
             candidate__tracked_from__lt=OuterRef("reference_at"),
             candidate__evidence__configuration_id=Func(
@@ -110,6 +109,10 @@ def _new_pairs(now: datetime) -> list[tuple[int, date]]:
         .filter(
             Q(candidate__reviewed_at__isnull=True)
             | Q(candidate__reviewed_at__gte=OuterRef("reference_at"))
+        )
+        .filter(
+            Q(candidate__retired_at__isnull=True)
+            | Q(candidate__retired_at__gte=OuterRef("reference_at"))
         )
         .filter(
             Q(

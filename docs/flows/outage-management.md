@@ -30,11 +30,10 @@ Satellite timestamps mark the end of the preceding hour.
 A scope without a reference decision reports `reference_unverified`. A gap in the selected
 reference reports `missing_reference` when meter evidence is available. It leaves those hours
 unassessed, including dates before the selected reference's archive. A decision for a different
-source schedules a bounded rescan and invalidates any
-outstanding lease. Historic candidates retain the earlier source in their stored evidence.
-Previously reviewed candidates keep their decisions. Earlier-source pending candidates are flagged
-for review and excluded from new shadow comparisons. Same-source verification keeps its cursor
-and fitted reference when the measurement scope still matches.
+source restarts the scan at its history limit, retires every pending candidate of the current
+meter and invalidates any outstanding lease. Reviewed candidates keep their decisions and the
+earlier source in their stored evidence. Same-source verification keeps its cursor and fitted
+reference when the measurement scope still matches.
 
 Use `pyracast select_outage_reference --plant-id ID --configuration-id ID --benchmark FILE`, with
 `--meter-identity-id ID` for a verified EPİAŞ measurement identity. This privileged command records
@@ -101,24 +100,31 @@ Reviewers can use inverter telemetry, work orders, snow observations and grid re
 establish the cause and dates.
 
 After a targeted correction to older meter or reference data, a platform administrator can queue
-one approved plant again with `pyracast rescan_outages --username USER --plant-id ID --from-day YYYY-MM-DD`.
-Use a completed local day in the most recent 400 days and within the applicable installation and
-technical-details history. The worker can start earlier in that range to reconstruct the frozen
-reference or the start of an open event. A running delivery loses its publication claim. It may
-finish reading, but the new scan owns publication.
+one approved plant again with
+`pyracast rescan_outages --username USER --plant-id ID --reason TEXT`. The rescan is recorded as a
+plant event with the operator, the first day and the reason. The operator's platform role is
+checked again on the locked account row before the plant is locked. It is refused when the plant
+has no completed day to check. A running delivery loses its publication claim. It may finish reading, but
+the new scan owns publication.
 
-Reviewed outage records and decisions are kept. Pending candidates in scope carry a recheck notice
-and are omitted from newly evaluated shadow masks until reproduced. Earlier comparison versions
-retain what was known at the time. If corrected data do not reproduce a candidate, its prior bounds
-remain visible for human review. Rescans use the same bounded background batches as the initial
-scan.
+Every restart (a rescan, a capacity correction in processed history or a decision for another
+reference source) replays from the history limit with nothing kept, so the result equals a fresh
+scan over the same data. Every pending candidate of the current technical details and meter is
+retired: it leaves the Outages tab and is never matched again; candidates of an earlier meter stay
+listed. A reproduced finding is a new candidate. Reviewed candidates and recorded outages stay;
+their tracking returns to the reviewed evidence. Earlier comparison versions keep what was known
+before the restart. Until the replay reaches yesterday the list says past days are being checked,
+fills again day by day and takes no decision. A weather read that fails for a passing reason is
+retried after the recheck interval, never passed over. Restarts use the same bounded background
+batches as the initial scan.
 
 ## Scheduled forecast comparison
 
 The dispatcher's outage phase reserves an evaluation for recent completed dates with a paid,
 issued day-ahead forecast and pending candidate evidence published before its forecast reference
 time. Both admission and replay use the forecast's technical details, the meter attached at that
-time and the reference source selected by then. Earlier evidence can still qualify before a source
+time and the reference source selected by then. A retired candidate counts only for forecasts
+whose reference time is not after its retirement. Earlier evidence can still qualify before a source
 decision is recorded if its meter scope is known. It considers delivery dates two through eight
 UTC calendar days back and stores one evaluation per plant and date. Reservation and execution
 leases live in PostgreSQL on the

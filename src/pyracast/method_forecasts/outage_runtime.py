@@ -13,7 +13,7 @@ from django.db.models import F, Q, QuerySet
 from django.utils import timezone
 from dramatiq import Actor
 
-from pyracast.accounts.authorization import require_platform_admin
+from pyracast.accounts.authorization import Platform, require_platform_admin
 from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.background.failures import log_failure, queue_full
 from pyracast.incidents.candidates import sync_signals
@@ -25,7 +25,7 @@ from pyracast.incidents.detection_state import (
     current_outage_meter_revisions,
 )
 from pyracast.incidents.models import OutageCandidate, OutageCandidateKind, OutageReviewStatus
-from pyracast.incidents.rescan import flag_signals_for_rescan
+from pyracast.incidents.rescan import retire_scan_results
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.outage_reference_benchmark import ReferenceBenchmark, scope_digest
 from pyracast.method_forecasts.outage_sources import (
@@ -52,9 +52,10 @@ from pyracast.plants.capacity import (
     in_force,
     latest_capacity,
 )
+from pyracast.plants.events import record_plant_event
 from pyracast.plants.forecasting import power_limit
 from pyracast.plants.measurements import select_measurements
-from pyracast.plants.models import Plant, PlantConfiguration, active_plant
+from pyracast.plants.models import Plant, PlantConfiguration, PlantEventAction, active_plant
 from pyracast.plants.outage_signals import (
     DetectionCheckpoint,
     DetectionHour,
@@ -86,7 +87,6 @@ class StoredCheckpoint(TypedDict):
     meter_identity: int | None
     generation: NotRequired[str | None]
     requested_by_id: NotRequired[int | None]
-    recheck_until: NotRequired[str | None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,7 +98,6 @@ class ScanClaim:
     lease_end: datetime
     generation: str | None
     requested_by_id: int | None
-    recheck_until: date | None
     start_day: date
     end_day: date
     today: date
@@ -275,25 +274,8 @@ def record_outage_reference(
         or state["reference_source"] != source
         or (current is None and meter_starts_at is not None)
     ):
-        zone_name = configuration.timezone
-        zone = ZoneInfo(zone_name)
-        today = now.astimezone(zone).date()
-        rewind = _historical_limit(configuration, today, meter_starts_at)
-        flag_signals_for_rescan(
-            plant_id,
-            configuration_id=configuration_id,
-            from_at=local_day_bounds(rewind, zone_name)[0],
-            requested_at=now,
-            other_than=source,
-        )
-        state = {**initial_checkpoint(), "reference_source": source}
-        scan.configuration = configuration
-        scan.processed_through = rewind - DAY if rewind <= today else None
-        scan.last_usable_at = None
-        scan.evaluated_at = None
-        scan.checkpoint = StoredCheckpoint(
-            detector=state, meter_identity=identity, recheck_until=(today - DAY).isoformat()
-        )
+        _restart_scan(scan, configuration, now, actor_id=None)
+        return decision
     scan.checkpoint = {**scan.checkpoint, "generation": uuid4().hex}
     scan.next_scan_at = now
     scan.claimed_until = None
@@ -302,23 +284,33 @@ def record_outage_reference(
     return decision
 
 
+def _history_start(configuration: PlantConfiguration, now: datetime) -> tuple[date, date]:
+    today = now.astimezone(ZoneInfo(configuration.timezone)).date()
+    return _historical_limit(configuration, today, _meter_identity(configuration)[1]), today
+
+
 @transaction.atomic
-def request_outage_rescan(actor: User, plant_id: int, *, from_day: date, now: datetime) -> date:
+def request_outage_rescan(access: Platform, plant_id: int, *, reason: str, now: datetime) -> date:
+    actor = User.objects.select_for_update(no_key=True).get(pk=access.user.pk)
     require_platform_admin(actor)
+    if not reason.strip():
+        raise ValidationError("A reason is required.")
     plant = _eligible_plants().select_for_update(of=("self",)).get(pk=plant_id)
     configuration = cast(PlantConfiguration, plant.current_configuration)
-    zone = ZoneInfo(configuration.timezone)
-    today = now.astimezone(zone).date()
-    identity, meter_starts_at = _meter_identity(configuration)
-    earliest = _historical_limit(configuration, today, meter_starts_at)
-    if not earliest <= from_day < today:
-        raise ValidationError(f"Choose a completed local day from {earliest} up to {today - DAY}.")
+    first, today = _history_start(configuration, now)
+    if first >= today:
+        raise ValidationError("No completed day to check for this plant.")
     scan, _ = OutageDetectionScan.objects.select_for_update().get_or_create(
         plant=plant, defaults={"configuration": configuration, "next_scan_at": now}
     )
-    return _rewind_scan(
-        scan, configuration, identity, earliest, from_day, today - DAY, now, actor.pk
+    _restart_scan(scan, configuration, now, actor_id=actor.pk)
+    record_plant_event(
+        PlantEventAction.OUTAGE_HISTORY_RECHECKED,
+        plant_id=plant.pk,
+        actor=actor,
+        details={"first_day": first.isoformat(), "reason": reason.strip()},
     )
+    return first
 
 
 def recheck_capacity_history(plant: Plant, first_day: date, now: datetime) -> None:
@@ -332,97 +324,42 @@ def recheck_capacity_history(plant: Plant, first_day: date, now: datetime) -> No
         or first_day > scan.processed_through
     ):
         return
-    today = now.astimezone(ZoneInfo(configuration.timezone)).date()
-    earliest = _historical_limit(configuration, today, _meter_identity(configuration)[1])
-    flag_signals_for_rescan(
-        plant.pk,
-        configuration_id=configuration.pk,
-        from_at=local_day_bounds(first_day, configuration.timezone)[0],
-        requested_at=now,
-        replaces_support=True,
-    )
-    checkpoint = cast(StoredCheckpoint, scan.checkpoint)
-    detector = checkpoint.get("detector", initial_checkpoint())
-    fresh: DetectionCheckpoint = {
-        **initial_checkpoint(),
-        "reference_source": detector["reference_source"],
-    }
-    if scan.processed_through < earliest and detector == fresh:
-        return
-    through = scan.processed_through
-    if (previous_end := checkpoint.get("recheck_until")) is not None:
-        through = max(through, date.fromisoformat(previous_end))
-    # Any kept window or factor could rest on a changed or uncovered day: rebuild like a fresh scan.
-    # The scan keeps its meter scope; a claim under another meter starts from scratch anyway.
-    _restart_scan(
-        scan, configuration, checkpoint.get("meter_identity"), fresh, earliest, through, now, None
-    )
-
-
-def _rewind_scan(
-    scan: OutageDetectionScan,
-    configuration: PlantConfiguration,
-    identity: int | None,
-    earliest: date,
-    from_day: date,
-    through: date,
-    now: datetime,
-    actor_id: int | None,
-) -> date:
-    zone = ZoneInfo(configuration.timezone)
-    previous = cast(StoredCheckpoint, scan.checkpoint)
-    state = initial_checkpoint()
-    rewind = from_day
-    if scan.configuration_id == configuration.pk and previous.get("meter_identity") == identity:
-        prior = previous.get("detector", initial_checkpoint())
-        state["reference_source"] = prior["reference_source"]
-        active = prior["active"]
-        if active is not None:
-            rewind = max(
-                earliest,
-                min(rewind, datetime.fromisoformat(active["start"]).astimezone(zone).date()),
-            )
-        baseline = prior["baseline"]
-        if baseline is not None:
-            if date.fromisoformat(baseline["windows"][-1]["day"]) < rewind:
-                state["baseline"] = baseline
-                state["healthy_through"] = baseline["windows"][-1]["ends"]
-            else:
-                rewind = max(
-                    earliest, min(rewind, date.fromisoformat(baseline["windows"][0]["day"]))
-                )
-    flag_signals_for_rescan(
-        scan.plant_id,
-        configuration_id=configuration.pk,
-        from_at=local_day_bounds(rewind, configuration.timezone)[0],
-        requested_at=now,
-    )
-    _restart_scan(scan, configuration, identity, state, rewind, through, now, actor_id)
-    return rewind
+    _restart_scan(scan, configuration, now, actor_id=None)
 
 
 def _restart_scan(
     scan: OutageDetectionScan,
     configuration: PlantConfiguration,
-    identity: int | None,
-    state: DetectionCheckpoint,
-    first_day: date,
-    through: date,
     now: datetime,
+    *,
     actor_id: int | None,
 ) -> None:
+    """Leave the scan as a fresh one would start: nothing it found or learned before is kept."""
+    identity = _meter_identity(configuration)[0]
+    first, today = _history_start(configuration, now)
+    # Read after the plant lock: a publication committed while the caller waited precedes it.
+    retire_scan_results(
+        scan.plant_id,
+        configuration_id=configuration.pk,
+        meter_identity_id=identity,
+        retired_at=timezone.now(),
+    )
+    decision = _decision(configuration.pk, identity)
     scan.configuration = configuration
-    scan.next_scan_at = now
-    scan.claimed_until = None
-    scan.processed_through = first_day - DAY
+    scan.processed_through = first - DAY if first <= today else None
     scan.last_usable_at = None
+    scan.evaluated_at = None
     scan.data_status = DetectionDataStatus.PENDING
+    scan.claimed_until = None
+    scan.next_scan_at = now
     scan.checkpoint = StoredCheckpoint(
-        detector=state,
+        detector={
+            **initial_checkpoint(),
+            "reference_source": None if decision is None else decision.source,
+        },
         meter_identity=identity,
         generation=uuid4().hex,
         requested_by_id=actor_id,
-        recheck_until=through.isoformat(),
     )
     scan.save()
 
@@ -471,7 +408,6 @@ def _claim(scan_id: int, now: datetime) -> ScanClaim | None:
         first = max(first, previous + DAY)
     last = min(today - DAY, first + (MAX_BATCH_DAYS - 1) * DAY)
     lease_end = now + LEASE
-    recheck_until = checkpoint.get("recheck_until")
     scan.claimed_until = lease_end
     scan.save(update_fields=("claimed_until",))
     return ScanClaim(
@@ -482,7 +418,6 @@ def _claim(scan_id: int, now: datetime) -> ScanClaim | None:
         lease_end,
         checkpoint.get("generation"),
         checkpoint.get("requested_by_id"),
-        date.fromisoformat(recheck_until) if recheck_until is not None else None,
         first,
         last,
         today,
@@ -508,6 +443,8 @@ def _satellite(claim: ScanClaim, start: datetime, end: datetime) -> SatelliteSer
             plant=claim.configuration.plant_id,
             code=error.code,
         )
+        if error.retryable:
+            raise
         return None
 
 
@@ -544,10 +481,7 @@ def _reference_model(claim: ScanClaim) -> str:
 
 
 def _attach_scope(
-    signal: OutageSignal,
-    claim: ScanClaim,
-    references: ReferenceHours,
-    authoritative: dict[str, list[list[str]]],
+    signal: OutageSignal, claim: ScanClaim, references: ReferenceHours
 ) -> OutageSignal:
     configuration = claim.configuration
     source = signal.evidence.get("reference_source")
@@ -558,8 +492,6 @@ def _attach_scope(
         "reference_model": _reference_model(claim),
         "meter_identity_revision_id": claim.measured_identity,
     }
-    if isinstance(source, str) and source in authoritative:
-        evidence["authoritative_intervals"] = authoritative[source]
     if source == SATELLITE_SOURCE and references.satellite is not None:
         satellite = references.satellite
         evidence["satellite_grid"] = [satellite.latitude, satellite.longitude]
@@ -568,22 +500,19 @@ def _attach_scope(
 
 def _open_short_stops(claim: ScanClaim) -> list[OutageSignal]:
     configuration = claim.configuration
-    # Only stops on days this scan has passed; one awaiting a recheck is rebuilt from its days.
-    rows = (
-        OutageCandidate.objects.filter(
-            plant_id=configuration.plant_id,
-            kind=OutageCandidateKind.SHORT_STOP,
-            review_status=OutageReviewStatus.PENDING,
-            ends_at__isnull=True,
-            observed_through__lte=local_day_bounds(claim.start_day, configuration.timezone)[0],
-            evidence__configuration_id=configuration.pk,
-            evidence__meter_identity_revision_id=claim.measured_identity,
-            evidence__reference_source=claim.reference_source,
-            evidence__reference_model=_reference_model(claim),
-        )
-        .exclude(evidence__has_key="recheck_requested_at")
-        .order_by("-observed_through", "-pk")[:MAX_BATCH_DAYS]
-    )
+    # Only stops on days this scan has passed.
+    rows = OutageCandidate.objects.filter(
+        plant_id=configuration.plant_id,
+        kind=OutageCandidateKind.SHORT_STOP,
+        review_status=OutageReviewStatus.PENDING,
+        retired_at__isnull=True,
+        ends_at__isnull=True,
+        observed_through__lte=local_day_bounds(claim.start_day, configuration.timezone)[0],
+        evidence__configuration_id=configuration.pk,
+        evidence__meter_identity_revision_id=claim.measured_identity,
+        evidence__reference_source=claim.reference_source,
+        evidence__reference_model=_reference_model(claim),
+    ).order_by("-observed_through", "-pk")[:MAX_BATCH_DAYS]
     return [
         OutageSignal(
             "short_stop",
@@ -599,15 +528,6 @@ def _open_short_stops(claim: ScanClaim) -> list[OutageSignal]:
         )
         for row in rows
     ]
-
-
-def _track_authoritative(intervals: list[list[str]], hours: list[DetectionHour]) -> None:
-    for hour in hours:
-        start, end = hour.starts_at.isoformat(), hour.ends_at.isoformat()
-        if intervals and intervals[-1][1] == start:
-            intervals[-1][1] = end
-        else:
-            intervals.append([start, end])
 
 
 def evaluate_claim(claim: ScanClaim, now: datetime) -> ScanResult:
@@ -639,7 +559,6 @@ def evaluate_claim(claim: ScanClaim, now: datetime) -> ScanResult:
     status = DetectionDataStatus.PENDING
     bounds: tuple[datetime, datetime] | None = None
     references = ReferenceHours({}, None)
-    authoritative: dict[str, list[list[str]]] = {}
     awaiting_recovery = _open_short_stops(claim)
     if claim.start_day <= claim.end_day:
         zone = configuration.timezone
@@ -647,7 +566,17 @@ def evaluate_claim(claim: ScanClaim, now: datetime) -> ScanResult:
         end = local_day_bounds(claim.end_day, zone)[1]
         measured = measured_hours(select_measurements(configuration, start, end, now)[0])
         if any(row.value_mwh is not None for row in measured.values()):
-            references = _collect(claim, source, start, end, now)
+            try:
+                references = _collect(claim, source, start, end, now)
+            except OpenMeteoError:
+                return ScanResult(
+                    [],
+                    claim.previous,
+                    claim.last_usable_at,
+                    claim.state,
+                    DetectionDataStatus.PENDING,
+                    None,
+                )
         for day in _day_iterator(claim.start_day, claim.end_day):
             capacity = covering(claim.capacity_rows, day)
             # Known once today's cap is: a missing cap depends on the configuration, not the row.
@@ -682,8 +611,6 @@ def evaluate_claim(claim: ScanClaim, now: datetime) -> ScanResult:
                 reference_source=source,
             )
             good = [hour for hour in hours if hour.reference and hour.valid_actual is not None]
-            if claim.recheck_until is not None and day <= claim.recheck_until:
-                _track_authoritative(authoritative.setdefault(source, []), good)
             if stops:
                 for pending in awaiting_recovery:
                     continuation = continue_stop(pending, stops[0], day)
@@ -730,7 +657,7 @@ def evaluate_claim(claim: ScanClaim, now: datetime) -> ScanResult:
     if active is not None:
         signals.append(active)
     return ScanResult(
-        [_attach_scope(signal, claim, references, authoritative) for signal in signals],
+        [_attach_scope(signal, claim, references) for signal in signals],
         processed,
         usable,
         state,
@@ -786,26 +713,21 @@ def _publish(claim: ScanClaim, result: ScanResult, now: datetime) -> None:
             evidence_start=start,
             evidence_end=end,
         )
+    behind = result.processed_through == claim.end_day and claim.end_day < claim.today - DAY
     scan.configuration = configuration
     scan.processed_through = result.processed_through
     scan.last_usable_at = result.last_usable_at
     scan.evaluated_at = now
-    if result.status != DetectionDataStatus.PENDING:
+    # Until the replay reaches yesterday the list keeps saying past days are being checked.
+    if result.status != DetectionDataStatus.PENDING and not behind:
         scan.data_status = result.status
     scan.checkpoint = StoredCheckpoint(
         detector=result.state,
         meter_identity=claim.measured_identity,
         generation=claim.generation,
         requested_by_id=claim.requested_by_id,
-        recheck_until=(
-            claim.recheck_until.isoformat()
-            if claim.recheck_until is not None
-            and (result.processed_through is None or result.processed_through < claim.recheck_until)
-            else None
-        ),
     )
     scan.claimed_until = None
-    behind = result.processed_through == claim.end_day and claim.end_day < claim.today - DAY
     scan.next_scan_at = now + (CATCHUP if behind else RECHECK)
     scan.save()
 

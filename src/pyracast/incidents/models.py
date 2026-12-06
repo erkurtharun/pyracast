@@ -162,6 +162,8 @@ class OutageCandidate(models.Model):
         settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name="+"
     )
     incident = models.ForeignKey(PlantIncident, null=True, on_delete=models.PROTECT)
+    # Retired by a scan restart; kept for the as-of history of shadow comparisons.
+    retired_at = models.DateTimeField(null=True)
 
     class Meta:
         indexes = (
@@ -231,6 +233,10 @@ class OutageCandidate(models.Model):
                     )
                 ),
             ),
+            models.CheckConstraint(
+                name="%(class)s_retired_chk",
+                condition=Q(retired_at__isnull=True) | Q(review_status=OutageReviewStatus.PENDING),
+            ),
         )
 
 
@@ -239,7 +245,6 @@ class OutageCandidateEvidence(models.Model):
     revision = models.PositiveIntegerField()
     recorded_at = models.DateTimeField(auto_now_add=True)
     support = models.JSONField()
-    shadow_eligible = models.BooleanField(default=True)
 
     class Meta:
         constraints = (

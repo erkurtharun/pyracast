@@ -2110,8 +2110,6 @@ export interface components {
             readonly compared_hours: number | null;
             /** Format: double */
             readonly expected_lower_mwh: number | null;
-            /** Format: date-time */
-            readonly recheck_requested_at: string | null;
             readonly incident_id: number | null;
             /** Format: date-time */
             readonly reviewed_at: string | null;
@@ -2542,6 +2540,7 @@ export interface components {
          *     * `calibration_automation_enabled` - Automatic calibration enabled
          *     * `calibration_automation_disabled` - Automatic calibration disabled
          *     * `calibration_automatic_skipped` - Automatic calibration skipped
+         *     * `outage_history_rechecked` - Outage history rechecked
          * @enum {string}
          */
         PlantEventActionEnum:
@@ -2561,7 +2560,8 @@ export interface components {
             | "calibration_reset"
             | "calibration_automation_enabled"
             | "calibration_automation_disabled"
-            | "calibration_automatic_skipped";
+            | "calibration_automatic_skipped"
+            | "outage_history_rechecked";
         PlantForecastOutput: {
             /** Format: date */
             date: string;
