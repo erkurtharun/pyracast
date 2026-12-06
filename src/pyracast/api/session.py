@@ -158,11 +158,13 @@ class SessionSupportEditingView(APIView):
         if visit is None:
             raise ForbiddenError(ErrorCode.SUPPORT_ENDED)
         match support.switch_editing(django_request, visit, editing):
+            case support.Switch.DONE:
+                return Response(session_output(request))
             case support.Switch.ENDED:
                 raise ForbiddenError(ErrorCode.SUPPORT_ENDED)
             case support.Switch.NO_PASSKEY:
                 raise ForbiddenError(ErrorCode.PASSKEY_REQUIRED)
-            case support.Switch.STALE_PROOF:
+            case _:
                 record_refusal(
                     SecurityEvent.AUTHORIZATION_DENIED,
                     request=django_request,
@@ -172,8 +174,6 @@ class SessionSupportEditingView(APIView):
                     tenant_id=visit.tenant_id,
                 )
                 return step_up_answer(django_request, Factor.MFA)
-            case support.Switch.DONE:
-                return Response(session_output(request))
 
 
 @extend_schema(auth=[])
