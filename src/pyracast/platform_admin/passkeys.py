@@ -109,7 +109,7 @@ def new(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
 
 
 def _refused_verification(request: HttpRequest, response: HttpResponse) -> HttpResponse:
-    record_passkey_failure(request, SecurityEvent.MFA_FAILED, user_id=request.user.pk)
+    record_passkey_failure(request, SecurityEvent.MFA_FAILED, user=cast(User, request.user))
     return response
 
 

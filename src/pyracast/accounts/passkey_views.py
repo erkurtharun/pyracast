@@ -1,4 +1,4 @@
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from allauth.account.internal.flows.password_reset_by_code import PasswordResetVerificationProcess
 from allauth.account.internal.flows.reauthentication import raise_if_reauthentication_required
@@ -13,6 +13,7 @@ from allauth.headless.mfa.response import (
     AddWebAuthnResponse,
     AuthenticatorResponse,
 )
+from allauth.mfa import signals as mfa_signals
 from allauth.mfa.models import Authenticator
 from allauth.mfa.webauthn.internal import auth, flows
 from django import forms
@@ -129,17 +130,34 @@ class ReauthenticatePasskeyInput(PasskeyInput, inputs.ReauthenticateWebAuthnInpu
     pass
 
 
+PasskeyFailure = Literal[SecurityEvent.MFA_FAILED, SecurityEvent.REAUTHENTICATION_FAILED]
+
+
 def record_passkey_failure(
-    request: HttpRequest, event: SecurityEvent, *, user_id: int | None
+    request: HttpRequest, event: PasskeyFailure, *, user: User | None
 ) -> None:
-    record_security_event(
-        event, request=request, user_id=user_id, authenticator_type=Authenticator.Type.WEBAUTHN
+    if event is SecurityEvent.REAUTHENTICATION_FAILED:
+        record_security_event(
+            SecurityEvent.REAUTHENTICATION_FAILED,
+            request=request,
+            user_id=None if user is None else user.pk,
+            method="mfa",
+            authenticator_type=Authenticator.Type.WEBAUTHN,
+        )
+        return
+    # `mfa_failed` is allauth's signalled event; the audit receiver writes its line.
+    mfa_signals.authentication_failed.send(
+        sender=Authenticator,
+        request=request,
+        user=user,
+        type=Authenticator.Type.WEBAUTHN,
+        reauthentication=False,
     )
 
 
 class PasskeyCeremony(APIView):
     answer_input: type[Input]
-    failure_event: SecurityEvent | None = None
+    failure_event: PasskeyFailure | None = None
 
     def get_input_class(self) -> type[Input] | None:
         return self.answer_input if self.request.method == "POST" else super().get_input_class()
@@ -173,8 +191,12 @@ class PasskeyCeremony(APIView):
     def audit_failure(self, request: HttpRequest) -> None:
         if self.failure_event is not None:
             stage = getattr(self, "stage", None)
-            user_id = request.user.pk if stage is None else stage.login.user.pk
-            record_passkey_failure(request, self.failure_event, user_id=user_id)
+            user = request.user if stage is None else stage.login.user
+            record_passkey_failure(
+                request,
+                self.failure_event,
+                user=cast(User, user) if user.is_authenticated else None,
+            )
 
 
 AUTOFILL_STATE = "pyracast.passkey_autofill"
