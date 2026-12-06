@@ -676,6 +676,11 @@ function disclosureOf(store: ReminderStore, found: People) {
         .digest("hex");
 }
 
+const memberSetOf = (found: People) =>
+    createHash("sha256")
+        .update(JSON.stringify(sorted(found.active)))
+        .digest("hex");
+
 const BASE_DELIVERY: Delivery = {
     id: 0,
     recipient_count: 1,
@@ -757,6 +762,7 @@ function reminderAnswer(
                   })),
               }
             : null,
+        member_set: administrator ? memberSetOf(found) : null,
         recipient_limit: limit,
         recipient_count: sent.length,
         workspace_member_count: found.members.length,
@@ -993,7 +999,11 @@ function refused(
         )
     )
         return invalid("address_roles");
-    if (submitted.expected_revision !== store.revision)
+    if (
+        submitted.expected_revision !== store.revision ||
+        (submitted.expected_member_set !== undefined &&
+            submitted.expected_member_set !== memberSetOf(read(persons)))
+    )
         return { status: 409, code: "reminder_schedule_changed" };
     if (repeated(recipients.map(identity)))
         return {
@@ -1301,9 +1311,6 @@ export async function reminderApi(page: Page, options: ReminderOptions = {}) {
             const keys = new Set(
                 [person.primary, ...verifiedOf(person)].map(identity),
             );
-            for (const row of store.rows)
-                if (row.ties.includes(membership))
-                    keys.add(identity(row.address));
             const held = new Set(persons.flatMap(verifiedOf).map(identity));
             const rows = store.rows.flatMap((row) => {
                 const key = identity(row.address);

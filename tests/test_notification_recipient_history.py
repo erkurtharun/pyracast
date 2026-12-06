@@ -55,7 +55,7 @@ def tied_elsewhere(system: System, address: str, membership_id: int) -> Reminder
     return evidence
 
 
-def test_another_schedule_tied_to_the_member_prunes_the_same_address_kept_as_external() -> None:
+def test_an_old_tie_elsewhere_goes_and_the_same_address_typed_untied_here_stays() -> None:
     system, _ = configured()
     first = group(system, ["OLD@example.com", "retained@example.com"])
     assert ties(first) == {}
@@ -67,8 +67,8 @@ def test_another_schedule_tied_to_the_member_prunes_the_same_address_kept_as_ext
     EmailAddress.objects.filter(user=user).delete()
     EmailAddress.objects.create(user=user, email=user.email, verified=True)
     remove_workspace_member(system.member, system.tenant.pk, user.pk)
-    assert schedule_addresses(first) == ["retained@example.com"]
-    assert effective_recipients(first) == ["retained@example.com"]
+    assert schedule_addresses(first) == ["OLD@example.com", "retained@example.com"]
+    assert effective_recipients(first) == ["OLD@example.com", "retained@example.com"]
     assert schedule_addresses(evidence) == []
     assert ties(evidence) == {}
 

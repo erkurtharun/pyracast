@@ -2705,7 +2705,7 @@ for (const [hidden, reviewing] of [
 
 for (const hidden of [false, true])
     for (const early of [true, false])
-        test(`a ${hidden ? "hidden" : "visible"} retry after an unacknowledged save is refused and shows the stored list when the member leaves ${early ? "before" : "after"} the read that follows`, async ({
+        test(`a ${hidden ? "hidden" : "visible"} retry after an unacknowledged save is refused, shows the stored list and saves it when the member leaves ${early ? "before" : "after"} the read that follows`, async ({
             page,
         }) => {
             const alice = "alice@example.test";
@@ -2754,6 +2754,71 @@ for (const hidden of [false, true])
             expect(
                 (await caller(page)("GET")).json.addresses.recipients,
             ).toEqual([]);
+            await expect(saveButton(page)).toBeEnabled();
+            let body: Record<string, unknown>;
+            if (hidden) {
+                const write = nextRequest(page, isWrite);
+                await saveButton(page).click();
+                body = (await write).postDataJSON();
+                await expect(line(page, SAVED_LINE)).toBeFocused();
+            } else {
+                ({ body } = await saveVisible(page));
+            }
+            expect(body.recipients).toEqual([]);
+            await expect(typedFields(page)).toHaveCount(1);
+            await expect(address(page, 1)).toHaveValue("");
+        });
+
+for (const hidden of [true, false])
+    for (const joins of [false, true])
+        test(`a ${hidden ? "hidden" : "visible"} draft opened before a member ${joins ? "joined" : "left"} is refused, shows the stored list and saves after the reload`, async ({
+            page,
+        }) => {
+            const alice = "alice@example.test";
+            const { depart, persons } = await reminderApi(page, {
+                recipients: [OUTSIDE],
+                members: [ADMIN, alice],
+                includeMembers: false,
+                hidden,
+            });
+            const opened = page.waitForResponse(
+                (response) => isPanelRead(response.request()) && response.ok(),
+            );
+            await openReminders(page);
+            const token = (await (await opened).json()).member_set;
+            expect(token).toMatch(DIGEST);
+            await page
+                .getByRole("button", { name: "Add address", exact: true })
+                .click();
+            await address(page, 2).fill(alice);
+            if (joins) persons.push({ membership: 3, primary: JOINER });
+            else depart(2);
+
+            const refused = nextRequest(page, hidden ? isWrite : isPreview);
+            await saveButton(page).click();
+            expect((await refused).postDataJSON()).toMatchObject({
+                recipients: [OUTSIDE, alice],
+                expected_member_set: token,
+            });
+            await expect(line(page, CHANGED)).toBeFocused();
+            await expect(typedFields(page)).toHaveCount(1);
+            await expect(address(page, 1)).toHaveValue(OUTSIDE);
+            expect(
+                (await caller(page)("GET")).json.addresses.recipients,
+            ).toEqual([OUTSIDE]);
+
+            let body: Record<string, unknown>;
+            if (hidden) {
+                const write = nextRequest(page, isWrite);
+                await saveButton(page).click();
+                body = (await write).postDataJSON();
+                await expect(line(page, SAVED_LINE)).toBeFocused();
+            } else {
+                ({ body } = await saveVisible(page));
+            }
+            expect(body.recipients).toEqual([OUTSIDE]);
+            expect(body.expected_member_set).toMatch(DIGEST);
+            expect(body.expected_member_set).not.toBe(token);
         });
 
 test("the forecast email history shows its columns, the data time of a stale late email without an age or late mark and the roles recorded for sent and uncertain emails to the administrator", async ({
