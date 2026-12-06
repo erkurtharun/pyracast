@@ -11,7 +11,6 @@ from django.urls import reverse
 from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.incidents.detection_state import (
     OutageDetectionScan,
-    OutageReferenceDecision,
     OutageReferenceSource,
 )
 from pyracast.incidents.evidence import select_incidents
@@ -55,6 +54,20 @@ from tests.support.api import verified_admin
 from tests.support.errors import raises_code
 from tests.support.invariants import stored_again
 from tests.support.method_issues import capacity_of, enrol_capacity, neutral_plant, rows_at
+from tests.support.outage_scan import (
+    HEALTHY,
+    J1_STOP_AT_END,
+    J1_WEAK_THEN_STOP,
+    STOP_AT_END,
+    STOP_AT_START,
+    STOP_THEN_RECOVERY,
+    fresh_scan,
+    listed,
+    new_scan,
+    outcome,
+    scan_days,
+    scan_through,
+)
 from tests.support.plant_capacity import (
     EARLIEST,
     FIRST,
@@ -268,7 +281,7 @@ def test_a_capacity_recheck_restarts_the_scan_at_the_history_limit_without_its_d
     scan.refresh_from_db()
     assert scan.processed_through == TODAY - timedelta(days=401)
     assert scan.checkpoint["detector"] == initial_checkpoint()
-    assert scan.checkpoint["recheck_until"] == (TODAY - DAY).isoformat()
+    assert "recheck_until" not in scan.checkpoint
 
 
 def test_capacity_added_before_scan_history_rewinds_to_the_history_limit(
@@ -284,7 +297,7 @@ def test_capacity_added_before_scan_history_rewinds_to_the_history_limit(
     assert response.status_code == 200, response.content
     scan.refresh_from_db()
     assert scan.processed_through == TODAY - timedelta(days=401)
-    assert scan.checkpoint["recheck_until"] == (TODAY - DAY).isoformat()
+    assert "recheck_until" not in scan.checkpoint
 
 
 def decided_candidates(site: CapacitySite) -> list[dict[str, Any]]:
@@ -298,7 +311,7 @@ def decided_candidates(site: CapacitySite) -> list[dict[str, Any]]:
     for index, status in enumerate(("confirmed", "rejected")):
         start = datetime(2026, 3, 7 + index, 9, tzinfo=UTC)
         end = start + 2 * HOUR
-        OutageCandidate.objects.create(
+        candidate = OutageCandidate.objects.create(
             plant=site.plant,
             kind="short_stop",
             status="stale",
@@ -320,6 +333,7 @@ def decided_candidates(site: CapacitySite) -> list[dict[str, Any]]:
             reviewed_by=site.system.member,
             incident=incident if status == "confirmed" else None,
         )
+        OutageCandidateEvidence.objects.create(candidate=candidate, revision=1, support=[])
     return [
         dict(row)
         for row in OutageCandidate.objects.filter(plant=site.plant).order_by("pk").values()
@@ -374,7 +388,7 @@ def test_capacity_history_corrections_restart_the_scan_and_keep_decided_candidat
     assert response.status_code == 200, response.content
     scan.refresh_from_db()
     assert scan.processed_through == TODAY - timedelta(days=401)
-    assert scan.checkpoint["recheck_until"] == (TODAY - DAY).isoformat()
+    assert "recheck_until" not in scan.checkpoint
     assert (
         list(OutageCandidate.objects.filter(plant=site.plant).order_by("pk").values()) == candidates
     )
@@ -674,7 +688,7 @@ def test_the_archive_skips_a_day_before_the_list_and_prepares_the_covered_day(
     assert [item.target_date for item in prepared] == [TODAY]
 
 
-def test_the_outage_recheck_keeps_a_pending_recheck_and_skips_history_before_its_limit(
+def test_every_outage_recheck_restarts_the_scan_at_the_history_limit(
     capacity_site: CapacitySite,
 ) -> None:
     site = capacity_site
@@ -687,12 +701,14 @@ def test_the_outage_recheck_keeps_a_pending_recheck_and_skips_history_before_its
     assert response.status_code == 200, response.content
     scan.refresh_from_db()
     assert scan.processed_through == earliest - DAY
-    assert scan.checkpoint["recheck_until"] == (TODAY - DAY).isoformat()
+    assert "recheck_until" not in scan.checkpoint
     stale = processed_scan(site, processed_through=earliest - 2 * DAY, checkpoint={})
     response = site.save("correct", revision=3, entry=1, **(FIRST | {"dc_capacity_mw": 123}))
     assert response.status_code == 200, response.content
     stale.refresh_from_db()
-    assert (stale.processed_through, stale.checkpoint) == (earliest - 2 * DAY, {})
+    assert stale.processed_through == earliest - DAY
+    assert stale.checkpoint["detector"] == initial_checkpoint()
+    assert "recheck_until" not in stale.checkpoint
 
 
 def reference_from(*days: date) -> dict[str, Any]:
@@ -732,7 +748,7 @@ def pending_candidate(site: CapacitySite, start: datetime) -> OutageCandidate:
 
 
 @pytest.mark.parametrize("processed_through", [TODAY - DAY, date(2025, 11, 28)])
-def test_a_later_first_capacity_day_drops_the_scan_reference_and_rechecks_earlier_candidates(
+def test_a_later_first_capacity_day_drops_the_scan_reference_and_retires_earlier_candidates(
     capacity_site: CapacitySite, processed_through: date
 ) -> None:
     site = capacity_site
@@ -749,87 +765,22 @@ def test_a_later_first_capacity_day_drops_the_scan_reference_and_rechecks_earlie
     candidate.refresh_from_db()
     assert scan.processed_through == moved - DAY
     assert scan.checkpoint["detector"]["baseline"] is None
-    assert scan.checkpoint["recheck_until"] == processed_through.isoformat()
-    assert (
-        candidate.evidence["recheck_from_at"]
-        == local_day_bounds(EARLIEST, site.plant.region.timezone)[0].isoformat()
-    )
-
-
-HEALTHY = [(60.0, 60.0)] * 5
-STOP_AT_END = [(60.0, 60.0), (60.0, 60.0), (60.0, 0.0), (60.0, 0.0), (20.0, 20.0)]
-STOP_AT_START = [(60.0, 0.0), (60.0, 0.0), (60.0, 60.0), (60.0, 60.0)]
-STOP_THEN_RECOVERY = [(60.0, 0.0), (60.0, 0.0), (60.0, 60.0)]
-
-
-def scan_days(monkeypatch: pytest.MonkeyPatch, days: dict[date, list[tuple[float, float]]]) -> None:
-    """Serve each day's hours from 09:00 UTC as (reference MW, measured MWh) pairs."""
-
-    def comparable_day(
-        configuration: object, day: date, *args: object, **kwargs: object
-    ) -> tuple[DetectionHour, ...]:
-        start = datetime.combine(day, time(9), UTC)
-        return tuple(
-            DetectionHour(
-                start + index * HOUR,
-                start + (index + 1) * HOUR,
-                (ReferencePiece(1, power, None),),
-                measured,
-            )
-            for index, (power, measured) in enumerate(days.get(day, ()))
-        )
-
-    monkeypatch.setattr(outage_runtime, "comparable_day", comparable_day)
-
-
-def solcast_scan(site: CapacitySite) -> OutageDetectionScan:
-    configuration_id = site.plant.current_configuration_id
-    assert configuration_id is not None
-    OutageReferenceDecision.objects.get_or_create(
-        configuration_id=configuration_id,
-        meter_identity_id=None,
-        source=OutageReferenceSource.SOLCAST,
-        defaults={"evidence": {}},
-    )
-    OutageDetectionScan.objects.filter(plant=site.plant).delete()
-    return OutageDetectionScan.objects.create(
-        plant=site.plant,
-        configuration_id=configuration_id,
-        next_scan_at=MORNING,
-        checkpoint={
-            "detector": initial_checkpoint() | {"reference_source": OutageReferenceSource.SOLCAST},
-            "meter_identity": None,
-        },
-    )
-
-
-def scan_through(scan: OutageDetectionScan, last: date) -> None:
-    for _ in range(60):
-        scan.refresh_from_db()
-        if scan.processed_through is not None and scan.processed_through >= last:
-            return
-        OutageDetectionScan.objects.filter(pk=scan.pk).update(next_scan_at=MORNING)
-        claim = _claim(scan.pk, MORNING)
-        assert claim is not None
-        claim = replace(claim, end_day=min(claim.end_day, last))
-        _publish(claim, evaluate_claim(claim, MORNING), MORNING)
-    raise AssertionError(f"the scan did not reach {last}")
+    assert "recheck_until" not in scan.checkpoint
+    assert candidate.retired_at == MORNING
+    assert (candidate.revision, candidate.status) == (1, "recovered")
+    assert "recheck_requested_at" not in candidate.evidence
 
 
 def published(site: CapacitySite) -> list[tuple[str, datetime, float, float]]:
-    return list(
-        OutageCandidate.objects.filter(plant=site.plant)
-        .exclude(evidence__has_key="recheck_requested_at")
-        .order_by("starts_at", "kind")
-        .values_list("kind", "starts_at", "expected_mwh", "actual_mwh")
+    return sorted(
+        (
+            row["kind"],
+            datetime.fromisoformat(row["starts_at"]),
+            row["expected_mwh"],
+            row["actual_mwh"],
+        )
+        for row in listed(site)
     )
-
-
-def fresh_scan_through(site: CapacitySite, last: date) -> list[tuple[str, datetime, float, float]]:
-    OutageCandidateEvidence.objects.filter(candidate__plant=site.plant).delete()
-    OutageCandidate.objects.filter(plant=site.plant).delete()
-    scan_through(solcast_scan(site), last)
-    return published(site)
 
 
 def test_a_later_first_capacity_day_rebuilds_the_seed_like_a_fresh_scan(
@@ -839,7 +790,7 @@ def test_a_later_first_capacity_day_rebuilds_the_seed_like_a_fresh_scan(
     moved = date(2025, 12, 1)
     seeded = {moved - offset * DAY: HEALTHY for offset in range(1, 14)}
     scan_days(monkeypatch, seeded | {moved: HEALTHY, moved + DAY: STOP_THEN_RECOVERY})
-    scan = solcast_scan(site)
+    scan = new_scan(site)
     scan_through(scan, moved - DAY)
     assert len(scan.checkpoint["detector"]["seed"]) == 13
     response = site.save("correct", entry=1, **(FIRST | {"first_day": moved.isoformat()}))
@@ -848,14 +799,19 @@ def test_a_later_first_capacity_day_rebuilds_the_seed_like_a_fresh_scan(
     after_change = published(site)
     stop = datetime.combine(moved + DAY, time(9), UTC)
     assert after_change == [("short_stop", stop, 90.0, 0.0)]
-    assert after_change == fresh_scan_through(site, moved + DAY)
+    fresh_scan(site, moved + DAY)
+    assert after_change == published(site)
 
 
-def candidates(site: CapacitySite) -> list[tuple[datetime, datetime | None, float, bool]]:
-    return [
-        (row.starts_at, row.ends_at, row.expected_mwh, "recheck_requested_at" in row.evidence)
-        for row in OutageCandidate.objects.filter(plant=site.plant).order_by("starts_at", "pk")
-    ]
+def candidates(site: CapacitySite) -> list[tuple[datetime, datetime | None, float]]:
+    return sorted(
+        (
+            datetime.fromisoformat(row["starts_at"]),
+            row["ends_at"] and datetime.fromisoformat(row["ends_at"]),
+            row["expected_mwh"],
+        )
+        for row in listed(site)
+    )
 
 
 def test_a_later_first_capacity_day_does_not_continue_a_stop_from_before_it(
@@ -865,21 +821,16 @@ def test_a_later_first_capacity_day_does_not_continue_a_stop_from_before_it(
     moved = date(2025, 12, 1)
     days = {moved - DAY: STOP_AT_END}
     scan_days(monkeypatch, days)
-    scan = solcast_scan(site)
+    scan = new_scan(site)
     scan_through(scan, moved)
     days[moved] = STOP_AT_START
     response = site.save("correct", entry=1, **(FIRST | {"first_day": moved.isoformat()}))
     assert response.status_code == 200, response.content
     scan_through(scan, moved)
-    after_change = published(site)
     stop = datetime.combine(moved, time(9), UTC)
-    assert after_change == [("short_stop", stop, 90.0, 0.0)]
-    # The stop on the no longer covered day stays listed for review with its recheck notice.
-    assert candidates(site) == [
-        (datetime.combine(moved - DAY, time(11), UTC), None, 90.0, True),
-        (stop, datetime.combine(moved, time(11), UTC), 90.0, False),
-    ]
-    assert after_change == fresh_scan_through(site, moved)
+    assert candidates(site) == [(stop, datetime.combine(moved, time(11), UTC), 90.0)]
+    restarted = outcome(site)
+    assert restarted == fresh_scan(site, moved)
 
 
 def test_a_stop_continues_across_two_covered_days_scanned_in_separate_batches(
@@ -888,13 +839,14 @@ def test_a_stop_continues_across_two_covered_days_scanned_in_separate_batches(
     site = capacity_site
     day = date(2025, 12, 1)
     scan_days(monkeypatch, {day - DAY: STOP_AT_END, day: STOP_AT_START})
-    scan = solcast_scan(site)
+    scan = new_scan(site)
     scan_through(scan, day - DAY)
     scan_through(scan, day)
     continued = published(site)
     start = datetime.combine(day - DAY, time(11), UTC)
     assert continued == [("short_stop", start, 180.0, 0.0)]
-    assert continued == fresh_scan_through(site, day)
+    fresh_scan(site, day)
+    assert continued == published(site)
 
 
 def test_a_lower_limit_on_the_second_day_splits_a_joined_stop_like_a_fresh_scan(
@@ -903,29 +855,23 @@ def test_a_lower_limit_on_the_second_day_splits_a_joined_stop_like_a_fresh_scan(
     day = date(2025, 11, 26)
     second = period(day + DAY, 93.01, 121.08)
     site = make_capacity_site(monkeypatch, [FIRST, second, SECOND])
-    stop_at_end = [(60.0, 60.0), (60.0, 60.0), (60.0, 0.0), (60.0, 0.0)]
-    weak_then_stop = [(60.0, 15.0), (60.0, 0.0), (60.0, 0.0), (60.0, 60.0)]
-    scan_days(monkeypatch, {day: stop_at_end, day + DAY: weak_then_stop})
-    scan = solcast_scan(site)
+    scan_days(monkeypatch, {day: J1_STOP_AT_END, day + DAY: J1_WEAK_THEN_STOP})
+    scan = new_scan(site)
     scan_through(scan, day)
     scan_through(scan, day + DAY)
     first_stop = datetime.combine(day, time(11), UTC)
     recovered = datetime.combine(day + DAY, time(12), UTC)
-    assert candidates(site) == [(first_stop, recovered, 225.0, False)]
+    assert candidates(site) == [(first_stop, recovered, 225.0)]
     response = site.save("correct", entry=2, **(second | {"export_limit_mw": 35}))
     assert response.status_code == 200, response.content
     scan_through(scan, day)
     scan_through(scan, day + DAY)
     after_change = candidates(site)
     assert after_change == [
-        (first_stop, recovered, 90.0, False),
-        (datetime.combine(day + DAY, time(10), UTC), recovered, 70.0, False),
+        (first_stop, recovered, 90.0),
+        (datetime.combine(day + DAY, time(10), UTC), recovered, 70.0),
     ]
-    OutageCandidateEvidence.objects.filter(candidate__plant=site.plant).delete()
-    OutageCandidate.objects.filter(plant=site.plant).delete()
-    fresh = solcast_scan(site)
-    scan_through(fresh, day)
-    scan_through(fresh, day + DAY)
+    fresh_scan(site, day, day + DAY)
     assert candidates(site) == after_change
 
 

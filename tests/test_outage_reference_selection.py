@@ -27,7 +27,6 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import EpiasConnectionRevision
 from pyracast.method_forecasts.outage_reference_benchmark import (
     ReferenceBenchmark,
-    WeeklyErrors,
     scope_digest,
 )
 from pyracast.method_forecasts.outage_runtime import (
@@ -44,34 +43,13 @@ from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW
 from tests.support.historical_production_identity import record_identity
 from tests.support.metering import connect
+from tests.support.outage_scan import benchmark
 from tests.support.plant_operations import make_plant
 from tests.support.trash_operations import sibling_plant
 
 DAY = timedelta(days=1)
 HOUR = timedelta(hours=1)
 FIRST = datetime(2026, 10, 5, tzinfo=UTC)
-
-
-def benchmark(winner: OutageReferenceSource, *, first: datetime = FIRST) -> ReferenceBenchmark:
-    weeks = []
-    for offset, hours, actual, lower in ((0, 16, 80, 2), (1, 18, 90, 9), (2, 30, 150, 21)):
-        solcast, satellite = (lower, hours)
-        if winner == OutageReferenceSource.SATELLITE:
-            solcast, satellite = satellite, solcast
-        weeks.append(
-            WeeklyErrors(
-                first.date() + offset * 7 * DAY,
-                hours,
-                actual,
-                solcast,
-                1,
-                satellite,
-                -1,
-            )
-        )
-    return ReferenceBenchmark(
-        "fixture-v1", "a" * 64, "b" * 64, first, first, first + 21 * DAY, tuple(weeks)
-    )
 
 
 def test_scope_digest_uses_the_documented_canonical_object() -> None:
@@ -325,10 +303,12 @@ def test_verified_meter_identity_limits_the_decision_and_respects_plant_purge(
     verified = _claim(scan.pk, approved_at)
     assert verified is not None
     assert verified.start_day == first_complete_day
-    with pytest.raises(ValidationError, match="completed local day"):
+    assert (
         request_outage_rescan(
-            system.admin, plant.pk, from_day=first_complete_day - DAY, now=approved_at
+            system.admin, plant.pk, reason="Corrected meter readings", now=approved_at
         )
+        == first_complete_day
+    )
 
     trash_region(system.member, system.tenant.pk, system.region.pk)
     assert purge_expired(approved_at + RETENTION + DAY)["plants"] == 1
@@ -382,6 +362,7 @@ def test_switch_rescans_and_isolates_older_source_evidence(
         configuration=configuration,
         next_scan_at=NOW,
         processed_through=NOW.date() - DAY,
+        data_status="available",
         checkpoint={
             "detector": dict(initial_checkpoint(), reference_source=old_source),
             "meter_identity": None,
@@ -475,7 +456,8 @@ def test_switch_rescans_and_isolates_older_source_evidence(
     )
     prior.refresh_from_db()
     assert prior.evidence["reference_source"] == old_source
-    assert OutageCandidateEvidence.objects.filter(candidate=prior).count() == 2
+    assert prior.retired_at == revised
+    assert OutageCandidateEvidence.objects.filter(candidate=prior).count() == 1
     assert OutageCandidate.objects.filter(starts_at=begin).count() == 2
     assert OutageCandidate.objects.filter(starts_at=begin + DAY).count() == 1
     assert pending_intervals_as_of(plant.pk, known_by=NOW, first=begin, last=begin + DAY) == (
