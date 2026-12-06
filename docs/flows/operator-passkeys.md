@@ -13,8 +13,9 @@ After activation, the passkey provides the proof for sign-in, console changes an
   `POST /admin/passkeys/new/verify/` verifies its use and redirects to the list with **Passkey added**.
 - `GET|POST /admin/passkeys/<id>/removal/` removes an owned key while another key remains. It
   checks the hourly console proof itself instead of the console's generic confirmation guard.
-  Without a recent confirmation by another key, **Remove passkey** opens the passkey prompt first
-  and then submits; a refusal shows **Confirm with a passkey you're keeping.** on the same page.
+  Without a recent confirmation by another key, the page shows **Confirm with a passkey you're
+  keeping.** and **Remove passkey** opens the passkey prompt first, then submits; a refusal shows
+  the page again with that text as an alert.
 - **Manage passkeys** on the platform Account screen links to the console. Password, address, linked
   accounts and device settings stay in the app.
 
@@ -50,7 +51,7 @@ After activation, the passkey provides the proof for sign-in, console changes an
   Dismissing the device prompt sends no answer. A device that already holds a key for the account
   is named as the reason. A browser without passkeys is told so when the page opens. If a passkey
   answer is lost, `admin-passkeys.js` opens the form's return page by GET, so a refused change is
-  never sent again. A refusal before activation leaves the bridge
+  never sent again; a lost activation answer opens the list, which shows whether the key was added. A refusal before activation leaves the bridge
   usable. Removing the only key is refused. An ID outside the account returns 404.
 - Activation and removal are atomic with session revocation and notice intent. Audit records for
   factor changes leave on commit. Refused assertions reaching the ceremony write one

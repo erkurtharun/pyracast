@@ -36,13 +36,16 @@ from tests.support.account_sessions import (
 )
 from tests.support.api import verified_admin
 from tests.support.auth_lifecycle import PASSWORD, totp_code
+from tests.support.passkeys import PasskeyDevice
 from tests.support.step_up import call, with_proof
 
 pytestmark = pytest.mark.django_db
 CONFIRMATION = "admin/workspace/confirm.html"
-# Sign-out, confirm/, the support entry and passkey removal, which check their own proof, are
-# exempt (test_operator_passkeys.py pins the removal's own refusal).
-UNGUARDED = {"logout", "workspace_confirm", "workspace_support_open", "workspace_passkey_removal"}
+# Sign-out, confirm/ and the support entry check their own proof; passkey removal answers with
+# its own page (test_operator_passkeys.py pins which passkey it then asks for).
+UNGUARDED = {"logout", "workspace_confirm", "workspace_support_open"}
+REMOVAL = "workspace_passkey_removal"
+REMOVAL_PAGE = "admin/workspace/passkey_removal.html"
 REDIRECTS = {"login"}
 SAMPLES = {"app_label": "regions", "url": "unknown/"}
 SESSION_TABLES = ('"django_session"', '"usersessions_usersession"')
@@ -85,7 +88,7 @@ def writes(queries: CaptureQueriesContext) -> list[str]:
 
 
 def test_the_routes_that_need_no_confirmation_are_console_routes() -> None:
-    assert {name for _route, name in ROUTES} >= UNGUARDED | REDIRECTS
+    assert {name for _route, name in ROUTES} >= UNGUARDED | REDIRECTS | {REMOVAL}
 
 
 def stale_admin(evidence: str) -> tuple[Client, User]:
@@ -100,13 +103,22 @@ def stale_admin(evidence: str) -> tuple[Client, User]:
 def test_a_console_write_without_recent_mfa_evidence_is_refused_and_stores_nothing(
     route: str, name: str, evidence: str
 ) -> None:
-    client, _ = stale_admin(evidence)
+    client, user = stale_admin(evidence)
+    address = concrete(route)
+    if name == REMOVAL:
+        keys = [PasskeyDevice().seed(user, label) for label in ("Computer", "Phone")]
+        address = reverse(f"admin:{REMOVAL}", args=[keys[0].pk])
     client.get("/admin/")
 
     with CaptureQueriesContext(connection) as queries:
-        response = client.post(concrete(route), {"action": "approve", "language": "tr"})
+        response = client.post(address, {"action": "approve", "language": "tr"})
 
-    if name in REDIRECTS:
+    if name == REMOVAL:
+        assert response.status_code == 403
+        assert REMOVAL_PAGE in {template.name for template in response.templates}
+        assert writes(queries) == []
+        assert Authenticator.objects.filter(pk__in=[key.pk for key in keys]).count() == 2
+    elif name in REDIRECTS:
         assert response.status_code == 302
         assert writes(queries) == []
     elif name in UNGUARDED:

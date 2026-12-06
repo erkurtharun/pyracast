@@ -156,16 +156,20 @@ def removal(
         messages.success(request, _("Passkey removed."))
         return redirect("admin:workspace_passkeys")
     proof = latest_passkey_confirmation(request)
+    fresh_for = (
+        0
+        if proof is None or proof.authenticator_id == authenticator_id
+        else proof.milliseconds_left
+    )
     return site.workspace_response(
         request,
         "passkeys",
         _("Remove “%(name)s”?") % {"name": key.data["name"]},
         {
             "last_key": result is Removal.LAST_KEY or keys.count() == 1,
-            "kept_key_needed": result is Removal.NEEDS_KEPT_KEY,
-            "fresh_for": 0
-            if proof is None or proof.authenticator_id == authenticator_id
-            else proof.milliseconds_left,
+            "kept_key_needed": fresh_for == 0,
+            "refused": result is Removal.NEEDS_KEPT_KEY,
+            "fresh_for": fresh_for,
         },
         status=_REMOVAL_STATUS.get(result, 200),
         template="passkey_removal",

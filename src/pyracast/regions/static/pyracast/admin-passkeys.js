@@ -13,7 +13,13 @@
         );
     }
 
-    async function request(form, url, body, redirect = "error") {
+    async function request(
+        form,
+        url,
+        body,
+        redirect = "error",
+        back = form.dataset.passkeyReturn,
+    ) {
         const options = { redirect, cache: "no-store" };
         if (body) {
             options.method = "POST";
@@ -29,7 +35,7 @@
             return await window.fetch(url, options);
         } catch (error) {
             // A reload could send the refused POST again; read the page instead.
-            window.location.assign(form.dataset.passkeyReturn);
+            window.location.assign(back);
             throw error;
         }
     }
@@ -102,11 +108,13 @@
                 } else if (verification) {
                     const credential = await assertKey(verification);
                     spent = true;
+                    // A lost answer can hide an added passkey; the list shows whether it was.
                     const response = await request(
                         form,
                         form.dataset.passkeyVerify,
                         { credential },
                         "manual",
+                        form.dataset.passkeyDone,
                     );
                     if (response.type !== "opaqueredirect") throw new Error();
                     window.location.assign(form.dataset.passkeyDone);

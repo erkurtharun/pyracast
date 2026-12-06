@@ -50,6 +50,7 @@ VERIFY = NEW + "verify/"
 RECOVERY = "account/authenticators/recovery-codes"
 CONFIRMATION = "admin/workspace/confirm.html"
 UP = AuthenticatorData.FLAG.UP
+KEPT_KEY = b"Confirm with a passkey you"
 FAULTS: dict[str, dict[str, Any]] = {
     "no-user-verification": {"flags": UP},
     "origin": {"origin": "https://evil.example"},
@@ -381,6 +382,10 @@ def test_only_the_platform_administrator_reaches_operator_passkey_routes(role: s
         client = session(user, Authenticator.objects.get(user=user), confirmed=True)
     initial = proofs(client)
     assert role == "anonymous" or initial
+    authenticators = Authenticator.objects.order_by("pk").values_list(
+        "pk", "user_id", "type", "data"
+    )
+    factors_before = list(authenticators)
     for address in (LIST, NEW, VERIFY, removal(key)):
         for response in (client.get(address), console_post(client, address, {})):
             assert response.status_code == 302
@@ -392,8 +397,7 @@ def test_only_the_platform_administrator_reaches_operator_passkey_routes(role: s
             target = urlsplit(redirect["Location"])
             assert target.path == "/app/"
             assert parse_qs(target.query) == ({"next": [address]} if role == "anonymous" else {})
-    passkeys = Authenticator.objects.filter(type=Authenticator.Type.WEBAUTHN)
-    assert list(passkeys.values_list("pk", flat=True)) == [key.pk]
+    assert list(authenticators.all()) == factors_before
     assert proofs(client) == initial
 
 
@@ -597,7 +601,7 @@ def test_the_only_passkey_cannot_be_removed() -> None:
 def kept_key_asked(response: Any) -> bool:
     return (
         response.status_code == 403
-        and b"Confirm with a passkey you" in response.content
+        and KEPT_KEY in response.content
         and b'data-passkey-action="removal"' in response.content
     )
 
@@ -621,16 +625,23 @@ def test_removal_requires_confirmation_with_a_passkey_that_stays(
     with_proof(unproven, user, "mfa", age=3600, reauthenticated=True, type=first.type, id=first.pk)
     assert confirmed_page(unproven.get(removal(first)))
     assert confirmed_page(console_post(unproven, removal(first), {}))
+    opened = client.get(removal(first))
+    assert opened.status_code == 200
+    assert KEPT_KEY in opened.content
     stale = console_post(client, removal(first), {})
     assert kept_key_asked(stale)
     assert fresh_for(stale) == 0
     assert first_device.verify(client, CONFIRM).status_code == 200
-    assert fresh_for(client.get(removal(first))) == 0
+    target_confirmed = client.get(removal(first))
+    assert fresh_for(target_confirmed) == 0
+    assert KEPT_KEY in target_confirmed.content
     denied = console_post(client, removal(first), {})
     assert kept_key_asked(denied)
     assert Authenticator.objects.filter(pk=first.pk).exists()
     assert kept_device.verify(client, CONFIRM).status_code == 200
-    assert fresh_for(client.get(removal(first))) > 0
+    kept_confirmed = client.get(removal(first))
+    assert fresh_for(kept_confirmed) > 0
+    assert KEPT_KEY not in kept_confirmed.content
     assert console_post(client, removal(first), {}).status_code == 302
     assert not Authenticator.objects.filter(pk=first.pk).exists()
     assert session_user(other) is None

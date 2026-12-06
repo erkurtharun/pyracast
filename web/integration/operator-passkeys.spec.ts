@@ -112,9 +112,9 @@ test("the operator adds, confirms with and removes passkeys under the console po
     );
     const start = page.getByRole("button", { name: "Start support visit" });
     await start.click();
-    await expect(page.locator("[data-passkey-feedback]")).toHaveText(
-        "No passkey was used. Try again.",
-    );
+    const feedback = page.locator("[data-passkey-feedback]");
+    await expect(feedback).toBeVisible();
+    await expect(feedback).toHaveText("No passkey was used. Try again.");
     await expect(start).toBeFocused();
     await expect(page.getByLabel(/^Reason/)).toHaveValue(reason);
     expect(entryRequests).toEqual([]);
@@ -199,12 +199,17 @@ test("the operator adds, confirms with and removes passkeys under the console po
     ]);
     await page.setViewportSize({ width: 1280, height: 812 });
     await signInWithPasskey(page);
+    await context.addCookies([
+        { name: "pyracast_language", value: "tr", url: baseURL! },
+    ]);
+    await page.setViewportSize({ width: 320, height: 812 });
     await page.goto(removal!);
-    await page.getByRole("button", { name: "Remove passkey" }).click();
+    await page.getByRole("button", { name: "Geçiş anahtarını kaldır" }).click();
     await expect(page).toHaveURL(passkeys);
     await expect(
-        page.getByText("Passkey removed.", { exact: true }),
+        page.getByText("Geçiş anahtarı kaldırıldı.", { exact: true }),
     ).toBeVisible();
-    await expect(page.getByRole("link", { name: /^Remove/ })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: /^Kaldır/ })).toHaveCount(0);
+    await checkConsole(page, "tr");
     expect(violations).toEqual([]);
 });

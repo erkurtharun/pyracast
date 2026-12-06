@@ -1,4 +1,5 @@
-import { expect, test } from "./support/test";
+import type { Route } from "@playwright/test";
+import { expect, test, type Page } from "./support/test";
 import { readFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import path from "node:path";
@@ -31,12 +32,25 @@ const creationOptions = JSON.stringify({
 
 const enrollment = `<h1>Add a passkey</h1>
   <form method="post" action="/admin/passkeys/new/" data-passkey-action="enroll"
-        data-passkey-options="${creationOptions}" data-passkey-return="/admin/passkeys/new/">
+        data-passkey-options="${creationOptions}" data-passkey-verify="/admin/passkeys/new/verify/"
+        data-passkey-done="/admin/passkeys/" data-passkey-return="/admin/passkeys/new/">
     <input type="hidden" name="csrfmiddlewaretoken" value="token">
     ${feedback}
-    <label>Name (optional) <input name="name"></label>
+    <label data-passkey-name>Name (optional) <input name="name"></label>
+    <p data-passkey-finish hidden>Use the new passkey once to finish.</p>
     <button type="submit" data-passkey-create>Create passkey</button>
+    <button type="submit" data-passkey-use hidden>Use passkey</button>
   </form>`;
+
+const requestOptions = {
+    publicKey: { challenge: "AAAAAAAAAAAAAAAAAAAAAA" },
+};
+
+const pages: Record<string, string> = {
+    "/admin/settings/": settings,
+    "/admin/passkeys/new/": enrollment,
+    "/admin/passkeys/": "<h1>Passkeys</h1>",
+};
 
 function document(body: string) {
     return `<!doctype html><html lang="en"><title>Console</title>${body}<script src="/admin-passkeys.js" defer></script></html>`;
@@ -57,13 +71,11 @@ async function serveConsole() {
         }
         requests.push(`${request.method} ${request.url}`);
         response.setHeader("Content-Type", "text/html");
-        if (request.url === "/admin/passkeys/new/") {
-            response.end(document(enrollment));
-            return;
-        }
-        response.end(
-            document(request.method === "POST" ? confirmation : settings),
-        );
+        const page =
+            request.url === "/admin/settings/" && request.method === "POST"
+                ? confirmation
+                : pages[request.url ?? ""];
+        response.end(document(page ?? ""));
     });
     await new Promise<void>((resolve) =>
         server.listen(0, "127.0.0.1", resolve),
@@ -77,23 +89,87 @@ function close(server: Server) {
     return new Promise((resolve) => server.close(resolve));
 }
 
-test("a lost passkey answer returns to the page by reading it, never by sending the refused change again", async ({
+async function answerPasskeys(page: Page) {
+    await page.addInitScript(() => {
+        const credential = {
+            toJSON: () => ({ id: "key", type: "public-key" }),
+        };
+        for (const ceremony of ["create", "get"]) {
+            Object.defineProperty(navigator.credentials, ceremony, {
+                value: () => Promise.resolve(credential),
+            });
+        }
+    });
+}
+
+// The server receives and commits the answer; only its response is lost on the way back.
+async function loseResponse(route: Route) {
+    await route.fetch();
+    await route.abort();
+}
+
+test("a confirmation whose answer is lost after the server took it reads the page and sends no change again", async ({
     page,
 }) => {
     const { server, requests, origin } = await serveConsole();
     try {
-        await page.route("**/passkey-confirmation/", (route) => route.abort());
+        await answerPasskeys(page);
+        await page.route("**/passkey-confirmation/", (route) =>
+            route.request().method() === "GET"
+                ? route.fulfill({
+                      json: { data: { request_options: requestOptions } },
+                  })
+                : loseResponse(route),
+        );
         await page.goto(`${origin}/admin/settings/`);
         await page.getByRole("button", { name: "Save limit" }).click();
         await page.getByRole("button", { name: "Use passkey" }).click();
         await expect(
             page.getByRole("heading", { name: "Settings" }),
         ).toBeVisible();
-        expect(new URL(page.url()).pathname).toBe("/admin/settings/");
         expect(requests).toEqual([
             "GET /admin/settings/",
             "POST /admin/settings/",
+            "POST /passkey-confirmation/",
             "GET /admin/settings/",
+        ]);
+    } finally {
+        await close(server);
+    }
+});
+
+test("a lost staging answer returns to Add, a lost activation answer to the list that shows whether the passkey was added", async ({
+    page,
+}) => {
+    const { server, requests, origin } = await serveConsole();
+    try {
+        await answerPasskeys(page);
+        let staged = false;
+        await page.route("**/admin/passkeys/new/", (route) => {
+            if (route.request().method() === "GET") return route.continue();
+            if (!staged) return loseResponse(route);
+            return route.fulfill({ json: { options: requestOptions } });
+        });
+        await page.route("**/admin/passkeys/new/verify/", loseResponse);
+        await page.goto(`${origin}/admin/passkeys/new/`);
+        await page.getByRole("button", { name: "Create passkey" }).click();
+        await expect
+            .poll(() => requests)
+            .toEqual([
+                "GET /admin/passkeys/new/",
+                "POST /admin/passkeys/new/",
+                "GET /admin/passkeys/new/",
+            ]);
+
+        staged = true;
+        await page.getByRole("button", { name: "Create passkey" }).click();
+        await page.getByRole("button", { name: "Use passkey" }).click();
+        await expect(
+            page.getByRole("heading", { name: "Passkeys" }),
+        ).toBeVisible();
+        expect(requests.slice(3)).toEqual([
+            "POST /admin/passkeys/new/verify/",
+            "GET /admin/passkeys/",
         ]);
     } finally {
         await close(server);
