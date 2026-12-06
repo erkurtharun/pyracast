@@ -144,6 +144,11 @@ async function openCapacity(page: Page) {
     return form;
 }
 
+// A conflict notice is a status too until the saved correction closes the editor.
+function savedReceipt(form: ReturnType<typeof fields>) {
+    return form.capacity.getByRole("status").filter({ hasText: /^Saved\.$/ });
+}
+
 function stale(rows: Row[]) {
     return {
         ...errorBody("capacity_entry_changed", refusal),
@@ -547,7 +552,7 @@ test("a delete conflict on a changed row clears an unanswered save and saves the
     await expect(form.panels).toHaveValue("130.48");
     await form.panels.fill("136");
     await form.save.click();
-    await expect(form.capacity.getByRole("status")).toHaveText("Saved.");
+    await expect(savedReceipt(form)).toBeVisible();
     expect(writes.at(-1)).toEqual({
         operation: "correct",
         revision: 4,
@@ -701,7 +706,7 @@ test("a correction refused because the row itself changed takes every value from
     await expect(form.panels).toHaveValue("140");
     await form.limit.fill("96");
     await form.save.click();
-    await expect(form.capacity.getByRole("status")).toHaveText("Saved.");
+    await expect(savedReceipt(form)).toBeVisible();
     expect(writes[1]).toEqual({
         operation: "correct",
         revision: 4,
