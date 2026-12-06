@@ -7,6 +7,7 @@ import pytest
 from django.db import close_old_connections, connection
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.forecasts.history import HISTORY_SELECTION_POLICY
 from pyracast.forecasts.models import ForecastSnapshot, HistoricalReferenceImport
 from pyracast.irradiance import local_day_bounds
@@ -123,7 +124,7 @@ def test_preparation_pins_reset_and_refits_once_after_comparator_change(
     system, plant = make_plant(monkeypatch)
     incumbent = ready_run(system, plant)
     active = activate_calibration(
-        system.admin, system.tenant.pk, system.region.pk, plant.pk, incumbent.pk
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, incumbent.pk
     )
     add_days(system, plant, 1, 7)
     run = CalibrationRun.objects.exclude(pk=incumbent.pk).get()
@@ -132,7 +133,7 @@ def test_preparation_pins_reset_and_refits_once_after_comparator_change(
     run.result = {"policy_version": POLICY_VERSION}
     run.save(update_fields=("status", "completed_at", "result"))
     assert prepare_calibration(plant.pk) is None
-    reset = reset_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk)
+    reset = reset_calibration(Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk)
     next_run = prepare_calibration(plant.pk)
     assert next_run is not None
     assert next_run.comparison_activation_id == reset.pk
@@ -148,7 +149,9 @@ def test_activating_candidate_does_not_repeat_the_same_dataset(
     system, plant = make_plant(monkeypatch)
     add_days(system, plant, 2, 7)
     run = ready_run(system, plant)
-    activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk)
+    activate_calibration(
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, run.pk
+    )
     assert prepare_calibration(plant.pk) is None
 
 
@@ -159,7 +162,9 @@ def test_an_active_fit_from_before_the_cutover_does_not_repeat_on_the_same_data(
     system, plant = make_plant(monkeypatch)
     add_days(system, plant, 2, 7)
     run = ready_run(system, plant)
-    activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk)
+    activate_calibration(
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, run.pk
+    )
     capacity = calibration_capacity(run, run.configuration)
     CalibrationRun.objects.filter(pk=run.pk).update(
         capacity=None,
@@ -323,7 +328,7 @@ def test_narrow_manual_run_does_not_suppress_wider_automatic_window(
     CalibrationRun.objects.all().delete()
     assert plant.current_configuration_id is not None
     manual = request_calibration(
-        system.admin,
+        Platform(system.admin),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -488,7 +493,7 @@ def test_automatic_pool_keeps_sixty_days_ending_on_the_latest_recorded_day(
         actual_snapshot_for(system, day)
         start, _ = local_day_bounds(day, system.binding.timezone)
         import_observations(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             plant.pk,

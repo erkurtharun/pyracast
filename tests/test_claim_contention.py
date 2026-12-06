@@ -9,6 +9,7 @@ from django.db import OperationalError
 from django.db.models import Model
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import invite_workspace_member
 from pyracast.accounts.models import OutboundMail, Tenant
 from pyracast.background.claims import claim_unless_contended
@@ -143,7 +144,7 @@ def test_an_outbound_mail_delivery_behind_a_held_mail_lock_ends_without_claiming
     pyracast_logs: pytest.LogCaptureFixture,
 ) -> None:
     system = make_system()
-    invite_workspace_member(system.member, system.tenant.pk, "guest@example.com")
+    invite_workspace_member(Member(system.member), system.tenant.pk, "guest@example.com")
     mail = OutboundMail.objects.get()
     published: list[int] = []
     now = timezone.now()

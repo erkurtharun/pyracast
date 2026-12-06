@@ -12,8 +12,13 @@ from django.db import models, transaction
 from django.utils import timezone
 from django.utils.translation import gettext_lazy
 
-from pyracast.accounts.authorization import authorize_workspace_admin, require_platform_admin
+from pyracast.accounts.authorization import (
+    WorkspaceAccess,
+    authorize_change,
+    require_platform_admin,
+)
 from pyracast.accounts.event_mail import enqueue_review_mail
+from pyracast.accounts.models import WorkspaceRole
 from pyracast.connections.models import BindingHealth, Provider, ProviderAccount, SiteBinding
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.forecasts.models import CollectionEndpoint, CollectionJob
@@ -271,11 +276,13 @@ def decide_review(
     return True
 
 
-def resubmit_region(actor: User, tenant_id: int, region_id: int, *, expected_revision: int) -> bool:
+def resubmit_region(
+    access: WorkspaceAccess, tenant_id: int, region_id: int, *, expected_revision: int
+) -> bool:
     """Returns a rejected plant to review; False when it is already in review. Only the
     operator's approval leaves review, so a resubmission never approves a plant."""
     with transaction.atomic():
-        authorize_workspace_admin(actor, tenant_id)
+        actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
         region = Region.objects.active().select_for_update().get(pk=region_id, tenant_id=tenant_id)
         if region.status == RegionStatus.PENDING:
             return False

@@ -12,6 +12,7 @@ from django.utils import timezone
 from psycopg.errors import ForeignKeyViolation
 from pytest_django.fixtures import DjangoAssertNumQueries
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant
 from pyracast.incidents.candidates import Interval, pending_intervals_as_of, sync_signals
 from pyracast.incidents.detection_state import OutageDetectionScan
@@ -86,7 +87,7 @@ def record(
 
 def create(system: System) -> Plant:
     return create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Solar"),
@@ -525,7 +526,7 @@ def test_link_requires_real_overlap_on_the_same_plant_and_purges_its_history() -
     assert linked.json()["incident_id"] == eligible.pk
     assert IncidentRevision.objects.count() == 3
 
-    parent = system.member, system.tenant.pk, system.region.pk
+    parent = Member(system.member), system.tenant.pk, system.region.pk
     trash_region(*parent)
     assert client.get(f"{scoped_path(plant)}outage-candidates/").status_code == 404
     restore_region(*parent)

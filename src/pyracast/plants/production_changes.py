@@ -13,7 +13,7 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.translation import gettext, gettext_lazy
 
-from pyracast.accounts.authorization import tenant_membership
+from pyracast.accounts.authorization import WorkspaceAccess, authorize, authorize_change
 from pyracast.accounts.models import WorkspaceRole
 from pyracast.db import read_snapshot
 from pyracast.errors import UNEXPECTED, ConflictError, DomainError, ErrorCode
@@ -336,7 +336,7 @@ def _audit(
 
 
 def change_production(
-    actor: User,
+    access: WorkspaceAccess,
     tenant_id: int,
     region_id: int,
     plant_id: int,
@@ -350,7 +350,7 @@ def change_production(
     """Apply a batch atomically. A replayed batch answers with the body of its first application
     and changes nothing; values above the plant's capacity need `confirm_implausible`."""
     with transaction.atomic():
-        tenant_membership(actor, tenant_id, role=WorkspaceRole.ADMIN, lock=True)
+        actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
         configuration = lock_production_configuration(
             tenant_id, region_id, plant_id, configuration_id
         )
@@ -448,7 +448,7 @@ def _repeats_provider_value(
 
 
 def preview_production(
-    actor: User,
+    access: WorkspaceAccess,
     tenant_id: int,
     region_id: int,
     plant_id: int,
@@ -459,7 +459,7 @@ def preview_production(
 ) -> dict[str, Any]:
     """Read-only: takes no row lock; the commit revalidates every token it returns."""
     with read_snapshot():
-        tenant_membership(actor, tenant_id, role=WorkspaceRole.ADMIN)
+        authorize(access, tenant_id, role=WorkspaceRole.ADMIN)
         configuration = lock_production_configuration(
             tenant_id, region_id, plant_id, configuration_id, lock=False
         )
@@ -522,7 +522,7 @@ def preview_production(
 
 
 def import_observations(
-    actor: User,
+    access: WorkspaceAccess,
     tenant_id: int,
     region_id: int,
     plant_id: int,
@@ -533,7 +533,7 @@ def import_observations(
 ) -> ObservationImportResult:
     validate_batch(unit, len(observations))
     with transaction.atomic():
-        tenant_membership(actor, tenant_id, role=WorkspaceRole.ADMIN, lock=True)
+        actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
         region = Region.objects.active().select_for_update().get(pk=region_id, tenant_id=tenant_id)
         plant = Plant.objects.select_for_update().get(pk=plant_id, region=region)
         configuration = PlantConfiguration.objects.get(pk=configuration_id, plant=plant)

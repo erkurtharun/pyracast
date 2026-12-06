@@ -5,6 +5,7 @@ from django.core.management.base import CommandError
 from django.db import OperationalError
 from psycopg.errors import LockNotAvailable
 
+from pyracast.accounts.authorization import Platform
 from pyracast.plants.activation import activate_calibration
 from pyracast.plants.automation import set_calibration_automation
 from pyracast.plants.management.commands import activate_calibration as command
@@ -22,7 +23,9 @@ def two_candidates(
     system, plant = make_plant(monkeypatch)
     active = ready_run(system, plant)
     stale = evaluated_run(system, plant)
-    activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, active.pk)
+    activate_calibration(
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, active.pk
+    )
     return system, plant, active, stale
 
 
@@ -89,7 +92,7 @@ def test_re_enabling_automation_does_not_reevaluate_the_active_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    scope = (system.admin, system.tenant.pk, system.region.pk, plant.pk)
+    scope = (Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk)
     run = ready_run(system, plant)
     activate_calibration(*scope, run.pk)
     set_calibration_automation(*scope, enabled=False)

@@ -1,14 +1,13 @@
 from collections.abc import Callable
 from typing import Any, cast
 
-from django.contrib.auth.models import User
 from django.db import transaction
 from drf_spectacular.utils import extend_schema
 from rest_framework.generics import GenericAPIView
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from pyracast.accounts.authorization import access_of, confirm_access
+from pyracast.accounts.authorization import access_of, authorize, member_of
 from pyracast.change_requests import operations
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.queries import (
@@ -59,7 +58,7 @@ class ProductionRequestsView(RequestView):
             request,
             tenant_id,
             lambda: operations.submit_production(
-                cast(User, request.user), tenant_id, region_id, plant_id, **values
+                member_of(request._request), tenant_id, region_id, plant_id, **values
             ),
             status=201,
         )
@@ -78,7 +77,11 @@ class IncidentRequestsView(RequestView):
                 request,
                 tenant_id,
                 lambda: operations.submit_incident(
-                    cast(User, request.user), tenant_id, region_id, plant_id, **data.validated_data
+                    member_of(request._request),
+                    tenant_id,
+                    region_id,
+                    plant_id,
+                    **data.validated_data,
                 ),
                 status=201,
             )
@@ -91,9 +94,9 @@ class InboxView(RequestView):
         filters.pop("page", None)
         query = InboxQuery(data=filters)
         query.is_valid(raise_exception=True)
-        reader = confirm_access(access_of(request._request), tenant_id)
-        page = self.paginate_queryset(inbox(reader, **query.validated_data))
-        rows = request_summaries(reader, list(page or []))
+        authority = authorize(access_of(request._request), tenant_id)
+        page = self.paginate_queryset(inbox(authority, **query.validated_data))
+        rows = request_summaries(authority, list(page or []))
         return self.get_paginated_response(
             ChangeRequestSummaryOutput(cast(Any, rows), many=True).data
         )
@@ -108,7 +111,7 @@ class SeenAllView(RequestView):
     def post(self, request: Request, tenant_id: int) -> Response:
         data = EmptyInput(data=request.data)
         data.is_valid(raise_exception=True)
-        marked = operations.mark_all_seen(cast(User, request.user), tenant_id)
+        marked = operations.mark_all_seen(member_of(request._request), tenant_id)
         return Response(SeenAllOutput({"marked": marked}).data)
 
 
@@ -131,7 +134,7 @@ class ApproveView(RequestView):
             request,
             tenant_id,
             lambda: operations.approve_request(
-                cast(User, request.user), tenant_id, request_id, **data.validated_data
+                access_of(request._request), tenant_id, request_id, **data.validated_data
             ),
         )
 
@@ -145,7 +148,7 @@ class RejectView(RequestView):
             request,
             tenant_id,
             lambda: operations.reject_request(
-                cast(User, request.user), tenant_id, request_id, **data.validated_data
+                access_of(request._request), tenant_id, request_id, **data.validated_data
             ),
         )
 
@@ -158,7 +161,7 @@ class WithdrawView(RequestView):
         return self.summary(
             request,
             tenant_id,
-            lambda: operations.withdraw_request(cast(User, request.user), tenant_id, request_id),
+            lambda: operations.withdraw_request(member_of(request._request), tenant_id, request_id),
         )
 
 
@@ -170,5 +173,5 @@ class SeenView(RequestView):
         return self.summary(
             request,
             tenant_id,
-            lambda: operations.mark_seen(cast(User, request.user), tenant_id, request_id),
+            lambda: operations.mark_seen(member_of(request._request), tenant_id, request_id),
         )

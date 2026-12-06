@@ -10,6 +10,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from pyracast import trash
+from pyracast.accounts.authorization import access_of
 from pyracast.accounts.models import Membership
 from pyracast.api.schema import LOCATION_REFUSAL
 from pyracast.api.serializers import (
@@ -59,7 +60,7 @@ class TenantsView(GenericAPIView[Membership]):
 class RegionView(APIView):
     @extend_schema(responses={204: None})
     def delete(self, request: Request, tenant_id: int, region_id: int) -> Response:
-        trash.trash_region(cast(User, request.user), tenant_id, region_id)
+        trash.trash_region(access_of(request._request), tenant_id, region_id)
         return Response(status=204)
 
 
@@ -69,7 +70,7 @@ class RegionResubmitView(APIView):
         tenant_region(tenant_id, region_id)
         data = ResubmitInput(data=request.data)
         data.is_valid(raise_exception=True)
-        resubmit_region(cast(User, request.user), tenant_id, region_id, **data.validated_data)
+        resubmit_region(access_of(request._request), tenant_id, region_id, **data.validated_data)
         region = with_review_outcome(Region.objects.all()).get(pk=region_id)
         return Response(RegionOutput(region).data)
 
@@ -96,7 +97,7 @@ class LocationChangeRequestsView(GenericAPIView[RegionLocationChangeRequest]):
         data = LocationChangeInput(data=request.data)
         data.is_valid(raise_exception=True)
         change = request_location_change(
-            cast(User, request.user), region_id, tenant_id, **data.validated_data
+            access_of(request._request), region_id, tenant_id, **data.validated_data
         )
         return Response(LocationChangeOutput(change).data, status=201)
 
@@ -108,6 +109,6 @@ class LocationChangeWithdrawView(APIView):
         data = EmptyInput(data=request.data)
         data.is_valid(raise_exception=True)
         change = withdraw_location_change(
-            cast(User, request.user), tenant_id, region_id, request_id
+            access_of(request._request), tenant_id, region_id, request_id
         )
         return Response(LocationChangeOutput(change).data)

@@ -9,6 +9,7 @@ from django.db import close_old_connections, connection, transaction
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Tenant
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.models import (
@@ -291,7 +292,7 @@ def test_earlier_configuration_correction_stays_visible_without_entering_totals(
     start, _ = local_day_bounds(DAY, system.binding.timezone)
     saved = write(system, plant, [edit(start, 2)])["ids"][0]
     revise_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,

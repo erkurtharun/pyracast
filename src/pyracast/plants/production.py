@@ -9,7 +9,7 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 from django.utils.translation import gettext
 
-from pyracast.accounts.authorization import Reader
+from pyracast.accounts.authorization import Authority
 from pyracast.errors import UNEXPECTED
 from pyracast.forecasts.faults import stored_data
 from pyracast.irradiance import local_day_bounds
@@ -266,7 +266,7 @@ def production_history(
     resolution_minutes: int = 60,
     daylight_only: bool = False,
     native_intervals: bool = False,
-    reader: Reader | None = None,
+    authority: Authority | None = None,
 ) -> dict[str, Any]:
     configuration = _current_configuration(plant)
     zone = configuration.timezone if configuration else plant.region.timezone
@@ -295,8 +295,10 @@ def production_history(
     earlier = _earlier_configuration_heads(heads, configuration)
     providers, effective = selected.selection.providers, selected.selection.effective
     current = configuration is not None and configuration_is_current(configuration)
-    may_edit = reader is None or (reader.membership is not None and reader.administrator)
-    may_propose = reader is not None and reader.membership is not None and not reader.administrator
+    may_edit = authority is None or (authority.membership is not None and authority.administrator)
+    may_propose = (
+        authority is not None and authority.membership is not None and not authority.administrator
+    )
     days, intervals = [], []
     day = start_date
     while day <= end_date:

@@ -6,7 +6,7 @@ from django.db import transaction
 from django.db.models import Count, Max, Min, Q, QuerySet
 from django.utils import timezone
 
-from pyracast.accounts.authorization import WorkspaceAccess, confirm_access, require_platform_admin
+from pyracast.accounts.authorization import WorkspaceAccess, authorize, require_platform_admin
 from pyracast.epias import EpiasClient
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.metering.client import get_epias_client
@@ -190,7 +190,7 @@ NEVER_CONNECTED = EpiasStatus(
 
 def get_epias_status(plant_id: int, *, access: WorkspaceAccess) -> EpiasStatus:
     plant = Plant.objects.active().select_related("region").get(pk=plant_id)
-    confirm_access(access, plant.region.tenant_id)
+    authorize(access, plant.region.tenant_id)
     connection = EpiasConnection.objects.filter(plant=plant).first()
     return epias_connection_status(connection)
 

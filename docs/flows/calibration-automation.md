@@ -20,7 +20,7 @@ sequenceDiagram
     participant W as Worker
     A->>C: Turn automation on or off
     C->>DB: operator_scope resolves user and active plant
-    C->>C: authorize_workspace_admin(..., platform=True)
+    C->>C: authorize_change(Platform(user), ...)
     alt Platform role refused
         C-->>A: platform_admin_required before any row lock
     else Authorized

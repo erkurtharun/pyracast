@@ -10,6 +10,7 @@ from django.utils.translation import gettext as _
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from pyracast.accounts import support
+from pyracast.accounts.authorization import Platform
 from pyracast.accounts.invitations import (
     has_workspace_admin,
     reissue_workspace_invitation,
@@ -236,11 +237,7 @@ def invitation_reissue(request: HttpRequest, tenant_id: int, invitation_id: int)
     get_object_or_404(WorkspaceInvitation, pk=invitation_id, tenant_id=tenant_id)
     try:
         replacement = reissue_workspace_invitation(
-            _actor(request),
-            tenant_id,
-            invitation_id,
-            platform=True,
-            language=request.LANGUAGE_CODE,
+            Platform(_actor(request)), tenant_id, invitation_id, language=request.LANGUAGE_CODE
         )
     except ValidationError as refusal:
         messages.error(request, " ".join(refusal.messages))
@@ -254,9 +251,7 @@ def invitation_revocation(request: HttpRequest, tenant_id: int, invitation_id: i
     invitation = get_object_or_404(WorkspaceInvitation, pk=invitation_id, tenant_id=tenant_id)
     email = {"email": invitation.email}
     try:
-        revoked = revoke_workspace_invitation(
-            _actor(request), tenant_id, invitation.pk, platform=True
-        )
+        revoked = revoke_workspace_invitation(Platform(_actor(request)), tenant_id, invitation.pk)
     except ValidationError as refusal:
         messages.error(request, " ".join(refusal.messages))
     else:
@@ -302,7 +297,7 @@ def member_removal(
     errors: list[str] = []
     if request.method == "POST":
         try:
-            removed = remove_workspace_member(_actor(request), tenant_id, user_id, platform=True)
+            removed = remove_workspace_member(Platform(_actor(request)), tenant_id, user_id)
         except ValidationError as refusal:
             errors = refusal.messages
         else:

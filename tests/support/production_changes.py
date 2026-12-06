@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta
 
+from pyracast.accounts.authorization import Member
 from pyracast.metering.models import EpiasConnection
 from pyracast.plants.models import Plant
 from pyracast.plants.production_changes import (
@@ -21,7 +22,7 @@ def write(
 ) -> ObservationImportResult:
     assert plant.current_configuration_id is not None
     return change_production(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,

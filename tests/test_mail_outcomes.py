@@ -8,6 +8,7 @@ from django.core.mail.backends.base import BaseEmailBackend
 from django.template import TemplateSyntaxError
 from django.test import Client, override_settings
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import invite_workspace_member
 from pyracast.accounts.models import (
     Membership,
@@ -284,7 +285,7 @@ def test_invitation_records_the_delivery_outcome_per_error_class(
     tenant, administrator = workspace
     scripted.send_failure = failure
 
-    invitation = invite_workspace_member(administrator, tenant.pk, "guest@example.com")
+    invitation = invite_workspace_member(Member(administrator), tenant.pk, "guest@example.com")
     deliver_mail()
 
     assert invitation.delivery_status == "pending"
@@ -307,7 +308,7 @@ def test_invitation_template_error_at_send_time_sends_nothing_and_retries(
 
     monkeypatch.setattr("pyracast.accounts.invitations.render_to_string", broken)
 
-    invite_workspace_member(administrator, tenant.pk, "guest@example.com")
+    invite_workspace_member(Member(administrator), tenant.pk, "guest@example.com")
     deliver_mail()
 
     assert WorkspaceInvitation.objects.get().delivery_status == "pending"

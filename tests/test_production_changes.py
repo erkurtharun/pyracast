@@ -11,6 +11,7 @@ from django.db import IntegrityError, close_old_connections, connection, transac
 from django.test import Client
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.errors import ConflictError
 from pyracast.incidents.operations import finish_incident
@@ -166,7 +167,7 @@ def test_a_saved_status_uploaded_unchanged_under_an_outage_and_after_its_cancell
     expected = {"created": 0, "existing": 1, "count": 1, "ids": [saved]}
     assert _upload(client, base, plant, unchanged) == expected
     finish_incident(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -361,7 +362,7 @@ def test_preview_units_stale_token_and_missing_are_explicit(
     acquisition((config, provider(system, plant)), values=["0", None] + ["26"] * 22)
     start, _ = local_day_bounds(DAY, system.binding.timezone)
     result = preview_production(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -389,7 +390,7 @@ def test_current_configuration_and_meter_basis_boundaries(monkeypatch: pytest.Mo
     start, end = local_day_bounds(DAY, system.binding.timezone)
     first = write(system, plant, [edit(start, 2)])["ids"][0]
     revise_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -414,7 +415,7 @@ def test_current_configuration_and_meter_basis_boundaries(monkeypatch: pytest.Mo
         write(system, plant, [edit(start, 3, revision_id=first)])
     with pytest.raises(ValidationError, match="changed after these values were entered"):
         change_production(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             plant.pk,
@@ -498,7 +499,7 @@ def test_api_permissions_and_validation(monkeypatch: pytest.MonkeyPatch) -> None
     )
     with pytest.raises(PermissionDenied):
         change_production(
-            reader,
+            Member(reader),
             system.tenant.pk,
             system.region.pk,
             plant.pk,

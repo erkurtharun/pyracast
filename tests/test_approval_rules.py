@@ -7,6 +7,7 @@ from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.connections.contracts import ProviderError
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.validation import validate_binding
@@ -96,7 +97,7 @@ def test_approval_is_refused_when_the_declaration_changed_after_the_page_opened(
     client, _ = verified_admin()
     seen = page_actions(client, system.region)
     revise_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -225,7 +226,7 @@ def test_a_location_decision_without_a_location_change_is_refused() -> None:
 def test_a_double_location_approval_reports_the_approval_once() -> None:
     system = admin_system()
     change = request_location_change(
-        system.member,
+        Member(system.member),
         system.region.pk,
         system.tenant.pk,
         expected_revision=system.region.revision,
@@ -245,7 +246,7 @@ def test_a_double_location_approval_reports_the_approval_once() -> None:
 def test_a_location_decision_is_refused_after_the_review_status_changed() -> None:
     system = admin_system()
     change = request_location_change(
-        system.member,
+        Member(system.member),
         system.region.pk,
         system.tenant.pk,
         expected_revision=system.region.revision,
@@ -270,7 +271,11 @@ def customer_edit(system: System, plant: Plant, **changes: Any) -> None:
         **changes,
     }
     revise_plant(
-        system.member, system.tenant.pk, system.region.pk, plant.pk, PlantParameters(**values)
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        PlantParameters(**values),
     )
 
 
@@ -279,7 +284,7 @@ def edited_while_approved_then_back_in_review() -> tuple[System, Plant, SiteBind
     with a replacement binding; the first submission row still holds 100 MW."""
     system = make_system()
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(

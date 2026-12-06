@@ -9,6 +9,7 @@ from django.utils import timezone
 from dramatiq import Message
 from dramatiq.brokers.stub import StubBroker
 
+from pyracast.accounts.authorization import Member
 from pyracast.background.failures import PhaseOutcome
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import register_actors
@@ -64,7 +65,7 @@ def test_dispatch_skips_an_enrolled_plant_outside_an_eligible_region(
         system.region.timezone = "Europe/Berlin"
         system.region.save(update_fields=("timezone",))
     if inactive == "trashed":
-        trash_region(system.member, system.tenant.pk, system.region.pk)
+        trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
     assert method_phase()[1]().published == 0
     assert not MethodSlotJob.objects.exists()

@@ -13,6 +13,7 @@ from django.db.models.functions import JSONObject
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
+from pyracast.accounts.authorization import Platform, WorkspaceAccess
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.plants.models import (
     CapacityOrigin,
@@ -335,6 +336,10 @@ def row_state(row: Row, current: Row | None, today: date) -> Literal["current", 
     return "planned" if row.first_day > today else "past"
 
 
+def capacity_origin(access: WorkspaceAccess) -> CapacityOrigin:
+    return CapacityOrigin.PLATFORM if isinstance(access, Platform) else CapacityOrigin.WORKSPACE
+
+
 def record_capacity(
     plant: Plant,
     rows: Sequence[Row],
@@ -367,7 +372,7 @@ def declare_capacity(
     values: Values,
     production_start: date,
     *,
-    platform: bool,
+    origin: CapacityOrigin,
 ) -> None:
     now = timezone.now()
     today = local_day(now, region.timezone)
@@ -381,5 +386,5 @@ def declare_capacity(
         actor=actor,
         revision=1,
         recorded_at=now,
-        origin=CapacityOrigin.PLATFORM if platform else CapacityOrigin.WORKSPACE,
+        origin=origin,
     )

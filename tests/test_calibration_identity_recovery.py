@@ -4,6 +4,7 @@ from math import ceil, nextafter
 import pytest
 from django.db import transaction
 
+from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import Tenant
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.activation import activate_calibration
@@ -70,7 +71,7 @@ def test_durable_identity_recovery_obeys_promotion_and_observation_guards(
     ]
     incumbent.save()
     activation = activate_calibration(
-        system.admin, system.tenant.pk, system.region.pk, plant.pk, incumbent.pk
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, incumbent.pk
     )
     holdout_days = 7 if days >= 30 else max(2, ceil(days * 0.2))
     observations = []
@@ -184,7 +185,7 @@ def test_zero_only_holdout_cannot_validate_first_automatic_calibration(
     configuration = plant.current_configuration
     assert configuration is not None
     set_calibration_automation(
-        system.admin, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, enabled=True
     )
     observations = []
     for offset in range(30):

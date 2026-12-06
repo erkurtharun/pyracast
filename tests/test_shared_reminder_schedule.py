@@ -7,6 +7,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.test import Client
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, UserLanguagePreference, WorkspaceRole
 from pyracast.accounts.operations import reassign_workspace_admin
 from pyracast.forecasts.models import RequestAttempt
@@ -15,7 +16,7 @@ from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.operations import configure_reminders, get_reminder_schedule
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.regions.models import Region
-from tests.support.domain import NOW, make_system, member_access
+from tests.support.domain import NOW, make_system
 from tests.support.notifications import candidates, member_bound, member_set, schedule_addresses
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -30,7 +31,7 @@ def test_transfer_preserves_one_shared_schedule_and_its_deliveries(
     system.member.email = "configurer@example.com"
     system.member.save(update_fields=["email"])
     schedule = configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         expected_member_set=member_set(system.tenant.pk),
@@ -113,7 +114,7 @@ def test_schedule_survives_configurer_departure_and_other_workspaces_are_isolate
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     system = make_system(approved=True)
     schedule = configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         expected_member_set=member_set(system.tenant.pk),
@@ -136,7 +137,7 @@ def test_schedule_survives_configurer_departure_and_other_workspaces_are_isolate
         tenant=other, name="Other site", latitude=41, longitude=30, timezone="UTC"
     )
     other_schedule = configure_reminders(
-        actor,
+        Member(actor),
         other.pk,
         region.pk,
         expected_member_set=member_set(other.pk),
@@ -147,12 +148,10 @@ def test_schedule_survives_configurer_departure_and_other_workspaces_are_isolate
         now=NOW,
     )
     with pytest.raises(PermissionDenied):
-        get_reminder_schedule(
-            member_access(actor, other.pk), system.tenant.pk, system.region.pk, NOW
-        )
+        get_reminder_schedule(Member(actor), system.tenant.pk, system.region.pk, NOW)
     with pytest.raises(PermissionDenied):
         configure_reminders(
-            actor,
+            Member(actor),
             system.tenant.pk,
             system.region.pk,
             expected_member_set=member_set(system.tenant.pk),
@@ -178,7 +177,7 @@ def test_reminder_language_is_explicit_and_a_paused_schedule_may_keep_no_recipie
     system.member.save(update_fields=["email"])
     with pytest.raises(ValidationError, match="language"):
         configure_reminders(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             expected_member_set=member_set(system.tenant.pk),
@@ -189,7 +188,7 @@ def test_reminder_language_is_explicit_and_a_paused_schedule_may_keep_no_recipie
             now=NOW,
         )
     schedule = configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         expected_member_set=member_set(system.tenant.pk),

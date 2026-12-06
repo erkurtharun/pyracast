@@ -8,6 +8,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.invitations import invite_workspace_member
 from pyracast.accounts.models import (
     Language,
@@ -216,7 +217,7 @@ def test_a_location_decision_settles_the_request_and_returns_to_the_plant(
 ) -> None:
     system, _ = make_plant(monkeypatch)
     change = request_location_change(
-        system.member,
+        Member(system.member),
         system.region.pk,
         system.tenant.pk,
         expected_revision=system.region.revision,
@@ -406,7 +407,7 @@ def test_inviting_a_member_stores_the_invitation_and_opens_the_invitations() -> 
 def test_reissuing_and_revoking_an_invitation_store_it_and_open_the_invitations() -> None:
     tenant, _, _ = workspace()
     client, operator = verified_admin()
-    invitation = invite_workspace_member(operator, tenant.pk, "guest@example.com", platform=True)
+    invitation = invite_workspace_member(Platform(operator), tenant.pk, "guest@example.com")
     WorkspaceInvitation.objects.update(created_at=timezone.now() - timedelta(minutes=2))
     invitations = tenant_url(tenant, "#invitations-title")
 

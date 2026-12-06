@@ -6,6 +6,7 @@ import pytest
 from django.db import IntegrityError, transaction
 
 from pyracast.accounts.audit import SECURITY_EVENT_DETAILS, SecurityEvent
+from pyracast.accounts.authorization import Member
 from pyracast.db import violated_constraint
 from pyracast.plants.events import PLANT_EVENT_DETAILS, record_plant_event
 from pyracast.plants.models import PlantEvent, PlantEventAction
@@ -163,7 +164,7 @@ def test_location_change_events_name_their_request() -> None:
     def requested(latitude: float) -> int:
         system.region.refresh_from_db()
         return request_location_change(
-            system.member,
+            Member(system.member),
             system.region.pk,
             system.tenant.pk,
             expected_revision=system.region.revision,

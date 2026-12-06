@@ -20,6 +20,7 @@ from dramatiq.brokers.stub import StubBroker
 from pyracast import retention as dispatch_retention
 from pyracast import trash
 from pyracast.accounts import headless, retention
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.invitations import invite_workspace_member
 from pyracast.accounts.models import (
     Membership,
@@ -226,7 +227,7 @@ def test_an_invitation_to_a_workspace_being_reclaimed_waits_and_finds_it_gone(
     collect = Collector.collect
 
     def invite() -> None:
-        invite_workspace_member(administrator, tenant.pk, "guest@example.com", platform=True)
+        invite_workspace_member(Platform(administrator), tenant.pk, "guest@example.com")
 
     def invited_meanwhile(self: Collector, *args: Any, **kwargs: Any) -> Any:
         if not invitations:
@@ -255,7 +256,9 @@ def test_a_signup_that_signed_in_after_selection_keeps_its_invitation_while_it_i
     lock = retention._lock
 
     def invite() -> None:
-        invite_workspace_member(User.objects.get(pk=user.pk), tenant.pk, "guest@example.com")
+        invite_workspace_member(
+            Member(User.objects.get(pk=user.pk)), tenant.pk, "guest@example.com"
+        )
 
     def invited_once_the_account_is_locked(rows: Any) -> list[Any]:
         locked = lock(rows)
@@ -363,7 +366,7 @@ def retention_error() -> str:
 
 def expired_region(monkeypatch: pytest.MonkeyPatch, *, failing: bool) -> Region:
     system, _ = make_plant(monkeypatch)
-    trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     Region.objects.update(deleted_at=NOW - RETENTION - timedelta(days=1))
     if failing:
 

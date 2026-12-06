@@ -6,12 +6,11 @@ from typing import Any, cast
 from uuid import uuid4
 
 import pytest
-from django.contrib.auth.models import User
 from django.core.exceptions import PermissionDenied
 from django.db import connections, transaction
 from django.utils import timezone
 
-from pyracast.accounts.authorization import tenant_membership
+from pyracast.accounts.authorization import Authority, Member, WorkspaceAccess, authorize_change
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.accounts.operations import reassign_workspace_admin, remove_workspace_member
 from pyracast.change_requests import operations, preparation, queries
@@ -31,7 +30,7 @@ from tests.support.change_request_boundaries import (
     production_request,
     review_fingerprint,
 )
-from tests.support.domain import NOW, member_access
+from tests.support.domain import NOW
 from tests.support.metering import FixtureClient, connect, day_data
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -54,16 +53,16 @@ def blocked_approval(
     entered = Event()
     fingerprint = review_fingerprint(case, proposal)
 
-    def require_admin(actor: User, tenant_id: int, **options: Any) -> Membership:
-        if actor.pk == case.system.member.pk and options.get("role") == WorkspaceRole.ADMIN:
+    def require_admin(access: WorkspaceAccess, tenant_id: int, **options: Any) -> Authority:
+        if access == Member(case.system.member) and options.get("role") == WorkspaceRole.ADMIN:
             entered.set()
-        return tenant_membership(actor, tenant_id, **options)
+        return authorize_change(access, tenant_id, **options)
 
-    monkeypatch.setattr(operations, "tenant_membership", require_admin)
+    monkeypatch.setattr(operations, "authorize_change", require_admin)
     future = pool.submit(
         threaded_call,
         lambda: operations.approve_request(
-            case.system.member,
+            Member(case.system.member),
             case.system.tenant.pk,
             proposal.pk,
             review_fingerprint=fingerprint,
@@ -103,10 +102,15 @@ def test_decision_winning_tenant_lock_prevents_waiting_approval(
             assert entered.wait(timeout=10)
             if winner == "reject":
                 operations.reject_request(
-                    case.system.member, case.system.tenant.pk, proposal.pk, reason="Wrong equipment"
+                    Member(case.system.member),
+                    case.system.tenant.pk,
+                    proposal.pk,
+                    reason="Wrong equipment",
                 )
             else:
-                operations.withdraw_request(case.proposer, case.system.tenant.pk, proposal.pk)
+                operations.withdraw_request(
+                    Member(case.proposer), case.system.tenant.pk, proposal.pk
+                )
         with pytest.raises(ConflictError) as conflict:
             future.result(timeout=10)
     assert conflict.value.code == "request_already_closed"
@@ -160,7 +164,9 @@ def test_member_removal_does_not_discard_waiting_explicit_admin_approval(
             Tenant.objects.select_for_update().get(pk=case.system.tenant.pk)
             future, entered = blocked_approval(case, proposal, monkeypatch, pool)
             assert entered.wait(timeout=10)
-            remove_workspace_member(case.system.member, case.system.tenant.pk, case.proposer.pk)
+            remove_workspace_member(
+                Member(case.system.member), case.system.tenant.pk, case.proposer.pk
+            )
         result = future.result(timeout=10)
     assert result.status == "approved"
     assert result.proposer_membership_id == original_membership
@@ -197,18 +203,20 @@ def test_submission_waiting_for_removed_membership_cannot_create_orphan_proposal
     case = make_request_case(monkeypatch)
     entered = Event()
 
-    def require_member(actor: User, tenant_id: int, **options: Any) -> Membership:
+    def require_member(access: WorkspaceAccess, tenant_id: int, **options: Any) -> Authority:
         if options.get("role") == WorkspaceRole.VIEWER:
             entered.set()
-        return tenant_membership(actor, tenant_id, **options)
+        return authorize_change(access, tenant_id, **options)
 
-    monkeypatch.setattr(operations, "tenant_membership", require_member)
+    monkeypatch.setattr(operations, "authorize_change", require_member)
     with ThreadPoolExecutor(max_workers=1) as pool:
         with transaction.atomic():
             Tenant.objects.select_for_update().get(pk=case.system.tenant.pk)
             future = pool.submit(threaded_call, lambda: production_request(case))
             assert entered.wait(timeout=10)
-            remove_workspace_member(case.system.member, case.system.tenant.pk, case.proposer.pk)
+            remove_workspace_member(
+                Member(case.system.member), case.system.tenant.pk, case.proposer.pk
+            )
         with pytest.raises(PermissionDenied):
             future.result(timeout=10)
     assert not ChangeRequest.objects.exists()
@@ -226,12 +234,12 @@ def test_concurrent_submissions_preserve_idempotency_and_the_last_pending_slot(
     key = uuid4()
     entered = Event()
 
-    def require_member(actor: User, tenant_id: int, **options: Any) -> Membership:
+    def require_member(access: WorkspaceAccess, tenant_id: int, **options: Any) -> Authority:
         if options.get("role") == WorkspaceRole.VIEWER:
             entered.set()
-        return tenant_membership(actor, tenant_id, **options)
+        return authorize_change(access, tenant_id, **options)
 
-    monkeypatch.setattr(operations, "tenant_membership", require_member)
+    monkeypatch.setattr(operations, "authorize_change", require_member)
     with ThreadPoolExecutor(max_workers=1) as pool:
         with transaction.atomic():
             Tenant.objects.select_for_update().get(pk=case.system.tenant.pk)
@@ -300,7 +308,7 @@ def test_provider_publication_winning_plant_lock_invalidates_waiting_review_cont
             approving = pool.submit(
                 threaded_call,
                 lambda: operations.approve_request(
-                    case.system.member,
+                    Member(case.system.member),
                     case.system.tenant.pk,
                     proposal.pk,
                     review_fingerprint=fingerprint,
@@ -355,7 +363,7 @@ def test_detail_read_allows_publication_and_binds_fingerprint_to_returned_values
         connections.close_all()
         try:
             return queries.request_detail(
-                member_access(case.system.member, case.system.tenant.pk),
+                Member(case.system.member),
                 case.system.tenant.pk,
                 proposal.pk,
             )
@@ -384,7 +392,7 @@ def test_detail_read_allows_publication_and_binds_fingerprint_to_returned_values
     assert EpiasSnapshot.objects.filter(job=job).count() == 1
     with pytest.raises(ConflictError) as conflict:
         operations.approve_request(
-            case.system.member,
+            Member(case.system.member),
             case.system.tenant.pk,
             proposal.pk,
             review_fingerprint=cast(str, detail["review_fingerprint"]),

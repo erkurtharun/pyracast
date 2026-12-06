@@ -11,6 +11,7 @@ from django.db import connection, connections, transaction
 from django.db.models import Field
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import OutboundMail
 from pyracast.connections.models import BindingHealth, ProviderAccount, SiteBinding
 from pyracast.errors import ConflictError, ErrorCode
@@ -125,7 +126,7 @@ def test_a_change_of_either_dated_capacity_changes_the_declaration(
     before = declaration_fingerprint(system.region.pk)
 
     save_capacity(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,

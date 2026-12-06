@@ -5,6 +5,7 @@ from django.utils import translation
 from django.utils.functional import Promise
 from django.utils.translation import gettext, ngettext, pgettext
 
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.invitations import invite_workspace_member
 from pyracast.accounts.models import (
     Membership,
@@ -102,7 +103,7 @@ def test_the_workspace_page_names_the_roles_and_their_actions(
     Membership.objects.create(tenant=tenant, user=owner, role=WorkspaceRole.ADMIN)
     Membership.objects.create(tenant=tenant, user=member)
     submit_site(
-        owner,
+        Member(owner),
         tenant.pk,
         PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Console site"),
         Values(1.5, 1.5),
@@ -110,7 +111,7 @@ def test_the_workspace_page_names_the_roles_and_their_actions(
         longitude=29,
     )
     client, operator = verified_admin()
-    invite_workspace_member(operator, tenant.pk, "guest@example.com", platform=True)
+    invite_workspace_member(Platform(operator), tenant.pk, "guest@example.com")
     html = page(reverse("admin:workspace_tenant", args=(tenant.pk,)), language, client)
     for text in expected:
         assert text in html
@@ -287,7 +288,7 @@ def test_an_approved_plant_review_names_its_technical_details_revision(
 def test_a_location_review_names_the_new_approval(language: str, warning: str) -> None:
     system = make_system()
     request_location_change(
-        system.member,
+        Member(system.member),
         system.region.pk,
         system.tenant.pk,
         expected_revision=system.region.revision,
@@ -457,7 +458,7 @@ def test_the_record_browser_shows_a_waiting_location_change_in_review(
 ) -> None:
     system = make_system()
     request_location_change(
-        system.member,
+        Member(system.member),
         system.region.pk,
         system.tenant.pk,
         expected_revision=system.region.revision,

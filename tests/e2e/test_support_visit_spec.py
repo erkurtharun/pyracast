@@ -2,7 +2,8 @@ from decimal import ROUND_HALF_UP, Decimal
 
 import pytest
 
-from pyracast.accounts.models import SupportRead, SupportScreen
+from pyracast.accounts.authorization import Member
+from pyracast.accounts.models import SupportRead
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import MethodIssue
 from pyracast.plants.operations import create_plant
@@ -24,7 +25,7 @@ def test_a_support_visit_opens_forecast_and_leaves_from_the_console(web_gateway:
     system = accounts.system
     days = seed_forecast_days(system)
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(
@@ -57,6 +58,6 @@ def test_a_support_visit_opens_forecast_and_leaves_from_the_console(web_gateway:
     assert SupportRead.objects.filter(
         visit__user=accounts.console,
         visit__tenant_id=system.tenant.pk,
-        screen=SupportScreen.FORECAST,
+        resource="regions/plants/forecast",
         site_id=system.region.pk,
     ).exists()

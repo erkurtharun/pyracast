@@ -91,13 +91,9 @@ export function screenOf(pathname: string): Screen {
         : "other";
 }
 
-export function isWorkspaceScreen(tenant: number, pathname: string) {
+export function isWorkspaceAddress(tenant: number, pathname: string) {
     const prefix = workspace(tenant);
-    if (!pathname.startsWith(prefix)) return false;
-    const relative = pathname.slice(prefix.length);
-    if (["", "members/", "inbox/", "trash/"].includes(relative)) return true;
-    const plant = relative.match(/^plants\/[1-9]\d*\/([a-z]+)\/$/);
-    return isPlantSection(plant?.[1]);
+    return pathname === prefix.slice(0, -1) || pathname.startsWith(prefix);
 }
 
 export function routeId(value: string | undefined) {

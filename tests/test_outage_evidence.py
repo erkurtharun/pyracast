@@ -7,6 +7,7 @@ import pytest
 from django.test import Client
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Tenant
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import save_incident
@@ -59,7 +60,7 @@ def test_outage_keeps_zero_power_after_rename_and_eic_edit(
     day = date(2026, 11, 10)
     start, _ = local_day_bounds(day, system.binding.timezone)
     monkeypatch.setattr(timezone, "now", lambda: start + timedelta(hours=2))
-    scope = (system.member, system.tenant.pk, system.region.pk, plant.pk)
+    scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
     declared = plant.current_configuration_id
     incident(system, plant, start + timedelta(hours=1), None, available_dc_mw=0)
     edited = revise_plant(
@@ -95,7 +96,7 @@ def test_unknown_or_changed_configuration_never_invents_affected_power(
     )
     if capacity_changed:
         revise_plant(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             plant.pk,
@@ -122,7 +123,7 @@ def test_export_constraint_does_not_reduce_ac_generation(
 ) -> None:
     system, plant = make_plant(monkeypatch)
     revised = revise_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -154,7 +155,7 @@ def test_reopening_a_resolved_outage_declares_and_validates_the_current_configur
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    scope = (system.member, system.tenant.pk, system.region.pk, plant.pk)
+    scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
     start = NOW - timedelta(hours=3)
     outage = incident(system, plant, start, start + timedelta(hours=1), available_dc_mw=100)
     resolved_under = outage.declared_configuration_id
@@ -206,7 +207,7 @@ def test_outage_of_another_plant_or_tenant_answers_404_and_changes_nothing(
     neighbour_plant, foreign_plant = sibling_plant(system), sibling_plant(system)
     neighbour, foreign = (
         save_incident(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             target.region_id,
             target.pk,
@@ -276,8 +277,8 @@ def test_an_outage_scenario_retains_the_calibration_of_its_forecast(
 ) -> None:
     system, plant = make_plant(monkeypatch)
     ready = ready_run(system, plant)
-    scope = (system.member, system.tenant.pk, system.region.pk, plant.pk)
-    activate_calibration(system.admin, *scope[1:], ready.pk)
+    scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
+    activate_calibration(Platform(system.admin), *scope[1:], ready.pk)
     target = date(2026, 11, 10)
     snapshot = publish_snapshot(snapshot_for(system, target, collected_at=NOW))
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(days=1))
@@ -320,8 +321,8 @@ def test_scenario_of_a_calibrated_outlook_keeps_its_factor_and_flags_changed_evi
 ) -> None:
     system, plant = make_plant(monkeypatch)
     ready = ready_run(system, plant)
-    scope = (system.member, system.tenant.pk, system.region.pk, plant.pk)
-    activate_calibration(system.admin, *scope[1:], ready.pk)
+    scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
+    activate_calibration(Platform(system.admin), *scope[1:], ready.pk)
     target = date(2026, 11, 10)
     snapshot = publish_snapshot(snapshot_for(system, target, collected_at=NOW))
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(days=1))

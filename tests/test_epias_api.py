@@ -9,6 +9,7 @@ from django.contrib.auth.models import User
 from django.test import Client
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.epias import AUTH_URL, EpiasClient, EpiasDay, EpiasReading
 from pyracast.metering import operations
 from pyracast.metering.jobs import run_epias_job
@@ -16,7 +17,6 @@ from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot
 from pyracast.plants.models import Plant, ProductionObservation
 from pyracast.regions.models import Region
 from tests.support.api import verified_admin
-from tests.support.domain import member_access
 from tests.support.epias import PASSWORD, PLANT, USERNAME
 from tests.support.epias_api import archive_source, connected_source
 from tests.support.plant_api import setup_plant
@@ -114,7 +114,7 @@ def test_connection_status_reports_archived_settlement_dates() -> None:
     archive_source(connection, "settlement_injection", {8: "19"})
     status = operations.get_epias_status(
         connection.plant_id,
-        access=member_access(connection.connected_by, connection.plant.region.tenant_id),
+        access=Member(connection.connected_by),
     )
     assert status.first_settlement_date == date(2020, 1, 1)
     assert status.last_settlement_date == date(2020, 1, 1)

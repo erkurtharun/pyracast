@@ -5,8 +5,8 @@ import pytest
 from django.core.management import CommandError
 from django.utils import timezone
 
-from pyracast.accounts.authorization import Member
-from pyracast.accounts.models import Membership, Tenant
+from pyracast.accounts.authorization import Member, Platform
+from pyracast.accounts.models import Tenant
 from pyracast.background.failures import PhaseOutcome
 from pyracast.connections.contracts import ProviderData
 from pyracast.connections.currency import binding_is_current
@@ -44,22 +44,22 @@ def test_trashed_location_blocks_domain_and_restores_access(
     system, plant = make_plant(monkeypatch)
     configuration = plant.current_configuration
     assert configuration is not None
-    trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     assert not binding_is_current(system.binding)
     assert not configuration_is_current(configuration)
     assert prepare_calibration(plant.pk) is None
     with pytest.raises(Region.DoesNotExist):
-        reset_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk)
+        reset_calibration(Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk)
     with pytest.raises(Region.DoesNotExist):
         plant_outlook(
-            Member(Membership.objects.get(user=system.member, tenant=system.tenant)),
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             plant.pk,
             target_date=date(2026, 11, 10),
             resolution_minutes=30,
         )
-    restore_region(system.member, system.tenant.pk, system.region.pk)
+    restore_region(Member(system.member), system.tenant.pk, system.region.pk)
     assert configuration_is_current(configuration)
 
 
@@ -72,7 +72,7 @@ def test_region_trash_prevents_inflight_publication_and_new_jobs(
     assert lease is not None
     snapshot = persist_snapshot(lease, ProviderData({}, ()), NOW)
     assert snapshot is not None
-    trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     assert not publish(lease, snapshot, {}, NOW)
     assert not ForecastResult.objects.exists()
     assert enqueue_collections(NOW + timedelta(days=1)) == []
@@ -148,7 +148,7 @@ def test_collection_candidate_purged_before_region_lock(monkeypatch: pytest.Monk
     system, _ = make_plant(monkeypatch)
 
     def purge() -> None:
-        trash_region(system.member, system.tenant.pk, system.region.pk)
+        trash_region(Member(system.member), system.tenant.pk, system.region.pk)
         purge_expired(NOW + timedelta(days=31))
 
     assert (
@@ -165,7 +165,7 @@ def test_reminder_candidate_purged_before_region_lock(monkeypatch: pytest.Monkey
     saved(system)
 
     def purge() -> None:
-        trash_region(system.member, system.tenant.pk, system.region.pk)
+        trash_region(Member(system.member), system.tenant.pk, system.region.pk)
         purge_expired(NOW + timedelta(days=31))
 
     assert (
@@ -183,7 +183,7 @@ def test_calibration_identity_purged_before_region_lock(
     run = request_run(system, plant)
 
     def purge() -> None:
-        trash_region(system.member, system.tenant.pk, system.region.pk)
+        trash_region(Member(system.member), system.tenant.pk, system.region.pk)
         purge_expired(NOW + timedelta(days=31))
 
     assert (

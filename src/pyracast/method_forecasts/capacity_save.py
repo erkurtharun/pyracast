@@ -7,7 +7,8 @@ from django.db import transaction
 from django.db.models import Max
 from django.utils import timezone
 
-from pyracast.accounts.authorization import authorize_workspace_admin
+from pyracast.accounts.authorization import WorkspaceAccess, authorize_change
+from pyracast.accounts.models import WorkspaceRole
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.method_forecasts.outage_runtime import recheck_capacity_history
 from pyracast.plants.calibration_runs import SupersedeReason, supersede_open_runs
@@ -17,6 +18,7 @@ from pyracast.plants.capacity import (
     Operation,
     Row,
     apply,
+    capacity_origin,
     capacity_rows,
     details,
     first_difference,
@@ -42,17 +44,16 @@ from pyracast.regions.models import Region
 
 
 def save_capacity(
-    actor: User,
+    access: WorkspaceAccess,
     tenant_id: int,
     region_id: int,
     plant_id: int,
     revision: int,
     operation: Operation,
-    *,
-    platform: bool = False,
 ) -> Plant:
+    origin = capacity_origin(access)
     with transaction.atomic():
-        authorize_workspace_admin(actor, tenant_id, platform=platform)
+        actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
         region = Region.objects.active().select_for_update().get(pk=region_id, tenant_id=tenant_id)
         plant = _locked_plant(pk=plant_id, region=region)
         plant.region = region
@@ -63,7 +64,7 @@ def save_capacity(
             raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
         latest = PlantCapacity.objects.filter(plant=plant).latest("revision")
         before = capacity_rows(latest)
-        if platform and (
+        if origin == CapacityOrigin.PLATFORM and (
             not isinstance(operation, Correct)
             or plant.current_configuration_id is not None
             or operation.row.entry != before[0].entry
@@ -92,7 +93,7 @@ def save_capacity(
         )
         if after is not None:
             record_capacity_change(
-                actor, plant, latest.revision + 1, operation, before, after, now, platform=platform
+                actor, plant, latest.revision + 1, operation, before, after, now, origin=origin
             )
         return plant
 
@@ -128,7 +129,14 @@ def revise_pending_declaration(
     )
     if after is not None:
         record_capacity_change(
-            actor, plant, revision + 1, operation, before, after, now, platform=True
+            actor,
+            plant,
+            revision + 1,
+            operation,
+            before,
+            after,
+            now,
+            origin=CapacityOrigin.PLATFORM,
         )
     return changed or after is not None
 
@@ -142,15 +150,10 @@ def record_capacity_change(
     after: Sequence[Row],
     now: datetime,
     *,
-    platform: bool,
+    origin: CapacityOrigin,
 ) -> None:
     stored = record_capacity(
-        plant,
-        after,
-        actor=actor,
-        revision=revision,
-        recorded_at=now,
-        origin=CapacityOrigin.PLATFORM if platform else CapacityOrigin.WORKSPACE,
+        plant, after, actor=actor, revision=revision, recorded_at=now, origin=origin
     )
     record_plant_event(
         PlantEventAction.CAPACITY_CHANGED,

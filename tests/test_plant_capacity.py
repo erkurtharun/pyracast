@@ -7,6 +7,7 @@ from django.contrib.auth.models import User
 from django.db import IntegrityError, transaction
 from django.test import Client
 
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.accounts.operations import reassign_workspace_admin
 from pyracast.errors import DomainError
@@ -136,7 +137,7 @@ def test_suspended_plants_refuse_capacity_edits(capacity_site: CapacitySite) -> 
 
 def test_trashed_plants_have_no_capacity_write_route(capacity_site: CapacitySite) -> None:
     site = capacity_site
-    trash_region(site.system.member, site.system.tenant.pk, site.system.region.pk)
+    trash_region(Member(site.system.member), site.system.tenant.pk, site.system.region.pk)
     assert site.save("add", **FUTURE).status_code == 404
 
 
@@ -684,13 +685,12 @@ def test_the_platform_administrator_corrects_only_an_unapproved_earliest_row(
     platform = User.objects.create_superuser(username="platform", email="platform@example.com")
     with pytest.raises(DomainError) as refused:
         save_capacity(
-            platform,
+            Platform(platform),
             site.system.tenant.pk,
             site.system.region.pk,
             site.plant.pk,
             1,
             Correct(Row(1, EARLIEST, 93.01, 121.08 + 1)),
-            platform=True,
         )
     assert refused.value.code == "invalid_request"
     assert not PlantEvent.objects.filter(plant=site.plant, action="capacity_changed")

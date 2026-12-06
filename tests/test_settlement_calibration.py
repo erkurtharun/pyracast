@@ -3,6 +3,7 @@ from typing import Any
 
 import pytest
 
+from pyracast.accounts.authorization import Platform
 from pyracast.errors import DomainError
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import EpiasConnection
@@ -191,7 +192,9 @@ def test_changed_settlement_identity_cannot_publish_or_activate(
     connection.eic = "OTHER"
     connection.save()
     with pytest.raises(DomainError) as refusal:
-        activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, ready.pk)
+        activate_calibration(
+            Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, ready.pk
+        )
     assert (refusal.value.code, refusal.value.messages) == (
         "production_source_changed",
         [

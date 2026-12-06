@@ -7,6 +7,7 @@ import pytest
 from django.db import connection
 from dramatiq.brokers.stub import StubBroker
 
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.background.failures import ItemsFailedError
 from pyracast.connections.contracts import ProviderData
 from pyracast.connections.models import ProviderAccount, SiteBinding
@@ -56,7 +57,7 @@ def write_observations(system: System, plant: Plant, _: Path) -> None:
 
 def enable_automation(system: System, plant: Plant, _: Path) -> None:
     set_calibration_automation(
-        system.admin, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, enabled=True
     )
 
 
@@ -261,7 +262,7 @@ def automated_candidate(system: System, plant: Plant) -> CalibrationRun:
             start += timedelta(hours=1)
     assert plant.current_configuration_id is not None
     import_observations(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
