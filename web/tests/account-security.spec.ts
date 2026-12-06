@@ -372,9 +372,9 @@ for (const [language, copy, forecastHint] of [
                     if (platform) {
                         await expect(hint).toHaveCount(0);
                     } else {
-                        await expect
-                            .soft(code)
-                            .toHaveAccessibleDescription(forecastHint);
+                        await expect(code).toHaveAccessibleDescription(
+                            forecastHint,
+                        );
                     }
                     await expect(verify).toBeEnabled();
                 }

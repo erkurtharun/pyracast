@@ -340,7 +340,7 @@ function RecipientSection({
         return `${stored} · ${effective}`;
     };
     const { prefix, focusRow } = useRowFocus(form.rows);
-    const addressHintId = `${prefix}-address-hint`;
+    const otherAddressesHintId = `${prefix}-other-addresses-hint`;
     const added = new Map(
         addresses.added.map((item) => [identity(item.address), item]),
     );
@@ -455,131 +455,145 @@ function RecipientSection({
                     )}
                 </details>
             )}
-            <p className="recipient-label">{t("otherAddresses")}</p>
-            {manage && (
-                <p className="fine" id={addressHintId}>
-                    {t("sharedAddressHint")}
-                </p>
-            )}
-            {!manage && (
-                <ul className={styles.members}>
-                    {addresses.added.map((item) => (
-                        <li key={item.address} className={styles.member}>
-                            <span className={styles.identity}>
-                                {item.address}
-                            </span>
-                            {visible && item.eligible && (
-                                <span className={styles.state}>
-                                    {placementLabel(item.role, item.placement)}
+            <fieldset
+                aria-describedby={manage ? otherAddressesHintId : undefined}
+            >
+                <legend className="recipient-label">
+                    {t("otherAddresses")}
+                </legend>
+                {manage && (
+                    <p className="fine" id={otherAddressesHintId}>
+                        {t("sharedAddressHint")}
+                    </p>
+                )}
+                {!manage && (
+                    <ul className={styles.members}>
+                        {addresses.added.map((item) => (
+                            <li key={item.address} className={styles.member}>
+                                <span className={styles.identity}>
+                                    {item.address}
                                 </span>
-                            )}
-                        </li>
-                    ))}
-                </ul>
-            )}
-            {manage &&
-                form.rows.map((row, index) => {
-                    const id = `${prefix}-${row.id}`;
-                    const roleHintId = `${id}-role`;
-                    const key = typedIdentity(row.text);
-                    const item = added.get(key);
-                    const member = members.get(key);
-                    const control = controls.get(key);
-                    const pending = visible && !!key && !item;
-                    return (
-                        <div className={styles.entry} key={row.id}>
-                            <div className="recipient-row">
-                                <label className="field" htmlFor={id}>
-                                    {t("emailAddress", { index: index + 1 })}
-                                    <input
-                                        id={id}
-                                        name="recipients"
-                                        type="email"
-                                        autoCapitalize="none"
-                                        autoCorrect="off"
-                                        value={row.text}
-                                        aria-describedby={
-                                            pending
-                                                ? `${addressHintId} ${roleHintId}`
-                                                : addressHintId
-                                        }
-                                        onChange={(event) => {
-                                            const text = event.target.value;
-                                            setRows((rows) =>
-                                                rows.map((other) =>
-                                                    other.id === row.id
-                                                        ? { ...other, text }
-                                                        : other,
-                                                ),
-                                            );
-                                        }}
-                                    />
-                                </label>
-                                {form.rows.length > 1 && (
-                                    <button
-                                        className="button secondary"
-                                        type="button"
-                                        aria-label={t("removeEmailAddress", {
+                                {visible && item.eligible && (
+                                    <span className={styles.state}>
+                                        {placementLabel(
+                                            item.role,
+                                            item.placement,
+                                        )}
+                                    </span>
+                                )}
+                            </li>
+                        ))}
+                    </ul>
+                )}
+                {manage &&
+                    form.rows.map((row, index) => {
+                        const id = `${prefix}-${row.id}`;
+                        const roleHintId = `${id}-role`;
+                        const key = typedIdentity(row.text);
+                        const item = added.get(key);
+                        const member = members.get(key);
+                        const control = controls.get(key);
+                        const pending = visible && !!key && !item;
+                        return (
+                            <div className={styles.entry} key={row.id}>
+                                <div className="recipient-row">
+                                    <label className="field" htmlFor={id}>
+                                        {t("emailAddress", {
                                             index: index + 1,
                                         })}
-                                        onClick={() => {
-                                            const neighbour =
-                                                form.rows[index + 1] ??
-                                                form.rows[index - 1];
-                                            if (neighbour)
-                                                focusRow(neighbour.id);
-                                            setRows((rows) =>
-                                                rows.filter(
-                                                    (other) =>
-                                                        other.id !== row.id,
-                                                ),
-                                            );
-                                        }}
-                                    >
-                                        <span aria-hidden="true">&times;</span>
-                                    </button>
+                                        <input
+                                            id={id}
+                                            name="recipients"
+                                            type="email"
+                                            autoCapitalize="none"
+                                            autoCorrect="off"
+                                            value={row.text}
+                                            aria-describedby={
+                                                pending ? roleHintId : undefined
+                                            }
+                                            onChange={(event) => {
+                                                const text = event.target.value;
+                                                setRows((rows) =>
+                                                    rows.map((other) =>
+                                                        other.id === row.id
+                                                            ? { ...other, text }
+                                                            : other,
+                                                    ),
+                                                );
+                                            }}
+                                        />
+                                    </label>
+                                    {form.rows.length > 1 && (
+                                        <button
+                                            className="button secondary"
+                                            type="button"
+                                            aria-label={t(
+                                                "removeEmailAddress",
+                                                {
+                                                    index: index + 1,
+                                                },
+                                            )}
+                                            onClick={() => {
+                                                const neighbour =
+                                                    form.rows[index + 1] ??
+                                                    form.rows[index - 1];
+                                                if (neighbour)
+                                                    focusRow(neighbour.id);
+                                                setRows((rows) =>
+                                                    rows.filter(
+                                                        (other) =>
+                                                            other.id !== row.id,
+                                                    ),
+                                                );
+                                            }}
+                                        >
+                                            <span aria-hidden="true">
+                                                &times;
+                                            </span>
+                                        </button>
+                                    )}
+                                </div>
+                                {visible &&
+                                    item &&
+                                    control?.target.kind === "typed" && (
+                                        <div className={styles.placement}>
+                                            <RoleControl
+                                                name={`${prefix}-t-${row.id}`}
+                                                address={item.address}
+                                                checked={choiceOf(
+                                                    control,
+                                                    item.role,
+                                                )}
+                                                choose={choose(control)}
+                                            />
+                                            {member && (
+                                                <span className="field-hint">
+                                                    {t(`kinds.${member.kind}`)}
+                                                </span>
+                                            )}
+                                        </div>
+                                    )}
+                                {pending && (
+                                    <p className="fine" id={roleHintId}>
+                                        {t("roleOnceSaved")}
+                                    </p>
                                 )}
                             </div>
-                            {visible &&
-                                item &&
-                                control?.target.kind === "typed" && (
-                                    <div className={styles.placement}>
-                                        <RoleControl
-                                            name={`${prefix}-t-${row.id}`}
-                                            address={item.address}
-                                            checked={choiceOf(
-                                                control,
-                                                item.role,
-                                            )}
-                                            choose={choose(control)}
-                                        />
-                                        {member && (
-                                            <span className="field-hint">
-                                                {t(`kinds.${member.kind}`)}
-                                            </span>
-                                        )}
-                                    </div>
-                                )}
-                            {pending && (
-                                <p className="fine" id={roleHintId}>
-                                    {t("roleOnceSaved")}
-                                </p>
-                            )}
-                        </div>
-                    );
-                })}
-            <button
-                className="button secondary"
-                type="button"
-                onClick={() => {
-                    const id =
-                        Math.max(-1, ...form.rows.map((row) => row.id)) + 1;
-                    focusRow(id);
-                    setRows((rows) => [...rows, { id, text: "" }]);
-                }}
-            >
-                {t("addAddress")}
-            </button>
+                        );
+                    })}
+                <button
+                    className="button secondary"
+                    type="button"
+                    onClick={() => {
+                        const id =
+                            Math.max(-1, ...form.rows.map((row) => row.id)) + 1;
+                        focusRow(id);
+                        setRows((rows) => [...rows, { id, text: "" }]);
+                    }}
+                >
+                    {t("addAddress")}
+                </button>
+            </fieldset>
             {shown.length > 0 && (
                 <button
                     type="button"

@@ -810,7 +810,7 @@ details + .toolbar {
     position: relative;
     margin: var(--space-5) 0;
 }
-.reminder-recipients legend {
+.reminder-recipients > legend {
     font-size: 14px;
     font-weight: 600;
 }
@@ -860,6 +860,7 @@ details + .toolbar {
 }
 .recipient-label {
     margin: var(--space-3) 0 var(--space-2);
+    padding: 0;
     font-size: 13px;
     font-weight: 600;
 }
