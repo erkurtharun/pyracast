@@ -84,6 +84,7 @@ class ReminderInput(InputSerializer):
         max_length=MAX_REMINDER_TIMES,
     )
     expected_revision = serializers.IntegerField(min_value=0)
+    expected_member_set = DisclosureField(required=False)
     hide_recipients = serializers.BooleanField(required=False)
     # A list field publishes its bound as maxItems; a list serializer's bound is not published.
     address_roles = serializers.ListField(
@@ -196,6 +197,7 @@ class ReminderOutput(serializers.Serializer[ReminderOverview]):
     recipient_limit_exceeded = serializers.BooleanField()
     daily_reminder_limit = serializers.IntegerField()
     addresses = ReminderAddressesOutput(allow_null=True)
+    member_set = serializers.RegexField(DISCLOSURE, allow_null=True)
     deliveries = ReminderDeliveryOutput(many=True)
 
 

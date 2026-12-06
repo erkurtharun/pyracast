@@ -29,6 +29,7 @@ from pyracast.notifications.recipients import (
     disclosure_digest,
     effective,
     explicit_recipients,
+    member_set_digest,
     placements,
     reads_people,
     recipient_key,
@@ -119,6 +120,7 @@ class ReminderOverview:
     recipient_limit_exceeded: bool
     daily_reminder_limit: int
     addresses: ReminderAddresses | None
+    member_set: str | None
     deliveries: list[ReminderDelivery]
     disclosure: str | None = None
 
@@ -316,6 +318,7 @@ def reminder_overview(
         recipient_limit_exceeded=len(assessment.recipients) > limit,
         daily_reminder_limit=MAX_REMINDER_TIMES,
         addresses=addresses,
+        member_set=member_set_digest(members) if administrator else None,
         deliveries=[
             _delivery(delivery, now, administrator=administrator) for delivery in deliveries
         ],

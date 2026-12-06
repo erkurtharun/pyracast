@@ -223,7 +223,7 @@ function OutcomeLine({
             {kept &&
                 outcome !== "saved" &&
                 outcome !== "lost" &&
-                ` ${t("editsKept", { outcome })}`}
+                ` ${t("editsKept")}`}
         </p>
     );
 }
@@ -277,7 +277,7 @@ function ReminderSettings({ scope, region }: ReminderProps) {
                     own = true;
                     focused.current = null;
                     // A changed list is never merged with a stale draft: that could resend a person who left.
-                    // A draft kept after an unknown outcome keeps its revision, so a committed save refuses it.
+                    // A draft kept after an unknown outcome keeps its revision and members, so a committed save refuses it.
                     return {
                         draft:
                             outcome !== "changed" &&

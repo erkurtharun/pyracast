@@ -10684,6 +10684,10 @@
                         "type": "integer",
                         "minimum": 0
                     },
+                    "expected_member_set": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
+                    },
                     "hide_recipients": {
                         "type": "boolean"
                     },
@@ -10797,6 +10801,11 @@
                         ],
                         "nullable": true
                     },
+                    "member_set": {
+                        "type": "string",
+                        "nullable": true,
+                        "pattern": "^[0-9a-f]{64}$"
+                    },
                     "deliveries": {
                         "type": "array",
                         "items": {
@@ -10812,6 +10821,7 @@
                     "hide_recipients",
                     "include_workspace_members",
                     "language",
+                    "member_set",
                     "morning_update",
                     "recipient_count",
                     "recipient_limit",
@@ -10876,6 +10886,11 @@
                         ],
                         "nullable": true
                     },
+                    "member_set": {
+                        "type": "string",
+                        "nullable": true,
+                        "pattern": "^[0-9a-f]{64}$"
+                    },
                     "deliveries": {
                         "type": "array",
                         "items": {
@@ -10896,6 +10911,7 @@
                     "hide_recipients",
                     "include_workspace_members",
                     "language",
+                    "member_set",
                     "morning_update",
                     "recipient_count",
                     "recipient_limit",

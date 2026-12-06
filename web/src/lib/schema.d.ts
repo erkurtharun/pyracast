@@ -2952,6 +2952,7 @@ export interface components {
             recipients: string[];
             times: string[];
             expected_revision: number;
+            expected_member_set?: string;
             hide_recipients?: boolean;
             address_roles?: components["schemas"]["AddressRoleInput"][];
             member_roles?: components["schemas"]["MemberRoleInput"][];
@@ -2986,6 +2987,7 @@ export interface components {
             recipient_limit_exceeded: boolean;
             daily_reminder_limit: number;
             addresses: components["schemas"]["ReminderAddressesOutput"] | null;
+            member_set: string | null;
             deliveries: components["schemas"]["ReminderDeliveryOutput"][];
         };
         ReminderPreviewOutput: {
@@ -3003,6 +3005,7 @@ export interface components {
             recipient_limit_exceeded: boolean;
             daily_reminder_limit: number;
             addresses: components["schemas"]["ReminderAddressesOutput"] | null;
+            member_set: string | null;
             deliveries: components["schemas"]["ReminderDeliveryOutput"][];
             disclosure: string;
         };

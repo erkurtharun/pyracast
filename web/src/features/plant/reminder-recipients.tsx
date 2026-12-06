@@ -28,6 +28,7 @@ import {
     edited,
     type Addresses,
     type Answer,
+    type Base,
     type Body,
     type Choice,
     type Desk,
@@ -623,6 +624,10 @@ export function ReminderEditor({
     const wrapper = useRef<HTMLDivElement>(null);
     const { draft } = desk.panel;
     const form = formOf(answer, draft);
+    const opened: Base = {
+        revision: answer.revision,
+        member_set: answer.member_set,
+    };
     const update = (change: (draft: Draft) => Draft) =>
         desk.change((now) => {
             const started = edited(now.draft);
@@ -631,9 +636,7 @@ export function ReminderEditor({
                 outcome: started ? now.outcome : "none",
                 draft: {
                     ...change(now.draft),
-                    base: started
-                        ? (now.draft.base ?? answer.revision)
-                        : answer.revision,
+                    base: started ? (now.draft.base ?? opened) : opened,
                 },
             };
         });

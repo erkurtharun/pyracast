@@ -196,7 +196,7 @@
             "unknown": "It is not known whether it was saved.",
             "lost": "Could not be saved. You are no longer the workspace administrator."
         },
-        "editsKept": "{outcome, select, changed {Your edits are kept; check them and save again.} other {Your edits are kept.}}"
+        "editsKept": "Your edits are kept."
     },
     "Outages": {
         "plantOutages": "Outages",

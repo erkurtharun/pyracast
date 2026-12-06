@@ -1122,7 +1122,7 @@ test("a new typed address offers its role only once it is saved", async ({
     await expect(line(page, ONCE_SAVED)).toHaveCount(0);
 });
 
-test("a choice for a member who leaves is removed with a line naming the choice and the address, and the rest of the draft stays", async ({
+test("a choice for a member who leaves is removed with a line naming the choice and the address, the rest of the draft stays and its save is refused because the members changed", async ({
     page,
 }) => {
     const { persons } = await reminderApi(page, {
@@ -1140,12 +1140,16 @@ test("a choice for a member who leaves is removed with a line naming the choice 
     await expect(line(page, DROPPED("Bcc", MEMBER))).toBeVisible();
     await expect(radio(page, THIRD, "To")).toBeChecked();
     await expect(time(page, 1)).toHaveValue("09:00");
-    const { body } = await saveVisible(page);
+    const refused = nextRequest(page, isPreview);
+    await saveButton(page).click();
+    const body = (await refused).postDataJSON();
     expect(body.member_roles).toEqual([
         { memberships: [3], address: THIRD, role: "to" },
     ]);
     expect(body.times).toEqual(["09:00"]);
+    await expect(line(page, CHANGED)).toBeFocused();
     await expect(line(page, DROPPED("Bcc", MEMBER))).toHaveCount(0);
+    await expect(time(page, 1)).toHaveValue("08:00");
 });
 
 test("a choice on a typed address whose row went elsewhere is dropped and named, never moved to the member who now holds the address", async ({
@@ -3254,8 +3258,11 @@ for (const schedule of ["hidden", "visible", "unsaved"] as const)
             const after = (await call("GET")).json;
 
             if (schedule === "unsaved") {
+                expect(after.member_set).toMatch(DIGEST);
+                expect(after.member_set).not.toBe(before.member_set);
                 expect(after).toEqual({
                     ...before,
+                    member_set: after.member_set,
                     workspace_member_count: 1,
                     addresses: {
                         ...before.addresses,

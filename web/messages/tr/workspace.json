@@ -196,7 +196,7 @@
             "unknown": "Kaydedilip kaydedilmediği bilinmiyor.",
             "lost": "Kaydedilemedi. Artık çalışma alanı yöneticisi değilsiniz."
         },
-        "editsKept": "{outcome, select, changed {Düzenlemeleriniz duruyor; kontrol edip yeniden kaydedin.} other {Düzenlemeleriniz duruyor.}}"
+        "editsKept": "Düzenlemeleriniz duruyor."
     },
     "Outages": {
         "plantOutages": "Kesintiler",

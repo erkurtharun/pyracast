@@ -378,6 +378,13 @@ def disclosure_digest(
     return hashlib.sha256(canonical.encode("ascii")).hexdigest()
 
 
+def member_set_digest(members: Workspace) -> str:
+    """A digest of the active memberships, so a draft opened before one left or joined is
+    refused."""
+    canonical = json.dumps(sorted(members.active), separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("ascii")).hexdigest()
+
+
 def _lists(raw: bytes) -> tuple[list[str] | None, ...]:
     """Each header's addr-specs, `[]` when absent, `None` when repeated, empty or defective."""
     parsed = BytesParser(policy=policy.default).parsebytes(raw, headersonly=True)
@@ -621,17 +628,19 @@ def remove_member_recipients(
         .order_by("pk")
         .values_list("pk", flat=True)
     )
-    keys = {key for address in emails if (key := recipient_key(address))}
-    keys.update(
+    own = {key for address in emails if (key := recipient_key(address))}
+    # A tied row's key may be an address the person gave up: it goes only with its ties, so
+    # another plant's untied row of that address stays.
+    tied = set(
         ReminderRecipient.objects.filter(
             schedule__region_id__in=regions, ties__membership_id=membership_id
         ).values_list("key", flat=True)
     )
-    departure = plan_departure(account_id, frozenset({membership_id}), regions, keys)
+    departure = plan_departure(account_id, frozenset({membership_id}), regions, own)
     list(departure.recipients().select_for_update().order_by("pk").values_list("pk", flat=True))
     list(departure.tie_rows().select_for_update().order_by("pk").values_list("pk", flat=True))
     departure.apply()
-    _revoke_unauthorized(tenant_id, membership_id, keys)
+    _revoke_unauthorized(tenant_id, membership_id, own | tied)
 
 
 def _revoke_unauthorized(tenant_id: int, leaving: int, keys: set[str]) -> None:

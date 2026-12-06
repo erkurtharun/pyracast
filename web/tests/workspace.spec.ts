@@ -874,6 +874,7 @@ test("mock contract: saves cached forecast reminders without provider queries", 
         language: "en",
         times: ["08:00", "17:30"],
         expected_revision: 0,
+        expected_member_set: expect.stringMatching(/^[0-9a-f]{64}$/),
         hide_recipients: true,
     });
     await expect(
