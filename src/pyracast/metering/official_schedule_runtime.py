@@ -5,7 +5,7 @@ from functools import partial
 from uuid import UUID
 
 from django.db import transaction
-from django.db.models import Case, F, Q, When
+from django.db.models import Case, F, Q, QuerySet, When
 from django.utils import timezone
 from dramatiq import Actor
 
@@ -313,13 +313,18 @@ def deliver_official_schedule(job_id: int) -> None:
     run_official_schedule_job(job_id)
 
 
+def due_official_collections(now: datetime) -> QuerySet[OfficialScheduleJob]:
+    candidates = OfficialScheduleJob.objects.filter(due(now), days_begun(now))
+    if ScheduleDiscoveryJob.objects.filter(due(now)).exists():
+        candidates = candidates.filter(retry_until__gt=now)
+    return candidates
+
+
 @transaction.atomic
 def reserve_official_schedule_jobs(now: datetime) -> list[int]:
     if not provider_available(now):
         return []
-    candidates = OfficialScheduleJob.objects.filter(due(now), days_begun(now))
-    if ScheduleDiscoveryJob.objects.filter(due(now)).exists():
-        candidates = candidates.filter(retry_until__gt=now)
+    candidates = due_official_collections(now)
     ids = list(
         candidates.select_for_update(skip_locked=True)
         .alias(

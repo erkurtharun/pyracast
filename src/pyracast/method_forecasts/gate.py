@@ -1,5 +1,6 @@
 from datetime import UTC, date, datetime, time, timedelta
 
+from pyracast.forecast_method.availability import PUBLICATION_LAG
 from pyracast.forecast_method.contract import Member
 from pyracast.update_clock import is_morning
 
@@ -12,13 +13,6 @@ CYCLES = {
     Member.IFS025: (18,),
 }
 PREVIOUS_CYCLE = {Member.ICON_GLOBAL: 18}
-# Inferred provider publication lags from the observed morning runs.
-AVAILABLE_AFTER = {
-    Member.ICON_GLOBAL: timedelta(hours=5),
-    Member.GFS: timedelta(hours=5, minutes=30),
-    Member.AIFS025: timedelta(hours=6, minutes=30),
-    Member.IFS025: timedelta(hours=8),
-}
 
 
 def cycle_at(day: date, cycle: int) -> datetime:
@@ -26,7 +20,7 @@ def cycle_at(day: date, cycle: int) -> datetime:
 
 
 def gate_run(member: Member, slot: datetime) -> datetime:
-    available = slot.astimezone(UTC) - AVAILABLE_AFTER[member]
+    available = slot.astimezone(UTC) - PUBLICATION_LAG[member]
     return max(
         cycle_at(day, cycle)
         for day in (available.date() - DAY, available.date())

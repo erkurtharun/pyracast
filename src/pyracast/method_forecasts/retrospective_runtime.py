@@ -7,10 +7,11 @@ from functools import partial
 from typing import cast
 from uuid import UUID
 
-from django.db import OperationalError, connection, transaction
+from django.db import OperationalError, transaction
 from django.utils import timezone
 from dramatiq import Actor
 
+from pyracast.background.admission import lock_admission, try_admission_lock
 from pyracast.background.claims import claim_unless_contended
 from pyracast.background.deadlines import LEASE
 from pyracast.background.failures import log_failure
@@ -33,17 +34,17 @@ from pyracast.regions.models import RegionStatus
 
 from . import issue
 from .assemble import horizons
+from .background_admission import quiet, unit_in_flight
 from .inputs import WeatherSite, prepare
 from .models import RequestStatus, RetrospectiveRequest, RetrospectiveUnit, UnitOutcome, UnitStatus
 from .retrospective import due_units, issue_keys
-from .retrospective_throttle import in_update_window, live_priority, quiet, unit_in_flight
+from .retrospective_throttle import in_update_window, live_priority
 from .runtime import lock_plant, plant_facts, refusal
 
 logger = logging.getLogger(__name__)
-PUBLISH_LOCK = 0x50595254  # PostgreSQL advisory key "PYRT".
 
 
-def next_unit(now: datetime) -> int | None:
+def next_past_day_unit(now: datetime) -> int | None:
     return due_units(now).select_for_update(of=("self",)).values_list("pk", flat=True).first()
 
 
@@ -51,12 +52,9 @@ def dispatch_retrospective(actor: Actor[[int], None]) -> int:
     if not RetrospectiveRequest.objects.filter(status=RequestStatus.OPEN).exists():
         return 0
     with transaction.atomic():
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT pg_try_advisory_xact_lock(%s)", [PUBLISH_LOCK])
-            (acquired,) = cursor.fetchone()
-        if not acquired:
+        if not try_admission_lock():
             return 0
-        unit_id = next_unit(timezone.now())
+        unit_id = next_past_day_unit(timezone.now())
         if unit_id is None:
             return 0
         now = timezone.now()
@@ -181,8 +179,7 @@ def _done(
 
 def _claim(scope: UnitScope) -> UnitLease | None:
     with transaction.atomic():
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT pg_advisory_xact_lock(%s)", [PUBLISH_LOCK])
+        lock_admission()
         now = timezone.now()
         if live_priority(now) or unit_in_flight(now, exclude_unit_id=scope.unit_id):
             RetrospectiveUnit.objects.filter(pk=scope.unit_id, dispatched_at__isnull=False).update(

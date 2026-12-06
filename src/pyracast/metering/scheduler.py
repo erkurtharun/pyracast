@@ -1,7 +1,8 @@
 import logging
 from calendar import monthrange
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from functools import partial
 from itertools import chain
@@ -62,6 +63,53 @@ def _provider_plant(connection: EpiasConnection, kind: str) -> dict[str, object]
     }
 
 
+@dataclass(frozen=True, slots=True)
+class ProductionSlot:
+    kind: str
+    day: date
+    end_day: date | None
+    deadline: datetime | None
+
+
+def _production_slots(
+    connection: EpiasConnection,
+    today: date,
+    scheduled_for: datetime,
+    retry_until: datetime | None,
+    *,
+    initial: bool,
+) -> Iterator[ProductionSlot]:
+    for offset in range(1, (HORIZON_DAYS if initial else ROLLING_DAYS) + 1):
+        yield ProductionSlot(
+            EpiasSourceKind.REALTIME_GENERATION,
+            today - timedelta(days=offset),
+            None,
+            retry_until if not initial or offset == 1 else None,
+        )
+    if connection.settlement_plant_id is None:
+        return
+    prior_settlement = EpiasCollectionJob.objects.filter(
+        connection=connection,
+        connection_revision=connection.revision,
+        source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
+    ).exclude(scheduled_for=scheduled_for)
+    months = (
+        INITIAL_SETTLEMENT_MONTHS
+        if initial or not prior_settlement.exists()
+        else (3 if today.weekday() == 0 else 2)
+    )
+    month_end = today.replace(day=1) - timedelta(days=1)
+    for _ in range(months):
+        month_start = month_end.replace(day=1)
+        yield ProductionSlot(
+            EpiasSourceKind.SETTLEMENT_INJECTION,
+            month_start,
+            month_end,
+            None if initial else retry_until,
+        )
+        month_end = month_start - timedelta(days=1)
+
+
 def enqueue_connection(
     connection: EpiasConnection, now: datetime, *, initial: bool = False
 ) -> list[int]:
@@ -110,63 +158,23 @@ def enqueue_connection(
         if existing_slot is not None:
             scheduled_for = existing_slot
     jobs = []
-    for offset in range(1, (HORIZON_DAYS if initial else ROLLING_DAYS) + 1):
+    for slot in _production_slots(connection, today, scheduled_for, retry_until, initial=initial):
         job, _ = EpiasCollectionJob.objects.get_or_create(
             connection=connection,
             plant=plant,
             connection_revision=connection.revision,
             configuration=configuration,
-            target_date=today - timedelta(days=offset),
-            source_kind=EpiasSourceKind.REALTIME_GENERATION,
+            target_date=slot.day,
+            source_kind=slot.kind,
             scheduled_for=scheduled_for,
             defaults={
-                "provider_plant": _provider_plant(connection, EpiasSourceKind.REALTIME_GENERATION),
+                "provider_plant": _provider_plant(connection, slot.kind),
+                "period_end_day": slot.end_day,
                 "available_at": now,
-                "retry_until": retry_until if not initial or offset == 1 else None,
+                "retry_until": slot.deadline,
             },
         )
         jobs.append(job.pk)
-    if connection.settlement_plant_id is not None:
-        month_end = today.replace(day=1) - timedelta(days=1)
-        initial_settlement = not (
-            EpiasCollectionJob.objects.filter(
-                connection=connection,
-                connection_revision=connection.revision,
-                source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
-            )
-            .exclude(scheduled_for=scheduled_for)
-            .exists()
-        )
-        minimum_months = (
-            INITIAL_SETTLEMENT_MONTHS
-            if initial or initial_settlement
-            else 3
-            if today.weekday() == 0
-            else 2
-        )
-        offset = 0
-        while offset < minimum_months:
-            month_start = month_end.replace(day=1)
-            job, _ = EpiasCollectionJob.objects.get_or_create(
-                connection=connection,
-                plant=plant,
-                connection_revision=connection.revision,
-                configuration=configuration,
-                source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
-                target_date=month_start,
-                scheduled_for=scheduled_for,
-                defaults={
-                    "period_end_day": month_end,
-                    "provider_plant": _provider_plant(
-                        connection, EpiasSourceKind.SETTLEMENT_INJECTION
-                    ),
-                    "available_at": now,
-                    "retry_until": None if initial else retry_until,
-                },
-            )
-            jobs.append(job.pk)
-            month_end = month_start - timedelta(days=1)
-            offset += 1
     return jobs
 
 

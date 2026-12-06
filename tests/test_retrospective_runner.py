@@ -567,7 +567,7 @@ def test_the_console_and_dispatcher_agree_on_the_first_due_unit(
     if state in {"leased", "retry_later", "unapproved", "closed", "trashed"}:
         expected = newer.pk
     with transaction.atomic():
-        assert retrospective_runtime.next_unit(sample) == expected
+        assert retrospective_runtime.next_past_day_unit(sample) == expected
     with read_snapshot():
         head = due_units(sample).first()
     assert head is not None

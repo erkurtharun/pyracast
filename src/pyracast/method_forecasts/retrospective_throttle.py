@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 from django.db.models import Q
 
-from pyracast.background.deadlines import ACTORS, DISPATCH_RESERVATION
+from pyracast.background.deadlines import ACTORS
 from pyracast.background.lease import holding
 from pyracast.forecasts.jobs.ready import ready_jobs
 from pyracast.forecasts.models import CollectionEndpoint, CollectionJob, CollectionJobStatus
@@ -12,7 +12,7 @@ from pyracast.plants.models import CalibrationRun, CalibrationStatus
 from pyracast.plants.training import pending_calibration_ids
 from pyracast.update_clock import MORNING_UTC
 
-from .models import MethodSlotJob, RetrospectiveUnit, SlotStatus, UnitStatus
+from .models import MethodSlotJob, SlotStatus
 from .scheduler import due_slot_jobs
 
 QUIET_BEFORE = timedelta(minutes=10)
@@ -68,18 +68,5 @@ def live_work_open(now: datetime) -> bool:
     )
 
 
-def unit_in_flight(now: datetime, *, exclude_unit_id: int | None = None) -> bool:
-    units = RetrospectiveUnit.objects.filter(
-        holding(UnitStatus.RUNNING, now) | Q(dispatched_at__gt=now - DISPATCH_RESERVATION)
-    )
-    if exclude_unit_id is not None:
-        units = units.exclude(pk=exclude_unit_id)
-    return units.exists()
-
-
 def live_priority(now: datetime) -> bool:
     return in_update_window(now) or live_work_open(now)
-
-
-def quiet(now: datetime) -> bool:
-    return not unit_in_flight(now) and not live_priority(now)

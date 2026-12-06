@@ -13,6 +13,7 @@ EVENING_MODELS = (Model.ECMWF_IFS025, Model.ECMWF_AIFS025_SINGLE)
 type Kind = Literal["single_run", "fixed_24h", "fixed_48h"]
 KINDS: tuple[Kind, ...] = ("single_run", "fixed_24h", "fixed_48h")
 LEAD_DAYS: dict[Kind, int] = {"fixed_24h": 1, "fixed_48h": 2}
+FIXED_PURCHASE_KINDS: tuple[Kind, ...] = ("fixed_24h", "fixed_48h")
 
 
 @dataclass(frozen=True)
@@ -31,7 +32,9 @@ def history_plan(first_day: date, zone: ZoneInfo, until: datetime) -> tuple[Hist
         start = datetime.combine(first_utc_day + offset * DAY, time.min, UTC)
         window = HourWindow(start, start + DAY)
         fixed.extend(
-            HistoryItem(model, kind, None, window) for model in Model for kind in LEAD_DAYS
+            HistoryItem(model, kind, None, window)
+            for model in Model
+            for kind in FIXED_PURCHASE_KINDS
         )
 
     first_run_day = max(first_day, SINGLE_RUNS_FROM.date() + 2 * DAY) - 2 * DAY

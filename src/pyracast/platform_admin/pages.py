@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from django.contrib import messages
 from django.contrib.auth.models import User
@@ -46,44 +46,50 @@ def operations(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse
     )
 
 
+def _save_recipient_limit(request: HttpRequest, context: dict[str, Any]) -> HttpResponse | None:
+    form = context["settings_form"]
+    if not form.is_valid():
+        return None
+    paused = newly_paused(context["recipient_limit"], form.cleaned_data["max_recipients"])
+    context["newly_paused"] = paused
+    if paused and not form.cleaned_data["confirm_pause"]:
+        form.add_error(
+            "confirm_pause",
+            _(
+                "This limit pauses the forecast email of the plants listed above. "
+                "Confirm to save it."
+            ),
+        )
+        return None
+    try:
+        change = set_recipient_limit(
+            cast(User, request.user),
+            form.cleaned_data["max_recipients"],
+            expected=form.cleaned_data["expected_max_recipients"],
+        )
+    except ValidationError as refusal:
+        form.add_error(None, refusal)
+        return None
+    if change.changed:
+        messages.success(
+            request,
+            _("Recipient limit changed from %(previous)s to %(current)s.")
+            % {"previous": change.previous, "current": change.current},
+        )
+    else:
+        messages.info(
+            request,
+            _("The recipient limit is already %(limit)s.") % {"limit": change.current},
+        )
+    return redirect("admin:workspace_settings")
+
+
 @require_http_methods(["GET", "POST"])
 def settings(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
     context = settings_context(form_data(request))
     context["crowded_plants"] = crowded_plants(context["recipient_limit"])
-    form = context["settings_form"]
-    if request.method == "POST" and form.is_valid():
-        paused = newly_paused(context["recipient_limit"], form.cleaned_data["max_recipients"])
-        context["newly_paused"] = paused
-        if paused and not form.cleaned_data["confirm_pause"]:
-            form.add_error(
-                "confirm_pause",
-                _(
-                    "This limit pauses the forecast email of the plants listed above. "
-                    "Confirm to save it."
-                ),
-            )
-            return site.workspace_response(request, "settings", _("Settings"), context, status=400)
-        try:
-            change = set_recipient_limit(
-                cast(User, request.user),
-                form.cleaned_data["max_recipients"],
-                expected=form.cleaned_data["expected_max_recipients"],
-            )
-        except ValidationError as refusal:
-            form.add_error(None, refusal)
-        else:
-            if change.changed:
-                messages.success(
-                    request,
-                    _("Recipient limit changed from %(previous)s to %(current)s.")
-                    % {"previous": change.previous, "current": change.current},
-                )
-            else:
-                messages.info(
-                    request,
-                    _("The recipient limit is already %(limit)s.") % {"limit": change.current},
-                )
-            return redirect("admin:workspace_settings")
+    if request.method == "POST" and (saved := _save_recipient_limit(request, context)) is not None:
+        return saved
     return site.workspace_response(
         request,
         "settings",

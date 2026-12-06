@@ -243,6 +243,10 @@ def deliver_official_schedule_discovery(job_id: int) -> None:
     run_official_schedule_discovery(job_id)
 
 
+def due_discoveries(now: datetime) -> QuerySet[ScheduleDiscoveryJob]:
+    return ScheduleDiscoveryJob.objects.filter(due(now))
+
+
 @transaction.atomic
 def _reserve(now: datetime) -> list[int]:
     if (
@@ -256,7 +260,7 @@ def _reserve(now: datetime) -> list[int]:
     ):
         return []
     ids = list(
-        ScheduleDiscoveryJob.objects.filter(due(now))
+        due_discoveries(now)
         .select_for_update(skip_locked=True)
         .order_by("available_at", "pk")
         .values_list("pk", flat=True)[:1]

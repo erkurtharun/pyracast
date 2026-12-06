@@ -69,8 +69,7 @@ def _locked_job(job_id: int) -> EpiasCollectionJob | None:
     return EpiasCollectionJob.objects.select_for_update().filter(pk=job_id).first()
 
 
-def _current(job: EpiasCollectionJob) -> bool:
-    connection = job.connection
+def job_matches_connection(job: EpiasCollectionJob, connection: EpiasConnection) -> bool:
     return (
         connection.enabled
         and connection.revision == job.connection_revision
@@ -83,7 +82,12 @@ def _current(job: EpiasCollectionJob) -> bool:
             else connection.provider_plant_id
         )
         and connection.plant.current_configuration_id == job.configuration_id
-        and configuration_is_current(job.configuration)
+    )
+
+
+def _current(job: EpiasCollectionJob) -> bool:
+    return job_matches_connection(job, job.connection) and configuration_is_current(
+        job.configuration
     )
 
 
