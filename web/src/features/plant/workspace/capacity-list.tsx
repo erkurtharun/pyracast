@@ -266,7 +266,11 @@ function deletionOf(base: Capacity, row: CapacityRow, opened: number) {
 
 // The preview and the revision sent always come from one list: a poll that changes the result
 // while the question is open replaces both, but never under an unanswered delete, which repeats.
-function following(deletion: Confirming, live: Capacity): Confirming {
+function following(
+    deletion: Confirming,
+    live: Capacity,
+    refused: string,
+): DeleteState {
     if (
         live.revision === deletion.opened ||
         deletion.error instanceof UnconfirmedError
@@ -277,6 +281,8 @@ function following(deletion: Confirming, live: Capacity): Confirming {
     );
     if (!row || sameDeletion(deletion.base.rows, deletion.row, live.rows, row))
         return deletion;
+    if (!canDeleteCapacity(live.rows, row))
+        return { kind: "refused", message: refused };
     return {
         ...deletionOf(live, row, live.revision),
         changed: sameCapacity(deletion.row, row) ? "nearby" : "row",
@@ -326,7 +332,7 @@ function CapacityEditor({
     const { revision } = shown;
     const question =
         deletion.kind === "confirm"
-            ? following(deletion, plant.capacity)
+            ? following(deletion, plant.capacity, t("deleteRefused"))
             : deletion;
     const confirming =
         question.kind === "confirm" || question.kind === "sending";
@@ -341,7 +347,7 @@ function CapacityEditor({
     useSubmissionGuard(
         deletion.kind === "sending" ? deletion.submission : null,
     );
-    useLeaveGuard(deletion.kind === "confirm");
+    useLeaveGuard(question.kind === "confirm");
     const inForce =
         attempt?.body.first_day === day && attempt.edits === edits
             ? attempt.body
@@ -362,7 +368,7 @@ function CapacityEditor({
         (candidate) => candidate.entry === row?.entry,
     );
     const deleteAllowed =
-        deletion.kind !== "refused" &&
+        question.kind !== "refused" &&
         !!shownRow &&
         canDeleteCapacity(plant.capacity.rows, shownRow);
 
@@ -380,15 +386,18 @@ function CapacityEditor({
         !!attempt &&
         JSON.stringify(operation(data)) === JSON.stringify(attempt.body);
 
-    function rebase(current: Plant, previous: CapacityRow) {
+    // The row changed if it differs from any version the person saw, a polled delete target included.
+    function rebase(current: Plant, ...seen: [CapacityRow, ...CapacityRow[]]) {
         const next = current.capacity.rows.find(
-            (candidate) => candidate.entry === previous.entry,
+            (candidate) => candidate.entry === seen[0].entry,
         );
+        const previous =
+            next && seen.find((version) => !sameCapacity(version, next));
         update(current);
         setAttempt(undefined);
         // A changed row leaves nothing of the superseded draft that could be saved against it.
         setDraft(
-            next && !sameCapacity(previous, next)
+            next && previous
                 ? {
                       row: next,
                       shown: current.capacity,
@@ -405,7 +414,7 @@ function CapacityEditor({
                       conflict: next ? "nearby" : "deleted",
                   },
         );
-        return next;
+        return { next, changed: !!previous };
     }
 
     async function save(data: FormData) {
@@ -447,8 +456,11 @@ function CapacityEditor({
         } catch (error) {
             const current = capacityConflict(error, plant.id);
             if (current) {
-                const seen = row ?? question.row;
-                const next = rebase(current, seen);
+                const { next, changed } = rebase(
+                    current,
+                    row ?? question.row,
+                    question.row,
+                );
                 if (!next) {
                     own.confirm();
                     saved(current);
@@ -459,7 +471,7 @@ function CapacityEditor({
                             next,
                             current.capacity.revision,
                         ),
-                        changed: sameCapacity(seen, next) ? "nearby" : "row",
+                        changed: changed ? "row" : "nearby",
                     });
                 } else {
                     setDeletion({
@@ -606,9 +618,9 @@ function CapacityEditor({
                             )}
                         </Notice>
                     )}
-                    {deletion.kind === "refused" && (
+                    {question.kind === "refused" && (
                         <Notice error focus>
-                            {deletion.message}
+                            {question.message}
                         </Notice>
                     )}
                     <div className="form-grid">
