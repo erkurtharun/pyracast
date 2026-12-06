@@ -484,13 +484,14 @@ def test_missing_snapshot_delivery_response_is_shared_and_read_only() -> None:
     )
     assert (shared.pk, administrator) == (schedule.pk, False)
     viewed = reminder_schedule_payload(shared, SLOT, administrator=False)
-    assert viewed["addresses"] is None
+    assert (viewed["addresses"], viewed["member_set"]) == (None, None)
     assert [delivery["recipients"] for delivery in viewed["deliveries"]] == [None]
     assert "hidden_by_departure" not in viewed
     assert "hidden_by_departure" not in payload
     assert {
         **viewed,
         "addresses": payload["addresses"],
+        "member_set": payload["member_set"],
         "deliveries": payload["deliveries"],
     } == payload
     assert ReminderSchedule.objects.count() == before
