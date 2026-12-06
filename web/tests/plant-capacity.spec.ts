@@ -563,6 +563,100 @@ test("a delete conflict on a changed row clears an unanswered save and saves the
     });
 });
 
+test("a delete conflict compares the server's row with the polled delete target too", async ({
+    page,
+}) => {
+    await page.clock.install({ time: new Date("2026-12-10T12:00:00Z") });
+    let listing = snapshot();
+    await mockCapacity(page, { read: () => listing });
+    const writes: Operation[] = [];
+    await page.route("**/plants/21/capacity/", (route) => {
+        const body: Operation = route.request().postDataJSON();
+        writes.push(body);
+        return body.operation === "delete"
+            ? route.fulfill({
+                  status: 409,
+                  json: {
+                      ...errorBody("capacity_entry_changed", refusal),
+                      current: snapshot([current, past], 5),
+                  },
+              })
+            : route.fulfill({
+                  json: snapshot(
+                      [{ ...current, dc_capacity_mw: 131 }, past],
+                      6,
+                  ),
+              });
+    });
+    const form = await openCapacity(page);
+    await form.row(/Since 8 March 2026/).click();
+    await form.limit.fill("95");
+    await form.remove.click();
+    const confirmation = form.capacity.getByRole("region", {
+        name: "Delete this change?",
+    });
+    const rowChanged =
+        "This change was edited meanwhile. Check the result and delete again.";
+    listing = snapshot([{ ...current, export_limit_mw: 98 }, past], 4);
+    await page.clock.fastForward(120_000);
+    await expect(confirmation).toContainText(rowChanged);
+    listing = snapshot([current, past], 5);
+    await confirmation.getByRole("button", { name: "Delete" }).click();
+    await expect.poll(() => writes.length).toBe(1);
+    await expect(
+        confirmation.getByRole("button", { name: "Delete", exact: true }),
+    ).toBeEnabled();
+    await expect(confirmation).toContainText(rowChanged);
+    await expect(confirmation).not.toContainText(nearbyDelete);
+    await confirmation.getByRole("button", { name: "Cancel" }).click();
+    await expect(form.limit).toHaveValue("100");
+    await form.panels.fill("131");
+    await form.save.click();
+    await expect(savedReceipt(form)).toBeVisible();
+    expect(writes).toEqual([
+        { operation: "delete", revision: 4, entry: 2 },
+        {
+            operation: "correct",
+            revision: 5,
+            entry: 2,
+            first_day: "2026-03-08",
+            export_limit_mw: 100,
+            dc_capacity_mw: 131,
+        },
+    ]);
+});
+
+test("an open delete confirmation gives way to the refusal when a poll leaves no row to continue", async ({
+    page,
+}) => {
+    await page.clock.install({ time: new Date("2026-12-10T12:00:00Z") });
+    let listing = snapshot();
+    await mockCapacity(page, { read: () => listing });
+    const writes: Operation[] = [];
+    await page.route("**/plants/21/capacity/", (route) => {
+        writes.push(route.request().postDataJSON());
+        return route.abort("failed");
+    });
+    const form = await openCapacity(page);
+    await form.row(/Since 8 March 2026/).click();
+    await form.remove.click();
+    const confirmation = form.capacity.getByRole("region", {
+        name: "Delete this change?",
+    });
+    await expect(confirmation).toBeVisible();
+    listing = snapshot([current], 4);
+    await page.clock.fastForward(120_000);
+    await expect(
+        form.capacity.getByText(
+            "This change cannot be deleted because no current values would remain.",
+        ),
+    ).toBeFocused();
+    await expect(confirmation).toHaveCount(0);
+    await expect(form.remove).toHaveCount(0);
+    await expect(form.limit).toHaveValue("100");
+    expect(writes).toEqual([]);
+});
+
 test("a moved correction refused for a nearby change keeps the typed day and values", async ({
     page,
 }) => {
