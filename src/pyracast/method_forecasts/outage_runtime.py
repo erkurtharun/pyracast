@@ -333,8 +333,7 @@ def recheck_capacity_history(plant: Plant, first_day: date, now: datetime) -> No
     ):
         return
     today = now.astimezone(ZoneInfo(configuration.timezone)).date()
-    identity, meter_starts_at = _meter_identity(configuration)
-    earliest = _historical_limit(configuration, today, meter_starts_at)
+    earliest = _historical_limit(configuration, today, _meter_identity(configuration)[1])
     flag_signals_for_rescan(
         plant.pk,
         configuration_id=configuration.pk,
@@ -343,16 +342,20 @@ def recheck_capacity_history(plant: Plant, first_day: date, now: datetime) -> No
     )
     checkpoint = cast(StoredCheckpoint, scan.checkpoint)
     detector = checkpoint.get("detector", initial_checkpoint())
-    fresh = initial_checkpoint()
-    if checkpoint.get("meter_identity") == identity:
-        fresh["reference_source"] = detector["reference_source"]
+    fresh: DetectionCheckpoint = {
+        **initial_checkpoint(),
+        "reference_source": detector["reference_source"],
+    }
     if scan.processed_through < earliest and detector == fresh:
         return
     through = scan.processed_through
     if (previous_end := checkpoint.get("recheck_until")) is not None:
         through = max(through, date.fromisoformat(previous_end))
     # Any kept window or factor could rest on a changed or uncovered day: rebuild like a fresh scan.
-    _restart_scan(scan, configuration, identity, fresh, earliest, through, now, None)
+    # The scan keeps its meter scope; a claim under another meter starts from scratch anyway.
+    _restart_scan(
+        scan, configuration, checkpoint.get("meter_identity"), fresh, earliest, through, now, None
+    )
 
 
 def _rewind_scan(
