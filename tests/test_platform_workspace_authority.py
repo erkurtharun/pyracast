@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -20,14 +21,17 @@ from pyracast.accounts.models import (
     WorkspaceRole,
 )
 from pyracast.accounts.operations import remove_workspace_member
-from pyracast.plants.models import Plant, PlantSubmission
+from pyracast.method_forecasts.capacity_save import save_capacity
+from pyracast.plants.capacity import Correct, Values, capacity_rows
+from pyracast.plants.models import Plant, PlantCapacityRow, PlantSubmission
 from pyracast.plants.operations import create_plant, revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.sites import submit_site
 from pyracast.regions.models import Region, RegionLocationChangeRequest
 from pyracast.regions.operations import request_location_change, submit_region
 from tests.support.api import verified_admin
-from tests.support.domain import System, make_system
+from tests.support.domain import System, declared_start, make_system, plant_today
+from tests.support.method_issues import capacity_of
 from tests.support.outbox import deliver_mail
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
@@ -64,10 +68,10 @@ def test_platform_authority_runs_workspace_operations_without_membership() -> No
     site = submit_site(
         Platform(platform),
         tenant_id,
-        PlantParameters(name="Console site", dc_capacity_mw=5),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Console site"),
+        Values(5, 5),
         latitude=41,
         longitude=29,
-        timezone="Europe/Istanbul",
     )
     assert site.tenant_id == tenant_id
     assert PlantSubmission.objects.get(plant__region=site).submitted_by == platform
@@ -76,24 +80,36 @@ def test_platform_authority_runs_workspace_operations_without_membership() -> No
         Platform(platform),
         tenant_id,
         name="Bare location",
-        latitude=42,
+        latitude=40.5,
         longitude=29,
-        timezone="UTC",
     )
     plant = create_plant(
         Platform(platform),
         tenant_id,
         region.pk,
-        PlantParameters(name="Bare plant", dc_capacity_mw=2),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Bare plant"),
+        Values(2, 2),
     )
     revise_plant(
         Platform(platform),
         tenant_id,
         region.pk,
         plant.pk,
-        PlantParameters(name="Renamed plant", dc_capacity_mw=3),
+        PlantParameters(
+            production_start=declared_start(plant), mounting_type="fixed", name="Renamed plant"
+        ),
     )
-    assert PlantSubmission.objects.get(plant=plant).dc_capacity_mw == 3
+    declared = capacity_of(plant)
+    (row,) = capacity_rows(declared)
+    save_capacity(
+        Platform(platform),
+        tenant_id,
+        region.pk,
+        plant.pk,
+        declared.revision,
+        Correct(replace(row, dc_capacity_mw=3)),
+    )
+    assert [row.dc_capacity_mw for row in capacity_rows(capacity_of(plant))] == [3]
     assert Plant.objects.get(pk=plant.pk).name == "Renamed plant"
 
     change = request_location_change(
@@ -101,9 +117,8 @@ def test_platform_authority_runs_workspace_operations_without_membership() -> No
         region.pk,
         tenant_id,
         expected_revision=1,
-        latitude=42.5,
+        latitude=40.75,
         longitude=29,
-        timezone="UTC",
     )
     assert change.requested_by == platform
     assert not Membership.objects.filter(user=platform).exists()
@@ -131,7 +146,11 @@ def test_platform_authority_refuses_everyone_who_is_not_a_platform_administrator
     viewer = viewer_of(system)
     invitation = invite_workspace_member(Member(system.member), tenant_id, "guest@example.com")
     plant = create_plant(
-        Member(system.member), tenant_id, region_id, PlantParameters(name="Plant", dc_capacity_mw=1)
+        Member(system.member),
+        tenant_id,
+        region_id,
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
+        Values(1, 1),
     )
     actor = refused_actor(system, identity)
     operations: list[Callable[[], Any]] = [
@@ -142,10 +161,12 @@ def test_platform_authority_refuses_everyone_who_is_not_a_platform_administrator
         lambda: submit_site(
             Platform(actor),
             tenant_id,
-            PlantParameters(name="Refused site", dc_capacity_mw=1),
+            PlantParameters(
+                production_start=plant_today(), mounting_type="fixed", name="Refused site"
+            ),
+            Values(1, 1),
             latitude=41,
             longitude=29,
-            timezone="UTC",
         ),
         lambda: submit_region(
             Platform(actor),
@@ -153,14 +174,15 @@ def test_platform_authority_refuses_everyone_who_is_not_a_platform_administrator
             name="Refused",
             latitude=41,
             longitude=29,
-            timezone="UTC",
         ),
         lambda: revise_plant(
             Platform(actor),
             tenant_id,
             region_id,
             plant.pk,
-            PlantParameters(name="Refused", dc_capacity_mw=9),
+            PlantParameters(
+                production_start=declared_start(plant), mounting_type="fixed", name="Refused"
+            ),
         ),
         lambda: request_location_change(
             Platform(actor),
@@ -169,7 +191,6 @@ def test_platform_authority_refuses_everyone_who_is_not_a_platform_administrator
             expected_revision=system.region.revision,
             latitude=41,
             longitude=29,
-            timezone="UTC",
         ),
     ]
     for operation in operations:
@@ -180,7 +201,7 @@ def test_platform_authority_refuses_everyone_who_is_not_a_platform_administrator
     assert WorkspaceInvitation.objects.count() == 1
     assert Membership.objects.filter(user=viewer).exists()
     assert Region.objects.filter(tenant_id=tenant_id).count() == 1
-    assert PlantSubmission.objects.get(plant=plant).dc_capacity_mw == 1
+    assert PlantCapacityRow.objects.get(capacity__plant=plant).dc_capacity_mw == 1
     assert not RegionLocationChangeRequest.objects.exists()
 
 
@@ -190,7 +211,8 @@ def test_tenant_api_treats_a_platform_administrator_without_membership_as_an_out
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Plant", dc_capacity_mw=1),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
+        Values(1, 1),
     )
     viewer = viewer_of(system)
     invitation = invite_workspace_member(
@@ -203,8 +225,10 @@ def test_tenant_api_treats_a_platform_administrator_without_membership_as_an_out
         "name": "API site",
         "latitude": 41,
         "longitude": 29,
-        "timezone": "UTC",
+        "mounting_type": "fixed",
+        "production_start": "2025-10-23",
         "dc_capacity_mw": 1,
+        "export_limit_mw": 1,
     }
     requests = [
         ("get", f"{base}members/", None),
@@ -213,12 +237,27 @@ def test_tenant_api_treats_a_platform_administrator_without_membership_as_an_out
         ("post", f"{base}invitations/", {"email": "other@example.com"}),
         ("delete", f"{base}invitations/{invitation.pk}/", None),
         ("post", f"{base}sites/", site),
-        ("post", f"{region}plants/", {"name": "Second", "dc_capacity_mw": 1}),
-        ("put", f"{region}plants/{plant.pk}/", {"name": "Changed", "dc_capacity_mw": 2}),
+        ("post", f"{base}sites/location-check/", {"latitude": 41, "longitude": 29}),
+        (
+            "post",
+            f"{region}plants/",
+            {key: value for key, value in site.items() if key not in {"latitude", "longitude"}},
+        ),
+        (
+            "put",
+            f"{region}plants/{plant.pk}/",
+            {
+                "name": "Changed",
+                "inverter_capacity_mw": 2,
+                "expected_revision": plant.parameters_revision,
+                "mounting_type": "fixed",
+                "production_start": "2025-10-23",
+            },
+        ),
         (
             "post",
             f"{region}location-change-requests/",
-            {"expected_revision": 1, "latitude": 41, "longitude": 29, "timezone": "UTC"},
+            {"expected_revision": 1, "latitude": 41, "longitude": 29},
         ),
     ]
     for method, path, body in requests:
@@ -229,5 +268,5 @@ def test_tenant_api_treats_a_platform_administrator_without_membership_as_an_out
     assert Membership.objects.filter(user=viewer).exists()
     assert WorkspaceInvitation.objects.count() == 1
     assert Region.objects.count() == 1
-    assert PlantSubmission.objects.get(plant=plant).dc_capacity_mw == 1
+    assert PlantCapacityRow.objects.get(capacity__plant=plant).dc_capacity_mw == 1
     assert not RegionLocationChangeRequest.objects.exists()

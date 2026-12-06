@@ -41,7 +41,7 @@ sequenceDiagram
 | `accounts_tenant`, `regions_region` | Lock the workspace and active region. |
 | `plants_plant` | Lock the plant, read `current_configuration_id` and update `automatic_calibration_enabled`, `automatic_calibration_enabled_by_id` and `next_calibration_check_at`. |
 | `plants_plantconfiguration`, `connections_sitebinding`, `connections_provideraccount` | Read the current technical details and verify the binding and account. |
-| `plants_calibrationrun` | Lock the selected run and check `configuration_id`, `binding_id`, `status`, `factor`, `result` and pinned evidence. |
+| `plants_calibrationrun` | Lock the selected run and check `configuration_id`, `capacity_id`, `binding_id`, `status`, `factor`, `result` and pinned evidence. |
 | `plants_calibrationactivation` | Read the current selection for the incumbent check. Append `plant_id`, `configuration_id`, `calibration_id` and `actor_id` when the selection changes. A baseline row has a null `calibration_id`. |
 | `plants_plantevent` | Write `calibration_activated` or `calibration_reset` for a new selection, and `calibration_automation_enabled` or `calibration_automation_disabled` for a settings change. |
 
@@ -57,7 +57,7 @@ supplies these reasons and messages.
 
 | Code | Message |
 | --- | --- |
-| `configuration_changed` | This calibration was calculated for earlier technical details. Calculate a new calibration. |
+| `configuration_changed` | This calibration was calculated for earlier technical details. Calculate a new calibration. The same refusal applies to a calculation pinned to an earlier capacity revision. |
 | `production_source_changed` | The source of the actual production changed after this calibration was calculated. Calculate a new calibration. |
 | `outage_history_changed` | Outages in its period changed after this calibration was calculated. Calculate a new calibration. |
 | `incumbent_changed` | The calibration in use changed after this one was calculated. Calculate a new calibration. |

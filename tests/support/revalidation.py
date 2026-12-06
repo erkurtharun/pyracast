@@ -45,8 +45,8 @@ def plant(
         name=name,
         latitude=41,
         longitude=30 + index / 100,
-        timezone=timezone,
     )
+    Region.objects.filter(pk=region.pk).update(timezone=timezone)
     binding = seed_binding(
         system.admin,
         region.pk,

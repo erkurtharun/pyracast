@@ -5,6 +5,7 @@ from django.db import models, transaction
 from django.db.models import QuerySet
 
 from pyracast.accounts.authorization import WorkspaceAccess
+from pyracast.plants.capacity import Values, with_latest_capacity
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import PlantEditBlock, create_plant, plant_edit_block
 from pyracast.plants.parameters import PlantParameters
@@ -46,8 +47,8 @@ def site_queryset(tenant_id: int) -> QuerySet[Region]:
 def sites(regions: Sequence[Region]) -> list[Site]:
     plants: dict[int, Plant] = {}
     for plant in (
-        Plant.objects.filter(region__in=regions)
-        .select_related("current_configuration", "submission")
+        with_latest_capacity(Plant.objects.filter(region__in=regions))
+        .select_related("current_configuration", "submission", "region")
         .order_by("id")
     ):
         plants.setdefault(plant.region_id, plant)
@@ -58,10 +59,10 @@ def submit_site(
     access: WorkspaceAccess,
     tenant_id: int,
     parameters: PlantParameters,
+    capacity: Values,
     *,
     latitude: float,
     longitude: float,
-    timezone: str,
 ) -> Region:
     with transaction.atomic():
         region = submit_region(
@@ -70,7 +71,6 @@ def submit_site(
             name=parameters.name,
             latitude=latitude,
             longitude=longitude,
-            timezone=timezone,
         )
-        create_plant(access, tenant_id, region.pk, parameters)
+        create_plant(access, tenant_id, region.pk, parameters, capacity)
         return site_queryset(tenant_id).get(pk=region.pk)

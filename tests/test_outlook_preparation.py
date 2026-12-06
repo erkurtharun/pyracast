@@ -18,6 +18,7 @@ from pyracast.plants.forecasting import forecast_payload
 from pyracast.plants.transfer import transfer_model
 from tests.support.domain import NOW
 from tests.support.errors import raises_code
+from tests.support.method_issues import rows_at
 from tests.support.plant_operations import make_plant, publish_snapshot, snapshot_for
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -111,7 +112,13 @@ def test_ended_incident_still_produces_completed_day_scenario(
     configuration = plant.current_configuration
     assert configuration is not None
     normal = forecast_payload(
-        configuration, snapshot, None, day, 60, model_version=transfer_model(configuration, None)
+        configuration,
+        snapshot,
+        None,
+        day,
+        60,
+        model_version=transfer_model(configuration, None),
+        rows=rows_at(plant.pk, snapshot.collected_at),
     )
     outlook: dict[str, Any] = {
         "result": normal,

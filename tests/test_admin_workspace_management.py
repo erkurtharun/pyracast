@@ -24,12 +24,14 @@ from pyracast.accounts.models import (
 )
 from pyracast.accounts.operations import reassign_workspace_admin
 from pyracast.mail.errors import PermanentlyNotSentError
+from pyracast.plants.capacity import Values
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.sites import submit_site
 from pyracast.regions.models import Region
 from tests.support.api import verified_admin
 from tests.support.auth_lifecycle import LONGEST_ADDRESS, OVERLONG_ACCOUNT_ADDRESS
 from tests.support.concurrency import behind_open_transaction
+from tests.support.domain import plant_today
 from tests.support.outbox import deliver_mail
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -50,10 +52,10 @@ def site(owner: User, tenant: Tenant, name: str = "Console site") -> Region:
     return submit_site(
         Member(owner),
         tenant.pk,
-        PlantParameters(name=name, dc_capacity_mw=1.5),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name=name),
+        Values(1.5, 1.5),
         latitude=41,
         longitude=29,
-        timezone="Europe/Istanbul",
     )
 
 

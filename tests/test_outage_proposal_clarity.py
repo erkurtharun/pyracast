@@ -13,6 +13,7 @@ from pyracast.change_requests.operations import reject_request, submit_incident
 from pyracast.change_requests.policy import PENDING_LIMIT
 from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.operations import save_incident
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
@@ -23,7 +24,7 @@ from tests.support.change_request_boundaries import (
     make_request_case,
     production_request,
 )
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, System, plant_today
 from tests.support.notification_groups import second_workspace
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
@@ -109,7 +110,8 @@ def _other_workspace(case: RequestCase) -> tuple[System, Plant]:
         Member(other.member),
         other.tenant.pk,
         other.region.pk,
-        PlantParameters(name="Other plant", dc_capacity_mw=130, export_limit_mw=100),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Other plant"),
+        Values(100, 130),
     )
     assert plant.current_configuration_id is not None
     PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(

@@ -34,7 +34,6 @@ def plant(tenant: Tenant, actor: User, name: str, *, automated: bool) -> Plant:
         name=name,
         latitude=40 + len(name) / 100,
         longitude=29,
-        timezone="UTC",
     )
     created = Plant.objects.create(region=region, name=name)
     if automated:

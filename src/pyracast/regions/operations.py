@@ -3,8 +3,6 @@ import re
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
-from functools import cache
-from zoneinfo import available_timezones
 
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
@@ -42,6 +40,7 @@ from pyracast.regions.models import (
     location_coordinate,
 )
 from pyracast.regions.review import SETUP_CHANGED, require_seen_status, set_review_status
+from pyracast.regions.zones import zone_at
 
 SITE_ID_REFUSED = _(
     "The resource ID contains characters the provider does not use. "
@@ -56,7 +55,6 @@ def canonical_coordinate(value: float) -> float:
 def require_available_location(
     tenant_id: int, latitude: float, longitude: float, *, exclude_region_id: int | None = None
 ) -> None:
-    Tenant.objects.select_for_update().get(pk=tenant_id)
     regions = (
         Region.objects.active()
         .filter(tenant_id=tenant_id)
@@ -79,16 +77,17 @@ def require_available_location(
         raise _location_taken(occupant)
 
 
+SUSPENDED_LOCATION = _("Pyracast suspended this plant, so its location cannot be changed.")
+
+
+def _require_unsuspended(region: Region) -> None:
+    if region.status == RegionStatus.SUSPENDED:
+        raise DomainError(ErrorCode.PLANT_EDIT_BLOCKED, SUSPENDED_LOCATION)
+
+
 def _location_taken(region_id: int) -> DomainError:
     """Names the plant of the same workspace that holds the location, so it can be opened."""
     return DomainError(ErrorCode.LOCATION_ALREADY_EXISTS, details={"region_id": region_id})
-
-
-@cache
-def available_zones() -> frozenset[str]:
-    """ZoneInfo also opens keys outside this set, such as `right/UTC` with leap seconds or a
-    Windows path spelling, which other hosts cannot open."""
-    return frozenset(available_timezones())
 
 
 def require_name(name: str) -> str:
@@ -104,7 +103,7 @@ def require_name(name: str) -> str:
     return name
 
 
-def validate_location(latitude: float, longitude: float, timezone: str) -> None:
+def validate_location(latitude: float, longitude: float) -> str:
     if not math.isfinite(latitude) or not -90 <= latitude <= 90:
         raise DomainError(
             ErrorCode.INVALID_REQUEST,
@@ -117,8 +116,20 @@ def validate_location(latitude: float, longitude: float, timezone: str) -> None:
             _("Enter a longitude between -180 and 180 degrees."),
             field="longitude",
         )
-    if timezone not in available_zones():
-        raise DomainError(ErrorCode.INVALID_REQUEST, _("Choose a time zone."), field="timezone")
+    zone = zone_at(canonical_coordinate(latitude), canonical_coordinate(longitude))
+    if zone is None:
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST,
+            _("Forecasts are not yet available for plants at this location."),
+            field="latitude",
+        )
+    return zone
+
+
+def check_new_location(tenant_id: int, latitude: float, longitude: float) -> str:
+    zone = validate_location(latitude, longitude)
+    require_available_location(tenant_id, latitude, longitude)
+    return zone
 
 
 def submit_region(
@@ -128,13 +139,11 @@ def submit_region(
     name: str,
     latitude: float,
     longitude: float,
-    timezone: str,
 ) -> Region:
-    validate_location(latitude, longitude, timezone)
     name = require_name(name)
     with transaction.atomic():
         actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
-        require_available_location(tenant_id, latitude, longitude)
+        timezone = check_new_location(tenant_id, latitude, longitude)
         region = Region.objects.create(
             tenant_id=tenant_id,
             name=name,
@@ -192,16 +201,16 @@ def request_location_change(
     expected_revision: int,
     latitude: float,
     longitude: float,
-    timezone: str,
     reason: str = "",
 ) -> RegionLocationChangeRequest:
-    validate_location(latitude, longitude, timezone)
+    timezone = validate_location(latitude, longitude)
     latitude, longitude = canonical_coordinate(latitude), canonical_coordinate(longitude)
     if len(reason) > 1000:
         raise ValidationError(gettext("Enter a reason of at most 1,000 characters."))
     with transaction.atomic():
         actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
         region = Region.objects.active().select_for_update().get(pk=region_id, tenant_id=tenant_id)
+        _require_unsuspended(region)
         if region.revision != expected_revision:
             raise ConflictError(ErrorCode.REGION_REVISION_CHANGED)
         desired = (latitude, longitude, timezone, reason.strip())
@@ -247,7 +256,6 @@ def correct_location(
     expected_revision: int,
     latitude: float,
     longitude: float,
-    timezone: str,
     reason: str = "",
 ) -> RegionLocationChangeRequest:
     require_platform_admin(access.user)
@@ -265,7 +273,6 @@ def correct_location(
             expected_revision=expected_revision,
             latitude=latitude,
             longitude=longitude,
-            timezone=timezone,
             reason=reason,
         )
         return approve_location_change(
@@ -398,6 +405,7 @@ def withdraw_location_change(
         )
         if _settled(change, LocationChangeStatus.WITHDRAWN):
             return change
+        _require_unsuspended(region)
         _close(None, change, LocationChangeStatus.WITHDRAWN, "")
         record_audit(
             actor=actor,

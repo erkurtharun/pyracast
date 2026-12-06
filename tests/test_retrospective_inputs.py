@@ -13,7 +13,7 @@ from pyracast.method_forecasts.assemble import meter_digest
 from pyracast.method_forecasts.inputs import WeatherSite, dated_facts, prepare
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.models import MethodIssueStatus, ProductionObservation
-from tests.support.method_issues import SLOT, enroll, neutral_plant
+from tests.support.method_issues import SLOT, capacity_of, enroll, neutral_plant
 from tests.support.provisional_measurements import DAY, acquisition
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -26,8 +26,10 @@ TARGET = RUN_SLOT.date() + timedelta(days=1)
 def weather_site(monkeypatch: pytest.MonkeyPatch) -> WeatherSite:
     system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch)
-    site = PlantFacts(Site(39, 35, 1000), system.region.timezone, dated_facts(facts))
-    return WeatherSite(site, facts, RUN_SLOT, Mode.PAID)
+    site = PlantFacts(
+        Site(39, 35, 1000), system.region.timezone, dated_facts(capacity_of(facts.plant))
+    )
+    return WeatherSite(site, facts, capacity_of(facts.plant), RUN_SLOT, Mode.PAID)
 
 
 def test_live_inputs_use_both_days_without_retrospective_metadata(

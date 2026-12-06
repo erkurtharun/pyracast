@@ -9,6 +9,7 @@ from pyracast.event_details import (
     OPTIONAL_TEXT,
     TEXT,
     DetailShape,
+    Kind,
     shaped,
 )
 from pyracast.plants.models import PlantEvent, PlantEventAction
@@ -22,7 +23,28 @@ ACTIVATION: DetailShape = {
     "enabled_by_id": OPTIONAL_INTEGER,
 }
 AUTOMATION: DetailShape = {"configuration_id": OPTIONAL_INTEGER, "cause": TEXT}
+
+
+def _capacity_rows(value: object) -> bool:
+    return isinstance(value, list) and all(
+        isinstance(row, dict)
+        and row.keys() == {"first_day", "dc_capacity_mw", "export_limit_mw"}
+        and isinstance(row["first_day"], str)
+        and type(row["dc_capacity_mw"]) in (int, float)
+        and type(row["export_limit_mw"]) in (int, float)
+        for row in value
+    )
+
+
+CAPACITY_ROWS = Kind("capacity rows", _capacity_rows)
+CAPACITY_DETAILS = {
+    "revision": INTEGER,
+    "operation": TEXT,
+    "before": CAPACITY_ROWS,
+    "after": CAPACITY_ROWS,
+}
 PLANT_EVENT_DETAILS: Mapping[str, DetailShape] = {
+    PlantEventAction.CAPACITY_CHANGED: CAPACITY_DETAILS,
     PlantEventAction.SUBMISSION_SAVED: {},
     PlantEventAction.CONFIGURATION_CREATED: {"configuration_id": INTEGER},
     PlantEventAction.PLANT_RENAMED: {"old": TEXT, "new": TEXT},
@@ -68,6 +90,7 @@ PLANT_EVENT_DETAILS: Mapping[str, DetailShape] = {
 }
 
 CONSOLE_PLANT_EVENT_DETAILS: Mapping[str, frozenset[str]] = {
+    PlantEventAction.CAPACITY_CHANGED: frozenset(CAPACITY_DETAILS),
     PlantEventAction.SUBMISSION_SAVED: frozenset(),
     PlantEventAction.CONFIGURATION_CREATED: frozenset({"configuration_id"}),
     PlantEventAction.PLANT_RENAMED: frozenset({"old", "new"}),

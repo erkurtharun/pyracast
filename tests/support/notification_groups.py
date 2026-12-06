@@ -45,7 +45,6 @@ def second_workspace(system: System, name: str = "Second") -> System:
         name=name,
         latitude=41,
         longitude=30,
-        timezone="Europe/Istanbul",
     )
     binding = seed_binding(
         system.admin,

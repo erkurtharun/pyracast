@@ -87,7 +87,6 @@ def test_contended_region_does_not_suppress_another_tenants_due_collection(
         name="Independent region",
         latitude=41,
         longitude=30,
-        timezone="Europe/Istanbul",
     )
     binding = seed_binding(
         system.admin,

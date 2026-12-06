@@ -24,6 +24,7 @@ class IncidentEvidence:
     available_inverter_mw: float | None
     available_export_mw: float | None
     declared_configuration_id: int
+    declared_dc_mw: float
     cancelled_at: datetime | None
 
 
@@ -48,6 +49,13 @@ def _capacity(value: object) -> float | None:
     if not isfinite(float(value)) or value < 0:
         raise ValueError("A stored available capacity is not a finite nonnegative number.")
     return value
+
+
+def _declared_dc(value: object) -> float:
+    capacity = _capacity(value)
+    if capacity is None or capacity <= 0:
+        raise ValueError("Declared panel capacity must be positive.")
+    return capacity
 
 
 def _identifier(value: object) -> int:
@@ -85,6 +93,7 @@ def _evidence(revision: IncidentRevision) -> IncidentEvidence:
             available_inverter_mw=_capacity(data["available_inverter_mw"]),
             available_export_mw=_capacity(data["available_export_mw"]),
             declared_configuration_id=_identifier(data["declared_configuration_id"]),
+            declared_dc_mw=_declared_dc(data["declared_dc_mw"]),
             cancelled_at=_moment(data["cancelled_at"]),
         )
 

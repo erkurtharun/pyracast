@@ -19,6 +19,7 @@ from pyracast.plants.training import run_calibration
 from pyracast.plants.transfer import reference_power_mw, transfer_model
 from tests.support.domain import NOW, System
 from tests.support.incident_calibration import incident
+from tests.support.method_issues import rows_at
 from tests.support.plant_operations import (
     make_plant,
     publish_snapshot,
@@ -76,6 +77,7 @@ def _new_payload(
         day,
         resolution,
         model_version=transfer_model(configuration, calibration),
+        rows=rows_at(configuration.plant_id, snapshot.collected_at),
     )
 
 
@@ -93,7 +95,7 @@ def test_new_forecasts_and_calibrations_record_and_use_the_default_version(
     issuance = ForecastIssuance.objects.get()
     payload = issuance.payloads["30"]
     assert issuance.model_version == payload["model_version"] == default
-    limit = power_limit(configuration)
+    limit = power_limit(configuration, 100)
     assert limit is not None
     assert _powers(payload) == [
         min(
@@ -104,6 +106,7 @@ def test_new_forecasts_and_calibrations_record_and_use_the_default_version(
                 datetime.fromisoformat(row["end"]),
                 row["power_kw"],
                 model_version=default,
+                dc_capacity_mw=130.0,
             ),
         )
         for row in snapshot.normalized_intervals
@@ -126,6 +129,7 @@ def test_new_forecasts_and_calibrations_record_and_use_the_default_version(
             datetime.fromisoformat(piece["end"]),
             0.4,
             model_version=default,
+            dc_capacity_mw=130.0,
         )
         for piece in pieces
     ]

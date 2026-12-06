@@ -7,8 +7,9 @@ from typing import cast
 
 from django.core.serializers.json import DjangoJSONEncoder
 
-from pyracast.forecast_method.contract import DatedFacts, DayForecast, PlantFacts
+from pyracast.forecast_method.contract import DayForecast, PlantFacts
 from pyracast.irradiance import local_day_bounds
+from pyracast.plants.capacity import Row
 from pyracast.plants.forecasting import configuration_payload
 from pyracast.plants.incident_forecasts import MethodDayPower, incident_scenario
 from pyracast.plants.models import PlantConfiguration
@@ -25,7 +26,7 @@ def _json(value: object) -> object:
 def figures(
     day: DayForecast,
     plant: PlantFacts,
-    capacity: DatedFacts,
+    capacity: Row,
     configuration: PlantConfiguration,
     version: str,
     slot: datetime,
@@ -36,10 +37,10 @@ def figures(
     start, end = local_day_bounds(day.day, plant.timezone)
     daylight = daylight_window(day.day, plant.timezone, plant.site.latitude, plant.site.longitude)
     steps = tuple(PowerInterval(hour.start, hour.start + HOUR, hour.power_mw) for hour in day.hours)
-    method_day = MethodDayPower(steps, daylight)
+    method_day = MethodDayPower(steps, daylight, capacity)
     common: Mapping[str, object] = {
         "model_version": version,
-        "configuration": configuration_payload(configuration),
+        "configuration": configuration_payload(configuration, capacity),
         "provenance": {
             "series": version,
             "slot_at": label.isoformat(),

@@ -9,6 +9,7 @@ from django.db.models.functions import Extract, Mod
 from django.db.models.lookups import Exact
 
 from pyracast.db import choices_check
+from pyracast.eic import EIC_PATTERN
 from pyracast.plants.models import MeasurementBasis
 
 
@@ -62,7 +63,7 @@ class OfficialScheduleMapping(models.Model):
                     configured_by__isnull=True,
                     measurement_basis__isnull=True,
                     plant_eic__isnull=False,
-                    plant_eic__regex=r"^[A-Z0-9-]{16}$",
+                    plant_eic__regex=rf"^{EIC_PATTERN}$",
                     pms_plant_id__isnull=False,
                     pms_plant_id__gte=1,
                 ),
@@ -123,7 +124,7 @@ class OfficialScheduleUnit(models.Model):
             ),
             models.CheckConstraint(
                 condition=Q(
-                    organization_id__gte=1, uevcb_id__gte=1, uevcb_eic__regex=r"^[A-Z0-9-]{16}$"
+                    organization_id__gte=1, uevcb_id__gte=1, uevcb_eic__regex=rf"^{EIC_PATTERN}$"
                 ),
                 name="%(class)s_identity_chk",
             ),

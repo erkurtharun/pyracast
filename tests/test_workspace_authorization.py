@@ -18,13 +18,14 @@ from pyracast.incidents.operations import finish_incident, save_incident
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.notifications.operations import configure_reminders
 from pyracast.plants import operations
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant, PlantEvent
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production_changes import ObservationInput, import_observations
 from pyracast.plants.sites import submit_site
 from pyracast.regions.models import AuditEvent, Region, RegionLocationChangeRequest
 from pyracast.regions.operations import request_location_change, submit_region
-from tests.support.domain import NOW, System, make_system
+from tests.support.domain import NOW, System, make_system, plant_today
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -54,7 +55,8 @@ def test_viewer_cannot_mutate_any_workspace_endpoint(method: str, suffix: str) -
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="PV", dc_capacity_mw=1),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="PV"),
+        Values(1, 1),
     )
     viewer = User.objects.create_user(username="viewer")
     Membership.objects.create(user=viewer, tenant=system.tenant)
@@ -76,7 +78,11 @@ def mutation_calls(system: System, actor: User, plant: Plant) -> list[Callable[[
     tenant_id, region_id, plant_id = system.tenant.pk, system.region.pk, plant.pk
     return [
         lambda: submit_region(
-            Member(actor), tenant_id, name="New", latitude=41, longitude=30, timezone="UTC"
+            Member(actor),
+            tenant_id,
+            name="New",
+            latitude=41,
+            longitude=30,
         ),
         lambda: request_location_change(
             Member(actor),
@@ -85,25 +91,28 @@ def mutation_calls(system: System, actor: User, plant: Plant) -> list[Callable[[
             expected_revision=1,
             latitude=41,
             longitude=30,
-            timezone="UTC",
         ),
         lambda: submit_site(
             Member(actor),
             tenant_id,
-            PlantParameters(name="New", dc_capacity_mw=1),
+            PlantParameters(production_start=plant_today(), mounting_type="fixed", name="New"),
+            Values(1, 1),
             latitude=41,
             longitude=30,
-            timezone="UTC",
         ),
         lambda: operations.create_plant(
-            Member(actor), tenant_id, region_id, PlantParameters(name="New", dc_capacity_mw=1)
+            Member(actor),
+            tenant_id,
+            region_id,
+            PlantParameters(production_start=plant_today(), mounting_type="fixed", name="New"),
+            Values(1, 1),
         ),
         lambda: operations.revise_plant(
             Member(actor),
             tenant_id,
             region_id,
             plant_id,
-            PlantParameters(name="Changed", dc_capacity_mw=2),
+            PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Changed"),
         ),
         lambda: import_observations(
             Member(actor),
@@ -146,7 +155,8 @@ def test_application_mutations_require_current_workspace_administrator(identity:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="PV", dc_capacity_mw=1),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="PV"),
+        Values(1, 1),
     )
     if identity in {"demoted", "inactive"}:
         actor = system.member
@@ -223,7 +233,6 @@ def test_workspace_transfer_serializes_with_mutation_and_rechecks_waiting_writer
                     expected_revision=1,
                     latitude=41,
                     longitude=30,
-                    timezone="UTC",
                 )
         finally:
             connections.close_all()

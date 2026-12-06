@@ -47,7 +47,6 @@ def test_the_plant_page_links_to_its_records_filtered_to_the_plant() -> None:
         name="Other",
         latitude=41,
         longitude=30,
-        timezone="UTC",
     )
     renamed(system, system.region)
     renamed(system, other)

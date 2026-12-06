@@ -22,7 +22,7 @@ from tests.support.admin_setup import admin_system, form_fields, setup_input, su
 from tests.support.api import verified_admin
 from tests.support.domain import NOW, FakeAdapter, System, provider_key
 from tests.support.method_email import issue
-from tests.support.method_issues import FACTS, HISTORY_FROM
+from tests.support.method_issues import HISTORY_FROM, enrol_capacity
 from tests.support.ob4 import (
     APPROVED_AT,
     MORNING,
@@ -171,24 +171,6 @@ def test_plant_console_leads_explain_the_site_free_workflow(
     assert f'<p class="lead">{lead}</p>' in get_html(site_free.client, url, language)
 
 
-@pytest.mark.parametrize(
-    ("language", "note"),
-    [
-        ("en", "Saving a changed location starts a new review: the plant needs approval again."),
-        (
-            "tr",
-            "Değişen konumu kaydetmek yeni bir inceleme başlat\u0131r: "
-            "santralin yeniden onaylanmas\u0131 gerekir.",
-        ),
-    ],
-)
-def test_edit_plant_explains_the_new_review_after_a_move(
-    site_free: SiteFree, language: str, note: str
-) -> None:
-    url = reverse("admin:workspace_plant_details", args=(site_free.region.pk,))
-    assert f"<li>{note}</li>" in get_html(site_free.client, url, language)
-
-
 def test_site_free_plant_has_only_the_records_relevant_to_its_review(site_free: SiteFree) -> None:
     region = site_free.region
     html = get_html(site_free.client, plant_url(region))
@@ -242,12 +224,14 @@ def test_approved_plant_without_a_site_shows_its_first_issue(
     assert html.index(f"<dt>{latest}</dt>") < html.index(empty) < html.index(missing)
 
     site_free.plant.refresh_from_db()
+    enrol_capacity(site_free.plant, site_free.operator, APPROVED_AT + timedelta(hours=2))
     facts = PlantMethodFacts.objects.create(
+        latitude=site_free.plant.region.latitude,
+        longitude=site_free.plant.region.longitude,
         plant=site_free.plant,
         revision=1,
         altitude_m=1000,
         history_from=HISTORY_FROM,
-        facts=FACTS,
         recorded_at=APPROVED_AT + timedelta(hours=2),
         actor=site_free.operator,
         reason="Use the dated capacity declaration",
@@ -369,7 +353,6 @@ def test_moved_provider_plant_keeps_history_without_an_unusable_validation_actio
         expected_revision=1,
         latitude=39,
         longitude=35,
-        timezone="Europe/Istanbul",
     )
     client, _ = verified_admin()
     html = get_html(client, plant_url(system.region))
@@ -431,7 +414,6 @@ def test_site_free_page_refuses_approval_after_the_plant_changes(
             expected_revision=1,
             latitude=40,
             longitude=36,
-            timezone="Europe/Istanbul",
         )
     else:
         decide_review(
@@ -530,7 +512,6 @@ def test_page_opened_without_a_site_refuses_approval_after_a_replacement_is_save
         expected_revision=1,
         latitude=39,
         longitude=35,
-        timezone="Europe/Istanbul",
     )
     region.refresh_from_db()
     client, _ = verified_admin()

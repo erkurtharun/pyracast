@@ -4,28 +4,31 @@ import pytest
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 
-from pyracast.plants.models import CalibrationRun, PlantConfiguration
+from pyracast.plants.models import CalibrationRun
 from tests.support.delivery_health import NOW
-from tests.support.migrations import forward, migrate
-from tests.support.plant_operations import make_plant
+from tests.support.domain import make_system
+from tests.support.migrations import (
+    forward,
+    legacy_configuration,
+    migrate,
+    record_cutover_facts,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 PREVIOUS = ("plants", "0007_plant_parameters_revision")
 
 
-def test_a_requeued_run_waits_from_the_upgrade_and_every_other_run_keeps_no_wait_time(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_plant(monkeypatch)
-    configuration = PlantConfiguration.objects.get(plant=plant)
+def test_a_requeued_run_waits_from_the_upgrade_and_every_other_run_keeps_no_wait_time() -> None:
+    system = make_system(approved=True)
     migrate(PREVIOUS)
     try:
         apps = MigrationExecutor(connection).loader.project_state([PREVIOUS]).apps
+        plant_id, configuration_id = legacy_configuration(apps, system)
         runs = apps.get_model("plants", "CalibrationRun")._default_manager
         common = {
-            "plant_id": plant.pk,
-            "configuration_id": configuration.pk,
+            "plant_id": plant_id,
+            "configuration_id": configuration_id,
             "binding_id": system.binding.pk,
             "requested_by_id": system.member.pk,
             "window_start": NOW.date() - timedelta(days=7),
@@ -41,6 +44,7 @@ def test_a_requeued_run_waits_from_the_upgrade_and_every_other_run_keeps_no_wait
             created_at=NOW - timedelta(days=2)
         )
         before = datetime.now(UTC)
+        record_cutover_facts(plant_id, system.admin.pk, NOW)
     finally:
         forward()
 

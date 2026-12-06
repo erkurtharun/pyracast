@@ -87,12 +87,15 @@ test("a platform administrator creates a workspace, adds a plant and manages mem
     await expect(latitude).toHaveValue("41,0082");
     await expect(page.getByLabel(/^Longitude/)).toHaveValue("28,9784");
     await page.getByLabel(/^Panel capacity/).fill("12");
-    const tilt = page.getByLabel(/^Panel tilt/);
-    await expect(tilt).toBeHidden();
-    await page.getByLabel(/^Mounting/).selectOption("fixed");
-    await expect(tilt).toBeVisible();
-    await tilt.fill("25");
-    await page.getByLabel(/^Panel azimuth/).fill("180");
+    await page.getByLabel(/^Grid export limit/).fill("10");
+    const mounting = page.getByLabel(/^Mounting/);
+    await expect(mounting).toHaveValue("");
+    await mounting.selectOption("fixed");
+    await page.getByLabel(/^Production start date/).fill("2025-10-23");
+    await page.getByLabel(/^EIC code/).fill("48W0000000001234");
+    await expect(
+        page.getByLabel(/^Panel tilt|^Panel azimuth|^Time zone/),
+    ).toHaveCount(0);
     await checkPage(page, testInfo, "console-plant-form-mobile");
     await page.getByRole("button", { name: "Add plant" }).click();
     await expect(page).toHaveURL(/\/admin\/plants\/\d+\/$/);
@@ -109,6 +112,9 @@ test("a platform administrator creates a workspace, adds a plant and manages mem
         .getByRole("button", { name: "Approve plant", exact: true });
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(approve).toBeEnabled();
+    await expect(
+        page.getByText("Forecasts are not yet available for fixed panels."),
+    ).toBeVisible();
     expect((await approve.boundingBox())?.height).toBeGreaterThanOrEqual(44);
     await expect(progress.getByRole("listitem")).toHaveCount(2);
     await expect(progress.locator("ol")).toHaveCSS(

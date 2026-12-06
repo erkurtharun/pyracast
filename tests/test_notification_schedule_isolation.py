@@ -42,7 +42,6 @@ def another_tenant_schedule(system: System) -> ReminderSchedule:
         name="Healthy site",
         latitude=41,
         longitude=30,
-        timezone="Europe/Istanbul",
     )
     binding = seed_binding(
         system.admin,

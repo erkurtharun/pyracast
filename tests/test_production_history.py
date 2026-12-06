@@ -26,7 +26,7 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production import production_history
 from pyracast.plants.production_changes import ObservationInput, import_observations
 from pyracast.regions.models import Region
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, System, declared_start
 from tests.support.errors import raises_code
 from tests.support.invariants import stored_again
 from tests.support.plant_operations import make_plant, saved_actuals, snapshot_for
@@ -157,7 +157,12 @@ def test_mixed_resolution_preserves_observations_after_revision_and_reference_lo
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="New", dc_capacity_mw=140),
+        PlantParameters(
+            production_start=declared_start(plant),
+            mounting_type="fixed",
+            name="New",
+            inverter_capacity_mw=140,
+        ),
     )
     plant.refresh_from_db()
     saved = ProductionObservation.objects.get().pk

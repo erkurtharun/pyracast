@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from threading import Barrier
 from typing import Any
 
@@ -15,6 +16,7 @@ from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.forecasts.models import CollectionJob
 from pyracast.forecasts.validation import validate_binding
 from pyracast.plants.approval import approve_region
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant, PlantConfiguration, PlantSubmission
 from pyracast.plants.operations import create_plant, revise_plant
 from pyracast.plants.parameters import PlantParameters
@@ -26,7 +28,7 @@ from pyracast.regions.operations import (
     submit_region,
 )
 from pyracast.trash import purge_expired, restore_region, trash_region
-from tests.support.domain import NOW, FakeAdapter, System, make_system
+from tests.support.domain import NOW, FakeAdapter, System, declared_start, make_system, plant_today
 from tests.support.errors import raises_code
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -37,22 +39,25 @@ def site_values(**updates: Any) -> dict[str, Any]:
         "name": "New plant",
         "latitude": 41.1234561,
         "longitude": 30.1234561,
-        "timezone": "Europe/Istanbul",
         "dc_capacity_mw": 120,
         "inverter_capacity_mw": None,
         "export_limit_mw": 100,
         "measurement_basis": "net_export",
         "mounting_type": "fixed",
-        "surface_tilt_degrees": 25,
-        "surface_azimuth_degrees": 180,
+        "production_start": plant_today(),
         **updates,
     }
 
 
 def submitted(actor: User, tenant_id: int, **updates: Any) -> Region:
     values = site_values(**updates)
-    location = {name: values.pop(name) for name in ("latitude", "longitude", "timezone")}
-    return submit_site(Member(actor), tenant_id, PlantParameters(**values), **location)
+    location = {name: values.pop(name) for name in ("latitude", "longitude")}
+    capacity = Values(
+        values.pop("export_limit_mw"),
+        values.pop("dc_capacity_mw"),
+        values.pop("capacities_from", None),
+    )
+    return submit_site(Member(actor), tenant_id, PlantParameters(**values), capacity, **location)
 
 
 def pending_plant(system: System) -> Plant:
@@ -60,7 +65,8 @@ def pending_plant(system: System) -> Plant:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Pending", dc_capacity_mw=120),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Pending"),
+        Values(120, 120),
     )
 
 
@@ -75,9 +81,9 @@ def test_combined_site_api_saves_technical_submission_before_provider_approval()
     assert site["status"] == "pending"
     assert site["latitude"] == 41.123456
     assert site["plant"]["current_configuration"] is None
-    assert site["plant"]["parameters"]["dc_capacity_mw"] == 120
+    assert site["plant"]["capacity"]["rows"][0]["dc_capacity_mw"] == 120
     assert site["plant"]["parameters"]["inverter_capacity_mw"] is None
-    assert site["plant"]["parameters"]["export_limit_mw"] == 100
+    assert site["plant"]["capacity"]["rows"][0]["export_limit_mw"] == 100
     assert PlantConfiguration.objects.count() == CollectionJob.objects.count() == 0
     rows = client.get(base).json()["results"]
     assert rows[0]["plant"] is None
@@ -87,13 +93,95 @@ def test_combined_site_api_saves_technical_submission_before_provider_approval()
     )
     updated = client.put(
         plant_url,
-        {"name": "Updated", "dc_capacity_mw": 130, "expected_revision": 1},
+        {
+            "name": "Updated",
+            "expected_revision": 1,
+            "mounting_type": "fixed",
+            "production_start": plant_today(),
+        },
         content_type="application/json",
     )
     assert updated.status_code == 200
     assert updated.json()["current_configuration"] is None
-    assert updated.json()["parameters"]["dc_capacity_mw"] == 130
+    assert updated.json()["name"] == "Updated"
+    changed = client.post(
+        f"{plant_url}capacity/",
+        {
+            "operation": "correct",
+            "revision": 1,
+            "entry": 1,
+            "first_day": site["plant"]["capacity"]["rows"][0]["first_day"],
+            "dc_capacity_mw": 130,
+            "export_limit_mw": 100,
+        },
+        content_type="application/json",
+    )
+    assert changed.status_code == 200, changed.content
+    assert changed.json()["current_configuration"] is None
+    assert changed.json()["capacity"]["rows"][0]["dc_capacity_mw"] == 130
     assert PlantSubmission.objects.count() == 1
+
+
+def test_site_declaration_records_capacity_from_the_plant_local_day(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system = make_system()
+    monkeypatch.setattr(timezone, "now", lambda: datetime(2026, 12, 9, 22, tzinfo=UTC))
+    client = Client()
+    client.force_login(system.member)
+    response = client.post(
+        f"/api/tenants/{system.tenant.pk}/sites/",
+        site_values(dc_capacity_mw=50, export_limit_mw=40),
+        content_type="application/json",
+    )
+    assert response.status_code == 201, response.content
+    plant = response.json()["plant"]
+    assert plant["capacity"] == {
+        "revision": 1,
+        "rows": [
+            {
+                "entry": 1,
+                "first_day": "2026-12-10",
+                "dc_capacity_mw": 50,
+                "export_limit_mw": 40,
+                "state": "current",
+            }
+        ],
+    }
+    from django.apps import apps
+
+    assert (
+        apps.get_model("plants", "PlantCapacity")._default_manager.get(plant_id=plant["id"]).origin
+        == "workspace"
+    )
+
+
+@pytest.mark.parametrize(
+    ("field", "message"),
+    [
+        ("capacities_from", "Choose today or an earlier day."),
+        ("export_limit_mw", "Enter a value above 0."),
+    ],
+)
+def test_site_declarations_require_a_current_capacity_pair(
+    monkeypatch: pytest.MonkeyPatch, field: str, message: str
+) -> None:
+    system = make_system()
+    monkeypatch.setattr(timezone, "now", lambda: datetime(2026, 12, 10, 5, 40, tzinfo=UTC))
+    client = Client()
+    client.force_login(system.member)
+    values = site_values()
+    if field == "capacities_from":
+        values[field] = "2026-12-11"
+    else:
+        del values[field]
+    response = client.post(
+        f"/api/tenants/{system.tenant.pk}/sites/",
+        values,
+        content_type="application/json",
+    )
+    assert response.status_code == 400, response.content
+    assert response.json()["fields"] == {field: message}
 
 
 def test_site_api_rejects_invalid_values_and_cross_tenant_access_atomically() -> None:
@@ -101,7 +189,7 @@ def test_site_api_rejects_invalid_values_and_cross_tenant_access_atomically() ->
     client = Client()
     client.force_login(system.member)
     base = f"/api/tenants/{system.tenant.pk}/sites/"
-    for updates in ({"dc_capacity_mw": 0}, {"surface_tilt_degrees": 91}, {"secret": "unaccepted"}):
+    for updates in ({"dc_capacity_mw": 0}, {"mounting_type": "unknown"}, {"secret": "unaccepted"}):
         response = client.post(base, site_values(**updates), content_type="application/json")
         assert response.status_code == 400
     assert Region.objects.count() == 1
@@ -120,7 +208,7 @@ def test_site_api_rejects_invalid_values_and_cross_tenant_access_atomically() ->
 def test_site_list_prepares_plants_without_per_row_queries(django_assert_num_queries: Any) -> None:
     system = make_system()
     for index in range(4):
-        submitted(system.member, system.tenant.pk, latitude=41 + index)
+        submitted(system.member, system.tenant.pk, latitude=39.9 + index / 100)
     from pyracast.plants.site_api import SiteOutput
 
     with django_assert_num_queries(2):
@@ -138,7 +226,12 @@ def test_approval_materializes_submission_once_and_preserves_customer_declaratio
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="Declared", dc_capacity_mw=140, mounting_type="tracking"),
+        PlantParameters(
+            production_start=declared_start(plant),
+            name="Declared",
+            inverter_capacity_mw=140,
+            mounting_type="tracking",
+        ),
     )
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
     job = approve_region(system.admin, system.region.pk, system.binding.pk, NOW).job
@@ -148,21 +241,26 @@ def test_approval_materializes_submission_once_and_preserves_customer_declaratio
     assert repeated_job.pk == job.pk
     plant.refresh_from_db()
     assert plant.current_configuration is not None
-    assert plant.current_configuration.dc_capacity_mw == 140
+    assert plant.current_configuration.inverter_capacity_mw == 140
     assert plant.current_configuration.mounting_type == "tracking"
     assert plant.current_configuration.binding_id == system.binding.pk
     assert PlantConfiguration.objects.count() == 1
     submission.refresh_from_db()
-    assert submission.dc_capacity_mw == 140
+    assert submission.inverter_capacity_mw == 140
     revise_plant(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="Later", dc_capacity_mw=150),
+        PlantParameters(
+            production_start=declared_start(plant),
+            mounting_type="fixed",
+            name="Later",
+            inverter_capacity_mw=150,
+        ),
     )
     submission.refresh_from_db()
-    assert submission.dc_capacity_mw == 140
+    assert submission.inverter_capacity_mw == 140
     assert PlantConfiguration.objects.count() == 2
 
 
@@ -187,7 +285,12 @@ def test_reapproval_rebinds_current_technical_parameters_without_rewriting_histo
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="Revised", dc_capacity_mw=150, export_limit_mw=100),
+        PlantParameters(
+            production_start=declared_start(plant),
+            mounting_type="fixed",
+            name="Revised",
+            inverter_capacity_mw=150,
+        ),
     )
     previous = plant.current_configuration
     assert previous is not None
@@ -206,9 +309,9 @@ def test_reapproval_rebinds_current_technical_parameters_without_rewriting_histo
     assert plant.current_configuration is not None
     assert plant.current_configuration.revision == 3
     assert plant.current_configuration.binding_id == replacement.pk
-    assert plant.current_configuration.dc_capacity_mw == 150
+    assert plant.current_configuration.inverter_capacity_mw == 150
     assert previous.binding_id == system.binding.pk
-    assert PlantSubmission.objects.get(plant=plant).dc_capacity_mw == 120
+    assert PlantSubmission.objects.get(plant=plant).inverter_capacity_mw is None
     system.region.refresh_from_db()
     system.region.status = "suspended"
     system.region.save(update_fields=("status",))
@@ -262,7 +365,6 @@ def test_one_plant_per_location_and_restore_rejects_a_replacement_location() -> 
         name="Replacement",
         latitude=40,
         longitude=29,
-        timezone="Europe/Istanbul",
     )
     with raises_code("location_already_exists"):
         restore_region(*parent)
@@ -282,7 +384,6 @@ def test_a_location_request_onto_another_plant_is_refused_without_changing_appro
             expected_revision=1,
             latitude=41.1234562,
             longitude=30.1234562,
-            timezone="UTC",
         )
     system.region.refresh_from_db()
     assert system.region.status == "approved"
@@ -306,7 +407,10 @@ def test_concurrent_site_and_plant_submission_preserve_uniqueness(kind: str) -> 
                     Member(actor),
                     system.tenant.pk,
                     system.region.pk,
-                    PlantParameters(name="PV", dc_capacity_mw=1),
+                    PlantParameters(
+                        production_start=plant_today(), mounting_type="fixed", name="PV"
+                    ),
+                    Values(1, 1),
                 )
             return "created"
         except ValidationError:

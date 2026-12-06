@@ -24,6 +24,8 @@ from pyracast.errors import ConflictError
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
+from pyracast.method_forecasts.capacity_save import save_capacity
+from pyracast.plants.capacity import Add, Correct, Row, capacity_rows
 from pyracast.plants.measurements import select_measurements, selection_fingerprint
 from pyracast.plants.models import ProductionObservation
 from pyracast.plants.operations import revise_plant
@@ -41,7 +43,8 @@ from tests.support.change_request_boundaries import (
     make_request_case,
     production_request,
 )
-from tests.support.domain import NOW
+from tests.support.domain import NOW, declared_start
+from tests.support.method_issues import capacity_of
 from tests.support.production_changes import provider
 from tests.support.provisional_measurements import DAY, acquisition
 
@@ -310,6 +313,45 @@ def test_incident_create_update_resolve_cancel_use_canonical_revisions(
     assert IncidentRevision.objects.count() == 4
 
 
+@pytest.mark.parametrize("correct_start_day", [True, False])
+def test_incident_review_checks_the_capacity_in_force_on_the_start_day(
+    monkeypatch: pytest.MonkeyPatch, correct_start_day: bool
+) -> None:
+    case = make_request_case(monkeypatch)
+    request = submit_incident(
+        *case.scope(case.proposer),
+        action="create",
+        idempotency_key=uuid4(),
+        values=incident_values() | {"available_dc_mw": 60},
+    )
+    reviewer = case.system.member
+    tenant_id = case.system.tenant.pk
+    opened = request_detail(Member(reviewer), tenant_id, request.pk)
+    capacity = capacity_of(case.plant)
+    original = capacity_rows(capacity)[0]
+    operation = (
+        Correct(Row(original.entry, original.first_day, original.export_limit_mw, 131))
+        if correct_start_day
+        else Add(Row(0, NOW.date() + timedelta(days=7), original.export_limit_mw, 132))
+    )
+    save_capacity(*case.scope(reviewer), capacity.revision, operation)
+    if correct_start_day:
+        with pytest.raises(ConflictError, match="changed after you opened it"):
+            approve_request(
+                Member(reviewer),
+                tenant_id,
+                request.pk,
+                review_fingerprint=opened["review_fingerprint"],
+            )
+        assert not PlantIncident.objects.filter(plant=case.plant).exists()
+    else:
+        approve_request(
+            Member(reviewer), tenant_id, request.pk, review_fingerprint=opened["review_fingerprint"]
+        )
+        applied = PlantIncident.objects.get(plant=case.plant)
+        assert (applied.available_dc_mw, applied.declared_dc_mw) == (60, original.dc_capacity_mw)
+
+
 def test_incident_overlap_and_configuration_change_are_derived_conflicts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -334,7 +376,15 @@ def test_incident_overlap_and_configuration_change_are_derived_conflicts(
         )["conflict"]
         is not None
     )
-    revise_plant(*case.scope(case.system.member), PlantParameters(name="Plant", dc_capacity_mw=150))
+    revise_plant(
+        *case.scope(case.system.member),
+        PlantParameters(
+            production_start=declared_start(case.plant),
+            mounting_type="fixed",
+            name="Plant",
+            inverter_capacity_mw=150,
+        ),
+    )
     with pytest.raises(ConflictError, match="changed after this change request was sent"):
         approve(case, request)
     detail = request_detail(Member(case.system.member), case.system.tenant.pk, request.pk)

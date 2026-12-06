@@ -1,156 +1,90 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { components } from "@/lib/schema";
-import { Field, Select, formText } from "@/ui/form";
+import { Field, useFieldError } from "@/ui/form";
 
 export type Configuration = components["schemas"]["PlantParametersOutput"];
+type Mounting = Configuration["mounting_type"];
+const mountings = ["tracking", "fixed"] as const satisfies readonly Mounting[];
 
-function choice<T extends string>(
-    value: FormDataEntryValue | null,
-    options: readonly [T, ...T[]],
-): T {
-    const selected = options.find((option) => option === value);
-    if (selected === undefined)
-        throw new Error("Select a valid plant configuration.");
-    return selected;
-}
-
-export function configurationInput(data: FormData) {
-    const optional = (name: string) => {
-        const value = data.get(name);
-        return value === null || value === "" ? null : Number(value);
-    };
-    const mounting = choice(data.get("mounting_type"), [
-        "unknown",
-        "fixed",
-        "tracking",
-    ]);
-    return {
-        name: formText(data, "name"),
-        dc_capacity_mw: Number(data.get("dc_capacity_mw")),
-        inverter_capacity_mw: optional("inverter_capacity_mw"),
-        export_limit_mw: optional("export_limit_mw"),
-        measurement_basis: choice(data.get("measurement_basis"), [
-            "net_export",
-            "ac_generation",
-        ]),
-        mounting_type: mounting,
-        surface_tilt_degrees:
-            mounting === "fixed" ? optional("surface_tilt_degrees") : null,
-        surface_azimuth_degrees:
-            mounting === "fixed" ? optional("surface_azimuth_degrees") : null,
-    };
-}
-
-export function PlantConfigurationFields({
-    name,
-    configuration,
-    includeName = true,
-}: {
-    name?: string;
-    configuration?: Configuration;
-    includeName?: boolean;
-}) {
-    const t = useTranslations("PlantConfiguration");
-
-    const [mounting, setMounting] = useState<string>(
-        configuration?.mounting_type ?? "unknown",
+export function mountingInput(data: FormData): Mounting {
+    const mounting = mountings.find(
+        (value) => value === data.get("mounting_type"),
     );
+    if (!mounting) throw new Error("Choose the panel mounting.");
+    return mounting;
+}
+
+export function meterPointInput(
+    data: FormData,
+): Configuration["measurement_basis"] {
+    const value = data.get("measurement_basis");
+    if (value !== "net_export" && value !== "ac_generation")
+        throw new Error("Choose the meter point.");
+    return value;
+}
+
+export function MountingField({ initial }: { initial?: Mounting }) {
+    const t = useTranslations("PlantConfiguration");
+    const [selected, setSelected] = useState(initial);
+    const error = useFieldError("mounting_type");
+    const id = useId();
+    const notice = selected === "fixed";
+    const description =
+        [error && `${id}-error`, notice && `${id}-fixed`]
+            .filter(Boolean)
+            .join(" ") || undefined;
     return (
-        <>
-            <div className="form-grid">
-                {includeName && (
-                    <Field
-                        label={t("plantName")}
-                        name="name"
-                        defaultValue={name}
-                        maxLength={200}
-                        required
-                    />
-                )}
-                <Field
-                    label={t("dcCapacityLabel")}
-                    name="dc_capacity_mw"
-                    type="number"
-                    step="any"
-                    min={0.000001}
-                    defaultValue={configuration?.dc_capacity_mw}
-                    required
-                />
-                <Field
-                    label={t("inverterCapacityLabel")}
-                    name="inverter_capacity_mw"
-                    type="number"
-                    step="any"
-                    min={0.000001}
-                    defaultValue={
-                        configuration?.inverter_capacity_mw ?? undefined
-                    }
-                />
-                <Field
-                    label={t("exportLimitLabel")}
-                    name="export_limit_mw"
-                    type="number"
-                    step="any"
-                    min={0.000001}
-                    defaultValue={configuration?.export_limit_mw ?? undefined}
-                />
-                <Select
-                    label={t("measurementPoint")}
-                    name="measurement_basis"
-                    defaultValue={configuration?.measurement_basis}
-                >
-                    <option value="net_export">{t("netExport")}</option>
-                    <option value="ac_generation">{t("acGeneration")}</option>
-                </Select>
-                <Select
-                    label={t("mountingType")}
-                    name="mounting_type"
-                    value={mounting}
-                    onChange={(event) => setMounting(event.target.value)}
-                >
-                    <option value="unknown">{t("unknown")}</option>
-                    <option value="fixed">{t("fixed")}</option>
-                    <option value="tracking">{t("tracking")}</option>
-                </Select>
-                {mounting === "fixed" && (
-                    <>
-                        <Field
-                            label={t("surfaceTiltDegreesOptional")}
-                            name="surface_tilt_degrees"
-                            type="number"
-                            step="any"
-                            min={0}
-                            max={90}
-                            defaultValue={
-                                configuration?.surface_tilt_degrees ?? undefined
-                            }
+        <fieldset className="mounting-field" aria-describedby={description}>
+            <legend>{t("mountingType")}</legend>
+            <div className="mounting-options">
+                {mountings.map((value) => (
+                    <label key={value} className="check-field">
+                        <input
+                            type="radio"
+                            name="mounting_type"
+                            value={value}
+                            checked={selected === value}
+                            required
+                            aria-describedby={description}
+                            onChange={() => setSelected(value)}
                         />
-                        <Field
-                            label={t("surfaceAzimuthDegreesOptional")}
-                            name="surface_azimuth_degrees"
-                            type="number"
-                            step="any"
-                            min={0}
-                            max={360}
-                            hint={t("geometryGuide")}
-                            defaultValue={
-                                configuration?.surface_azimuth_degrees ??
-                                undefined
-                            }
-                            onChange={(event) =>
-                                event.currentTarget.setCustomValidity(
-                                    event.currentTarget.value !== "" &&
-                                        event.currentTarget.valueAsNumber >= 360
-                                        ? t("azimuthMustBeLessThan360Degrees")
-                                        : "",
-                                )
-                            }
-                        />
-                    </>
-                )}
+                        {t(value)}
+                    </label>
+                ))}
             </div>
-        </>
+            {error && (
+                <span className="field-error" id={`${id}-error`}>
+                    {error}
+                </span>
+            )}
+            {notice && (
+                <p className="fine field-warning" id={`${id}-fixed`}>
+                    {t("fixedForecastNotice")}
+                </p>
+            )}
+        </fieldset>
+    );
+}
+
+export function EicField({ initial = "" }: { initial?: string }) {
+    const t = useTranslations("PlantConfiguration");
+    const [value, setValue] = useState(initial);
+    return (
+        <Field
+            label={t("eic")}
+            name="eic"
+            value={value}
+            autoCapitalize="characters"
+            spellCheck={false}
+            onChange={(event) =>
+                setValue(
+                    event.currentTarget.value.replace(/[a-z]/g, (letter) =>
+                        letter.toUpperCase(),
+                    ),
+                )
+            }
+        />
     );
 }

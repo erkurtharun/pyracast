@@ -32,6 +32,7 @@ from pyracast.notifications.models import (
     ReminderMemberRole,
     ReminderSchedule,
 )
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import (
     CalibrationActivation,
     CalibrationRun,
@@ -50,7 +51,7 @@ from pyracast.trash import (
     trash_region,
 )
 from tests.support.concurrency import behind_open_transaction
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, System, plant_today
 from tests.support.errors import raises_code
 from tests.support.historical_reference_import import archive, power_file, system_for_import
 from tests.support.notification_groups import group, member
@@ -303,7 +304,8 @@ def test_purge_region_removes_owned_dependencies_and_preserves_shared_quota_ledg
         Member(system.member),
         system.tenant.pk,
         region.pk,
-        PlantParameters(name="Other plant", dc_capacity_mw=2),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Other plant"),
+        Values(2, 2),
     )
     other_job = CollectionJob.objects.create(
         binding=binding, target_date=NOW.date(), scheduled_for=NOW, available_at=NOW

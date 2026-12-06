@@ -12,6 +12,7 @@ from pyracast.accounts.authorization import Member, Platform
 from pyracast.background.broker import make_broker
 from pyracast.forecasts.models import RequestAttempt
 from pyracast.orchestration.kinds import CALIBRATION
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import CalibrationRun
 from pyracast.plants.operations import create_plant, request_calibration
 from pyracast.plants.parameters import PlantParameters
@@ -25,7 +26,10 @@ def calibration_request() -> CalibrationRun:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Plant", dc_capacity_mw=130, export_limit_mw=100),
+        PlantParameters(
+            production_start=NOW.date() - timedelta(days=7), mounting_type="fixed", name="Plant"
+        ),
+        Values(100, 130, NOW.date() - timedelta(days=7)),
     )
     assert plant.current_configuration_id is not None
     return request_calibration(

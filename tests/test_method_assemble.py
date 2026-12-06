@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Literal
 
 import pytest
 
-from tests.support.method_issues import SLOT
+from tests.support.method_issues import SLOT, capacity_of
 
 if TYPE_CHECKING:
     from pyracast.method_forecasts.assemble import StoredWeather
@@ -246,7 +246,13 @@ def test_prepare_reads_every_held_version_at_the_cutoff_and_replays_recorded_row
 
     system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch)
-    site = WeatherSite(plant_facts(system.region, facts), facts, SLOT, Mode.FREE)
+    site = WeatherSite(
+        plant_facts(system.region, facts, capacity_of(facts.plant)),
+        facts,
+        capacity_of(facts.plant),
+        SLOT,
+        Mode.FREE,
+    )
     model = Model.ICON_GLOBAL
     run = SLOT.replace(hour=0, minute=0)
     hour = timedelta(hours=1)

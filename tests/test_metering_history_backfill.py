@@ -12,7 +12,7 @@ from pyracast.metering.scheduler import enqueue_connection, enqueue_due_epias_jo
 from pyracast.plants.models import PlantConfiguration
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
-from tests.support.domain import NOW
+from tests.support.domain import NOW, declared_start
 from tests.support.metering import NEXT_NIGHT, connected
 from tests.support.metering_settlement import link_settlement
 
@@ -78,7 +78,12 @@ def test_configuration_revision_enqueues_its_own_ninety_day_history(
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name=plant.name, dc_capacity_mw=140, export_limit_mw=100),
+        PlantParameters(
+            production_start=declared_start(plant),
+            mounting_type="fixed",
+            name=plant.name,
+            inverter_capacity_mw=140,
+        ),
     )
     jobs = EpiasCollectionJob.objects.filter(connection=linked)
     assert jobs.filter(configuration_id=prior_configuration_id).count() == 90

@@ -85,6 +85,7 @@ class RetrospectiveForm(forms.Form):
         input_formats=["%Y-%m-%d"],
     )
     expected_facts = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
+    expected_capacity = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
 
     def __init__(
         self,
@@ -98,6 +99,7 @@ class RetrospectiveForm(forms.Form):
         self.period = period
         if preview:
             self.fields.pop("expected_facts")
+            self.fields.pop("expected_capacity")
         attrs = {"min": period.first.isoformat(), "max": period.last.isoformat()}
         for name in ("first_day", "last_day"):
             self.fields[name].widget.attrs.update(attrs)
@@ -292,6 +294,7 @@ def _page_form(
         return None, {}
     initial = initial_choices(request.GET, period, overview.default_days)
     initial["expected_facts"] = overview.expected_facts
+    initial["expected_capacity"] = overview.expected_capacity
     data = form_data(request)
     form = RetrospectiveForm(data, period=period, initial=initial)
     if data is None:
@@ -328,6 +331,7 @@ def _start(request: HttpRequest, region_id: int, form: RetrospectiveForm) -> Htt
         values["last_day"],
         form.period.times,
         expected_facts=values["expected_facts"],
+        expected_capacity=values["expected_capacity"],
         now=timezone.now(),
     )
     if saved.status == "finished":
@@ -357,6 +361,7 @@ def _conflicted_form(
         details = cast("Mapping[str, int]", refusal.details)
         data = request.POST.copy()
         data["expected_facts"] = str(details["expected_facts"])
+        data["expected_capacity"] = str(details["expected_capacity"])
         form = RetrospectiveForm(data, period=form.period, initial=form.initial)
         form.add_error(None, _("Plant details changed. Check your selection."))
     else:
@@ -378,7 +383,9 @@ def retrospective(request: HttpRequest, region_id: int, *, site: PlatformAdminSi
         form, preview = _page_form(request, overview)
 
     open_id = overview.open_request_id if overview is not None else None
+    status = 200
     if request.method == "POST":
+        status = 400
         if open_id is not None:
             return _redirect_to_running_calculation(request, region_id)
         if form is None:
@@ -392,6 +399,7 @@ def retrospective(request: HttpRequest, region_id: int, *, site: PlatformAdminSi
                 if refusal.code == ErrorCode.NOT_FOUND:
                     raise Http404 from refusal
                 form = _conflicted_form(request, form, refusal)
+                status = refusal.status
 
     whole_url, show_whole = _whole_period(request.GET, form) if form is not None else ("", False)
     return site.workspace_response(
@@ -413,7 +421,7 @@ def retrospective(request: HttpRequest, region_id: int, *, site: PlatformAdminSi
             else "",
             "other_calculations": overview.other_calculations if overview is not None else (),
         },
-        status=400 if request.method == "POST" else 200,
+        status=status,
         template="retrospective",
     )
 

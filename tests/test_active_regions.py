@@ -5,12 +5,13 @@ import pytest
 
 from pyracast.accounts.authorization import Member
 from pyracast.forecasts.models import CollectionJob
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant, active_plant
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import Region, active_region
 from pyracast.regions.operations import submit_region
-from tests.support.domain import NOW
+from tests.support.domain import NOW, plant_today
 from tests.support.plant_operations import make_plant, snapshot_for
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,13 +42,13 @@ def test_active_rows_exclude_trashed_regions_and_everything_under_them(
         name="Kept",
         latitude=41,
         longitude=30,
-        timezone="Europe/Istanbul",
     )
     kept_plant = create_plant(
         Member(system.member),
         system.tenant.pk,
         kept.pk,
-        PlantParameters(name="Kept", dc_capacity_mw=5),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Kept"),
+        Values(5, 5),
     )
     Region.objects.filter(pk=system.region.pk).update(deleted_at=NOW)
 

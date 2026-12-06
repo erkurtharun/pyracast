@@ -21,6 +21,7 @@ from pyracast.forecasts.historical_upload import (
 from pyracast.forecasts.models import CollectionJob, ForecastSnapshot, HistoricalReferenceImport
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.calibration_data import build_calibration_dataset
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import CalibrationRun, Plant
 from pyracast.plants.numerics import evaluate_samples, fit_calibration
 from pyracast.plants.operations import create_plant
@@ -446,7 +447,10 @@ def test_hourly_upload_preserves_native_bounds_and_energy_through_calibration(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Hourly reference", dc_capacity_mw=1),
+        PlantParameters(
+            production_start=date(2026, 11, 1), mounting_type="fixed", name="Hourly reference"
+        ),
+        Values(1, 1, date(2026, 11, 1)),
     )
     configuration = plant.current_configuration
     assert configuration is not None

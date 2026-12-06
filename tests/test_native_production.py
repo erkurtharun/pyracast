@@ -18,6 +18,7 @@ from pyracast.plants.production_changes import (
     import_observations,
     preview_production,
 )
+from tests.support.domain import declared_start
 from tests.support.plant_operations import make_plant
 from tests.support.production_changes import edit, provider, write
 from tests.support.provisional_measurements import DAY, acquisition
@@ -161,7 +162,12 @@ def test_native_earlier_configuration_correction_is_shown_apart_and_reentry_afte
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="New", dc_capacity_mw=150),
+        PlantParameters(
+            production_start=declared_start(plant),
+            mounting_type="fixed",
+            name="New",
+            inverter_capacity_mw=150,
+        ),
     )
     plant.refresh_from_db()
     result = production_history(plant, start_date=DAY, end_date=DAY, native_intervals=True)

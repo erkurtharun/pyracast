@@ -27,7 +27,7 @@ from pyracast.plants.production_changes import (
     change_production,
     preview_production,
 )
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, System, declared_start
 from tests.support.errors import raises_code
 from tests.support.incident_calibration import incident
 from tests.support.plant_operations import make_plant
@@ -394,7 +394,13 @@ def test_current_configuration_and_meter_basis_boundaries(monkeypatch: pytest.Mo
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="New", dc_capacity_mw=130, measurement_basis="ac_generation"),
+        PlantParameters(
+            production_start=declared_start(plant),
+            mounting_type="fixed",
+            name="New",
+            inverter_capacity_mw=130,
+            measurement_basis="ac_generation",
+        ),
     )
     plant.refresh_from_db()
     config = plant.current_configuration

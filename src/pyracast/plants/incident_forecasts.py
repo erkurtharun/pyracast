@@ -7,6 +7,7 @@ from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.forecasts.sources import snapshot_rows
 from pyracast.incidents.evidence import IncidentEvidence, select_incidents
 from pyracast.irradiance import local_day_bounds
+from pyracast.plants.capacity import Row, capacity_rows, in_force, latest_capacity
 from pyracast.plants.forecasting import (
     forecast_daylight,
     power_intervals,
@@ -20,7 +21,7 @@ from pyracast.solar import Daylight, TimeWindows
 
 SCENARIO_POLICY = "reported-operating-limits-v2"
 EVIDENCE_CHANGED_FLAG = "calibration_evidence_changed"
-CAPACITY_FIELDS = ("dc_capacity_mw", "inverter_capacity_mw", "export_limit_mw", "measurement_basis")
+CAPACITY_FIELDS = ("inverter_capacity_mw", "measurement_basis")
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,7 @@ class ScenarioResult:
 class MethodDayPower:
     steps: tuple[PowerInterval, ...]
     daylight: Daylight
+    capacity: Row
 
 
 def with_calibration_evidence(result: dict[str, object], changed: bool) -> dict[str, object]:
@@ -68,13 +70,15 @@ def declared_capacity_holds(
 
 
 def operating_limits(
-    incidents: Iterable[IncidentEvidence], holds: Mapping[int, bool]
+    incidents: Iterable[IncidentEvidence],
+    holds: Mapping[int, bool],
+    capacity: Row,
 ) -> tuple[OperatingLimit, ...]:
     return tuple(
         OperatingLimit(
             row.starts_at,
             row.ends_at,
-            row.available_dc_mw if holds[row.revision_id] else None,
+            _scaled_dc(row, capacity) if holds[row.revision_id] else None,
             row.available_inverter_mw if holds[row.revision_id] else None,
             row.available_export_mw if holds[row.revision_id] else None,
         )
@@ -85,6 +89,7 @@ def operating_limits(
 def _limited_forecast(
     normal: dict[str, Any],
     configuration: PlantConfiguration,
+    capacity: Row,
     intervals: tuple[PowerInterval, ...],
     limits: tuple[OperatingLimit, ...],
     bounds: tuple[datetime, datetime],
@@ -98,8 +103,10 @@ def _limited_forecast(
         affected_power(
             intervals,
             limits,
-            dc_capacity_mw=configuration.dc_capacity_mw,
-            normal_limit_mw=normal["limit_mw"] if method else power_limit(configuration),
+            dc_capacity_mw=capacity.dc_capacity_mw,
+            normal_limit_mw=capacity.export_limit_mw
+            if method
+            else power_limit(configuration, capacity.export_limit_mw),
             factor=1.0 if method else normal["factor"],
             net_export=method or configuration.measurement_basis == "net_export",
         ),
@@ -120,28 +127,10 @@ def _limited_forecast(
     return result
 
 
-def _method_limits(
-    incidents: tuple[IncidentEvidence, ...],
-    configuration: PlantConfiguration,
-) -> tuple[OperatingLimit, ...]:
-    declared = PlantConfiguration.objects.filter(plant_id=configuration.plant_id).in_bulk(
-        {row.declared_configuration_id for row in incidents if row.available_dc_mw is not None}
-    )
-    return tuple(
-        OperatingLimit(
-            row.starts_at,
-            row.ends_at,
-            None
-            if row.available_dc_mw is None
-            else (
-                row.available_dc_mw
-                * configuration.dc_capacity_mw
-                / declared[row.declared_configuration_id].dc_capacity_mw
-            ),
-            row.available_inverter_mw,
-            row.available_export_mw,
-        )
-        for row in incidents
+def _scaled_dc(incident: IncidentEvidence, capacity: Row) -> float | None:
+    available = incident.available_dc_mw
+    return (
+        None if available is None else available * capacity.dc_capacity_mw / incident.declared_dc_mw
     )
 
 
@@ -184,16 +173,26 @@ def incident_scenario(
         snapshot = ForecastSnapshot.objects.defer("raw_payload").get(
             pk=normal["provenance"]["snapshot_id"], job__binding_id=configuration.binding_id
         )
+        revision = latest_capacity(configuration.plant_id, as_of=snapshot.collected_at)
+        if revision is None:
+            return ScenarioResult(None, evidence_changed)
+        rows = capacity_rows(revision)
+        capacity = in_force(rows, target_date)
+        if capacity is None:
+            return ScenarioResult(None, evidence_changed)
         holds = declared_capacity_holds(incidents, configuration)
         daylight, energy_windows = forecast_daylight(
             configuration, target_date, snapshot_rows(snapshot)
         )
-        intervals = power_intervals(snapshot, configuration, model_version=normal["model_version"])
+        intervals = power_intervals(
+            snapshot, configuration, model_version=normal["model_version"], rows=rows
+        )
         result = _limited_forecast(
             normal,
             configuration,
+            capacity,
             intervals,
-            operating_limits(incidents, holds),
+            operating_limits(incidents, holds, capacity),
             (start, end),
             resolution_minutes,
             daylight,
@@ -204,8 +203,13 @@ def incident_scenario(
         result = _limited_forecast(
             normal,
             configuration,
+            method_day.capacity,
             method_day.steps,
-            _method_limits(incidents, configuration),
+            operating_limits(
+                incidents,
+                dict.fromkeys((row.revision_id for row in incidents), True),
+                method_day.capacity,
+            ),
             (start, end),
             resolution_minutes,
             method_day.daylight,

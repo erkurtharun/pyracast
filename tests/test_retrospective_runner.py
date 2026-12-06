@@ -49,7 +49,13 @@ from pyracast.update_clock import morning_of
 from tests.support.concurrency import committed_elsewhere, paused_in
 from tests.support.domain import System
 from tests.support.metering import FixtureClient, connect
-from tests.support.method_issues import enroll, fake_version, pending_slot, recorded_access
+from tests.support.method_issues import (
+    capacity_of,
+    enroll,
+    fake_version,
+    pending_slot,
+    recorded_access,
+)
 from tests.support.rabbitmq import install_fake_rabbitmq
 from tests.support.retrospective import (
     DAY,
@@ -89,7 +95,14 @@ def request_days(
     now: datetime = NOW,
 ) -> RetrospectiveRequest:
     return start_retrospective(
-        system.admin, facts.plant.region_id, first, DAY, times, expected_facts=facts.pk, now=now
+        system.admin,
+        facts.plant.region_id,
+        first,
+        DAY,
+        times,
+        expected_facts=facts.pk,
+        expected_capacity=capacity_of(facts.plant).pk,
+        now=now,
     )
 
 

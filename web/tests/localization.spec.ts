@@ -602,9 +602,14 @@ test("Turkish plant search and capacity formatting follow the selected language"
                     plant: {
                         ...plant,
                         name: "IŞIK GES",
-                        parameters: {
-                            ...plant.parameters,
-                            dc_capacity_mw: 1234.5,
+                        capacity: {
+                            ...plant.capacity,
+                            rows: [
+                                {
+                                    ...plant.capacity.rows[0],
+                                    dc_capacity_mw: 1234.5,
+                                },
+                            ],
                         },
                     },
                 },

@@ -1,8 +1,10 @@
 from dataclasses import fields as dataclass_fields
 from datetime import time
+from math import isfinite
 from typing import Any
 
 from django.db import models
+from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.utils.formats import number_format
 from django.utils.translation import gettext
@@ -21,9 +23,23 @@ from pyracast.api.serializers import (
     SingleQueryValue,
 )
 from pyracast.change_requests.models import ProductionChangeAction
-from pyracast.errors import ENTER_A_VALUE, UNEXPECTED, UNKNOWN_FORECAST_TIME, ErrorCode
+from pyracast.errors import ENTER_A_VALUE, UNEXPECTED, UNKNOWN_FORECAST_TIME, DomainError, ErrorCode
 from pyracast.forecasts.selection import REQUESTED_MODES, SELECTION_RULES
 from pyracast.local_time import CLOCK_PATTERN
+from pyracast.plants.capacity import (
+    POSITIVE_CAPACITY,
+    Add,
+    Correct,
+    Delete,
+    Operation,
+    Row,
+    Values,
+    details,
+    in_force,
+    local_day,
+    plant_capacity,
+    row_state,
+)
 from pyracast.plants.compared_hours import ComparedHour
 from pyracast.plants.day_reason import DayReason
 from pyracast.plants.models import (
@@ -36,12 +52,12 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from pyracast.plants.parameters import (
-    AZIMUTH_LIMIT_DEGREES,
-    AZIMUTH_REFUSED,
-    TILT_MAX_DEGREES,
-    TILT_REFUSED,
+    EIC_CODE_LENGTH,
+    MOUNTING_REQUIRED,
+    PRODUCTION_START_REQUIRED,
     PlantParameters,
     declaration,
+    normalize_eic,
 )
 from pyracast.plants.plan_comparison import (
     PLAN_AVAILABILITIES,
@@ -68,72 +84,118 @@ class AwareDateTime(serializers.DateTimeField):
         return super().to_internal_value(value)
 
 
-class PlantInput(InputSerializer):
+@extend_schema_field({"type": "string", "maxLength": EIC_CODE_LENGTH})
+class DeclaredEicField(serializers.CharField):
+    def to_internal_value(self, data: Any) -> str:
+        try:
+            return normalize_eic(super().to_internal_value(data))
+        except DomainError as error:
+            raise serializers.ValidationError(error.messages) from error
+
+
+class PlantParametersInput(InputSerializer):
     name = PlantName()
-    dc_capacity_mw = FiniteFloat(min_value=0, above=0)
     inverter_capacity_mw = FiniteFloat(
-        min_value=0, above=0, allow_null=True, required=False, default=None
-    )
-    export_limit_mw = FiniteFloat(
         min_value=0, above=0, allow_null=True, required=False, default=None
     )
     measurement_basis = serializers.ChoiceField(
         choices=MeasurementBasis.choices, default=MeasurementBasis.NET_EXPORT
     )
     mounting_type = serializers.ChoiceField(
-        choices=MountingType.choices, default=MountingType.UNKNOWN
+        choices=MountingType.choices,
+        error_messages=dict.fromkeys(("required", "null", "invalid_choice"), MOUNTING_REQUIRED),
     )
-    surface_tilt_degrees = FiniteFloat(
-        min_value=0,
-        max_value=TILT_MAX_DEGREES,
-        allow_null=True,
-        required=False,
-        default=None,
-        error_messages=dict.fromkeys(("invalid", "min_value", "max_value"), TILT_REFUSED),
+    production_start = serializers.DateField(
+        error_messages=dict.fromkeys(("required", "null"), PRODUCTION_START_REQUIRED)
     )
-    surface_azimuth_degrees = FiniteFloat(
-        min_value=0,
-        below=AZIMUTH_LIMIT_DEGREES,
-        allow_null=True,
-        required=False,
-        default=None,
-        error_messages=dict.fromkeys(("invalid", "min_value", "below"), AZIMUTH_REFUSED),
-    )
-
-    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
-        angles = (
-            attrs.get("surface_tilt_degrees") is not None
-            or attrs.get("surface_azimuth_degrees") is not None
-        )
-        if angles and attrs.get("mounting_type") != "fixed":
-            raise serializers.ValidationError(
-                {"mounting_type": [gettext("Enter panel angles only for fixed mounting.")]}
-            )
-        return attrs
+    eic = DeclaredEicField(required=False, allow_blank=True)
 
     def parameters(self) -> PlantParameters:
         return PlantParameters(
             **{
                 field.name: self.validated_data[field.name]
                 for field in dataclass_fields(PlantParameters)
+                if field.name in self.validated_data
             }
         )
 
 
-class PlantRevisionInput(PlantInput):
+class CapacityValueField(FiniteFloat):
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(
+            min_value=0,
+            error_messages=dict.fromkeys(
+                ("required", "null", "invalid", "min_value"), POSITIVE_CAPACITY
+            ),
+            **kwargs,
+        )
+
+    def to_internal_value(self, data: Any) -> float:
+        value = super().to_internal_value(data)
+        if not isfinite(value) or value <= 0:
+            raise serializers.ValidationError(POSITIVE_CAPACITY)
+        return value
+
+
+class PlantInput(PlantParametersInput):
+    dc_capacity_mw = CapacityValueField()
+    export_limit_mw = CapacityValueField()
+    capacities_from = serializers.DateField(required=False)
+
+    def capacity_values(self) -> Values:
+        data = self.validated_data
+        return Values(data["export_limit_mw"], data["dc_capacity_mw"], data.get("capacities_from"))
+
+
+class CapacityOperationInput(InputSerializer):
+    operation = serializers.ChoiceField(choices=("add", "correct", "delete"))
+    revision = serializers.IntegerField(min_value=1)
+    entry = serializers.IntegerField(min_value=1, required=False)
+    first_day = serializers.DateField(required=False)
+    dc_capacity_mw = CapacityValueField(required=False)
+    export_limit_mw = CapacityValueField(required=False)
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        operation = attrs["operation"]
+        required = {
+            "add": {"first_day", "dc_capacity_mw", "export_limit_mw"},
+            "correct": {"entry", "first_day", "dc_capacity_mw", "export_limit_mw"},
+            "delete": {"entry"},
+        }[operation]
+        values = attrs.keys() - {"operation", "revision"}
+        if values - required:
+            raise serializers.ValidationError({"non_field_errors": [UNEXPECTED]})
+        if missing := required - values:
+            raise serializers.ValidationError(
+                {
+                    field: [POSITIVE_CAPACITY if field.endswith("_mw") else ENTER_A_VALUE]
+                    for field in sorted(missing)
+                }
+            )
+        return attrs
+
+    def change(self) -> Operation:
+        data = self.validated_data
+        if data["operation"] == "delete":
+            return Delete(data["entry"])
+        row = Row(
+            data.get("entry", 0), data["first_day"], data["export_limit_mw"], data["dc_capacity_mw"]
+        )
+        return Add(row) if data["operation"] == "add" else Correct(row)
+
+
+class PlantRevisionInput(PlantParametersInput):
     expected_revision = serializers.IntegerField(
         min_value=1, help_text="The parameters_revision the change was made from."
     )
 
 
 class PlantParametersOutput(serializers.Serializer[PlantSubmission | PlantConfiguration]):
-    dc_capacity_mw = serializers.FloatField()
     inverter_capacity_mw = serializers.FloatField(allow_null=True)
-    export_limit_mw = serializers.FloatField(allow_null=True)
     measurement_basis = serializers.ChoiceField(choices=MeasurementBasis.choices)
     mounting_type = serializers.ChoiceField(choices=MountingType.choices)
-    surface_tilt_degrees = serializers.FloatField(allow_null=True)
-    surface_azimuth_degrees = serializers.FloatField(allow_null=True)
+    production_start = serializers.DateField()
+    eic = serializers.CharField(max_length=16, allow_blank=True)
 
 
 class ConfigurationOutput(serializers.ModelSerializer[PlantConfiguration]):
@@ -142,19 +204,45 @@ class ConfigurationOutput(serializers.ModelSerializer[PlantConfiguration]):
         fields = (
             "id",
             "revision",
-            "dc_capacity_mw",
             "inverter_capacity_mw",
-            "export_limit_mw",
             "measurement_basis",
             "mounting_type",
-            "surface_tilt_degrees",
-            "surface_azimuth_degrees",
+            "production_start",
+            "eic",
             "created_at",
         )
         read_only_fields = fields
 
 
+class CapacityRowOutput(serializers.Serializer[dict[str, Any]]):
+    entry = serializers.IntegerField()
+    first_day = serializers.DateField()
+    export_limit_mw = serializers.FloatField()
+    dc_capacity_mw = serializers.FloatField()
+    state = serializers.ChoiceField(choices=("current", "planned", "past"))
+
+
+class CapacityOutput(serializers.Serializer[dict[str, Any]]):
+    revision = serializers.IntegerField()
+    rows = CapacityRowOutput(many=True)
+
+
 class PlantOutput(serializers.ModelSerializer[Plant]):
+    capacity = serializers.SerializerMethodField()
+
+    @extend_schema_field(CapacityOutput)
+    def get_capacity(self, plant: Plant) -> dict[str, Any]:
+        revision, rows = plant_capacity(plant)
+        today = local_day(timezone.now(), plant.region.timezone)
+        current = in_force(rows, today)
+        return {
+            "revision": revision,
+            "rows": [
+                details(row) | {"entry": row.entry, "state": row_state(row, current, today)}
+                for row in reversed(rows)
+            ],
+        }
+
     region_id = serializers.IntegerField()
     current_configuration = ConfigurationOutput(allow_null=True)
     parameters = serializers.SerializerMethodField(
@@ -175,6 +263,7 @@ class PlantOutput(serializers.ModelSerializer[Plant]):
             "current_configuration",
             "parameters",
             "parameters_revision",
+            "capacity",
             "created_at",
         )
         read_only_fields = fields
@@ -606,8 +695,8 @@ class PlantResultConfigurationOutput(serializers.Serializer[dict[str, Any]]):
     id = serializers.IntegerField()
     revision = serializers.IntegerField()
     dc_capacity_mw = serializers.FloatField(allow_null=True)
-    inverter_capacity_mw = serializers.FloatField(allow_null=True)
     export_limit_mw = serializers.FloatField(allow_null=True)
+    inverter_capacity_mw = serializers.FloatField(allow_null=True)
     measurement_basis = serializers.CharField()
 
 

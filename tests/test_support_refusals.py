@@ -27,7 +27,12 @@ from pyracast.change_requests.models import ChangeRequest
 from pyracast.db import read_snapshot
 from pyracast.incidents.models import OutageCandidate, PlantIncident
 from pyracast.notifications.models import NotificationDelivery, ReminderRecipient, ReminderSchedule
-from pyracast.plants.models import Plant, PlantProductionPlan, ProductionObservation
+from pyracast.plants.models import (
+    Plant,
+    PlantCapacity,
+    PlantProductionPlan,
+    ProductionObservation,
+)
 from pyracast.regions.models import Region, RegionLocationChangeRequest
 from pyracast.regions.operations import submit_region
 from tests.support.domain import NOW, make_system
@@ -50,6 +55,7 @@ def state() -> dict[str, list[dict[str, Any]]]:
         ReminderRecipient,
         ReminderSchedule,
         Plant,
+        PlantCapacity,
         PlantProductionPlan,
         ProductionObservation,
         Region,
@@ -73,12 +79,11 @@ def test_a_visit_refuses_writes_and_closed_reads_without_changing_customer_data(
     plant_url = screens.plant_path
     start = NOW - timedelta(days=1)
     finish = start + timedelta(hours=1)
-    location = {"name": "New site", "latitude": 41, "longitude": 29, "timezone": "Europe/Istanbul"}
+    location = {"name": "New site", "latitude": 41, "longitude": 29}
     location_change = {
         "expected_revision": plant.region.revision,
         "latitude": 40.8,
         "longitude": 29.3,
-        "timezone": "Europe/Istanbul",
         "reason": "Grid pin",
     }
     location_input = LocationChangeInput(data=location_change)
@@ -118,6 +123,17 @@ def test_a_visit_refuses_writes_and_closed_reads_without_changing_customer_data(
                 "name": "Changed plant",
                 "dc_capacity_mw": 11,
                 "expected_revision": plant.parameters_revision,
+            },
+        ),
+        (
+            "POST",
+            plant_url + "capacity/",
+            {
+                "operation": "add",
+                "revision": 1,
+                "first_day": start.date().isoformat(),
+                "export_limit_mw": 9,
+                "dc_capacity_mw": 12,
             },
         ),
         ("POST", plant_url + "outages/", incident),
@@ -178,6 +194,7 @@ def test_a_visit_refuses_writes_and_closed_reads_without_changing_customer_data(
         ("DELETE", region_url, {}),
         ("POST", tenant_url + f"regions/{screens.trash.pk}/restore/", {}),
         ("POST", region_url + "resubmit/", {"expected_revision": plant.region.revision}),
+        ("POST", tenant_url + "sites/location-check/", {"latitude": 41.2, "longitude": 29}),
         ("POST", tenant_url + "sites/", {**location, "dc_capacity_mw": 10}),
     )
     before = state()
@@ -217,7 +234,6 @@ def test_looking_records_each_screen_and_plant_once_without_customer_side_effect
         name="Foreign plant",
         latitude=40,
         longitude=29,
-        timezone="Europe/Istanbul",
     )
     base = screens.base
     before_customer = [member.get(path).json() for path in ("/api/tenants/", base + "members/")]

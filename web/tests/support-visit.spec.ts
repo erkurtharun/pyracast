@@ -1429,6 +1429,7 @@ for (const language of ["en", "tr"] as const) {
         RecycleBin.deletePlant,
         RegionSettings.requestLocationChange,
         RegionSettings.submitLocationRequest,
+        translations.PlantCapacity.add,
         translations.ProductionHistory.save,
         translations.ChangeRequests.proposeOutage,
     ];
@@ -1552,7 +1553,8 @@ for (const language of ["en", "tr"] as const) {
             tabs.emailReminders,
         ]);
         await expect(
-            page.getByText(translations.PlantConfiguration.dcCapacityLabel, {
+            page.getByRole("heading", {
+                name: translations.PlantCapacity.title,
                 exact: true,
             }),
         ).toBeVisible();

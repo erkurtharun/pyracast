@@ -7,7 +7,6 @@ from django.utils import timezone
 from pyracast.db import read_snapshot
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.orchestration.forecast_arrivals import arrivals
-from pyracast.plants.models import Plant
 
 from ...assemble import canonical_json
 from ...operator import active_plant, operator
@@ -54,7 +53,7 @@ class Command(BaseCommand):
                     "--retrospective cannot be combined with --export-inputs.", returncode=2
                 )
             self._retrospective(
-                plant,
+                plant.pk,
                 options["retrospective"],
                 options["first_day"],
                 options["last_day"],
@@ -77,7 +76,7 @@ class Command(BaseCommand):
 
     def _retrospective(
         self,
-        plant: Plant,
+        plant_id: int,
         mode: str,
         first: date | None,
         last: date | None,
@@ -86,10 +85,12 @@ class Command(BaseCommand):
         if first is None or last is None:
             raise CommandError("--retrospective requires --from and --to.", returncode=2)
         now = timezone.now()
+        stored = mode == "stored"
         with read_snapshot():
+            plant = active_plant(plant_id)
             try:
                 slots = requested_slots(
-                    plant, first, last, None if times is None else tuple(times), now
+                    plant, first, last, None if times is None else tuple(times), now, stored=stored
                 )
             except DomainError as error:
                 if error.code == ErrorCode.DATE_OUT_OF_RANGE:
@@ -99,5 +100,5 @@ class Command(BaseCommand):
                 else:
                     message = "The requested range exceeds the retrospective unit limit."
                 raise CommandError(message, returncode=2) from error
-            for line in retrospective_lines(plant, slots, stored=mode == "stored", now=now):
+            for line in retrospective_lines(plant, slots, stored=stored, now=now):
                 self.stdout.write(canonical_json(line))

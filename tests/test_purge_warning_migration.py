@@ -35,9 +35,9 @@ def test_every_region_is_kept_and_only_those_already_in_the_bin_are_never_warned
             regions.create(
                 tenant_id=system.tenant.pk,
                 name=name,
-                latitude=41 if deleted_at else 42,
-                longitude=30,
-                timezone="UTC",
+                latitude=39.91 if deleted_at else 39.92,
+                longitude=32.8,
+                timezone="Europe/Istanbul",
                 deleted_at=deleted_at,
             )
         before = sorted(regions.values_list("pk", "name", "status", "revision", "deleted_at"))

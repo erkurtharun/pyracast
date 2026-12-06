@@ -70,7 +70,11 @@ def trashed(name: str, deleted_at: datetime, *, language: str | None = None) -> 
     tenant = Tenant.objects.create(name=f"{name} workspace")
     admin = administrator(tenant, f"{name.lower()}@example.com", language)
     region = submit_region(
-        Member(admin), tenant.pk, name=name, latitude=40, longitude=29, timezone="Europe/Istanbul"
+        Member(admin),
+        tenant.pk,
+        name=name,
+        latitude=40,
+        longitude=29,
     )
     Plant.objects.create(region=region, name=f"{name} solar park")
     trash_region(Member(admin), tenant.pk, region.pk)

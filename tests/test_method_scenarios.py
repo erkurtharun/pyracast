@@ -6,6 +6,7 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Member
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
+from pyracast.plants.capacity import Row
 from pyracast.plants.incident_forecasts import MethodDayPower, incident_scenario
 from pyracast.plants.numerics import PowerInterval
 from pyracast.solar import daylight_window
@@ -82,6 +83,7 @@ def test_outage_scenario_uses_the_method_steps_and_slot_vintage(
             daylight_window(
                 day, system.region.timezone, system.region.latitude, system.region.longitude
             ),
+            Row(1, day, 70.0, 130.0),
         ),
     )
     assert not MethodIssue.objects.filter(plant=plant).exists()

@@ -1,3 +1,5 @@
+from datetime import date
+
 import pytest
 
 from pyracast.accounts.models import Membership, Tenant, WorkspaceInvitation, WorkspaceRole
@@ -41,11 +43,13 @@ def test_a_platform_administrator_creates_a_workspace_with_a_plant_and_manages_m
     assert console_plant.name == "Browser console plant"
     assert (console_plant.region.latitude, console_plant.region.longitude) == (41.0082, 28.9784)
     assert (
-        console_plant.submission.surface_tilt_degrees,
-        console_plant.submission.surface_azimuth_degrees,
+        console_plant.submission.production_start,
+        console_plant.submission.eic,
+        console_plant.submission.mounting_type,
     ) == (
-        25,
-        180,
+        date(2025, 10, 23),
+        "48W0000000001234",
+        "fixed",
     )
     assert not Membership.objects.filter(user=other.removable).exists()
     invited_viewer = WorkspaceInvitation.objects.get(

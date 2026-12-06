@@ -39,10 +39,15 @@ from pyracast.platform_admin.read_models import (
 from pyracast.regions.models import AuditEvent, Region, RegionStatus
 from pyracast.regions.operations import request_location_change
 from pyracast.regions.review import set_review_status
-from tests.support.admin_setup import admin_system, setup_input, submitted_plant
+from tests.support.admin_setup import (
+    admin_system,
+    plant_without_declaration,
+    setup_input,
+    submitted_plant,
+)
 from tests.support.api import verified_admin
 from tests.support.delivery_health import recent_forecast
-from tests.support.domain import make_system
+from tests.support.domain import declared_start, make_system, plant_today
 from tests.support.notifications import freeze, ready
 from tests.support.plant_operations import make_plant
 
@@ -112,17 +117,17 @@ def test_workspace_search_filters_pagination_and_safe_cross_company_summaries() 
         Region.objects.create(
             tenant=other,
             name=f"Other {index}",
-            latitude=index,
-            longitude=0,
-            timezone="UTC",
+            latitude=39.9 + index / 100,
+            longitude=32.8,
+            timezone="Europe/Istanbul",
             status="suspended",
         )
     Region.objects.create(
         tenant=other,
         name="Deleted",
-        latitude=50,
-        longitude=0,
-        timezone="UTC",
+        latitude=40.2,
+        longitude=32.8,
+        timezone="Europe/Istanbul",
         deleted_at=timezone.now(),
     )
     context = plant_list_context("", "unknown", "2")
@@ -328,7 +333,6 @@ def test_location_review_uses_shared_operation_and_is_scoped_to_the_plant(approv
         expected_revision=system.region.revision,
         latitude=41,
         longitude=30,
-        timezone="UTC",
         reason="Correct pin",
     )
     client, _ = verified_admin()
@@ -494,9 +498,9 @@ def test_overview_keeps_the_oldest_pending_review_visible() -> None:
         Region.objects.create(
             tenant=system.tenant,
             name=f"Later plant {index}",
-            latitude=index,
-            longitude=0,
-            timezone="UTC",
+            latitude=39.9 + index / 100,
+            longitude=32.8,
+            timezone="Europe/Istanbul",
         )
     queue = overview_context()["review_plants"]
     assert len(queue) == 6
@@ -565,7 +569,7 @@ def test_console_links_open_the_account_route_and_no_customer_workspace_route() 
     assert b"/app/?" not in response.content
 
 
-def test_location_review_shows_the_distance_of_the_move_and_a_time_zone_change() -> None:
+def test_location_review_shows_the_distance_of_the_move() -> None:
     system = make_system()
     request_location_change(
         Member(system.member),
@@ -574,18 +578,13 @@ def test_location_review_shows_the_distance_of_the_move_and_a_time_zone_change()
         expected_revision=system.region.revision,
         latitude=41,
         longitude=30,
-        timezone="UTC",
     )
     [change] = review_context(system.region.pk)["location_changes"]
     assert change["distance_km"] == pytest.approx(139.7, abs=0.1)
-    assert change["timezone_changes"] is True
     client, _ = verified_admin()
     page = client.get(reverse("admin:workspace_plant", args=(system.region.pk,))).content
     assert b"139.7 km" in page
-    assert (
-        b"The time zone changes from Europe/Istanbul to UTC: plant days "
-        b"and forecast email send times follow the new time zone." in page
-    )
+    assert b"Requested time zone" not in page
 
 
 def test_a_location_review_within_the_same_zone_states_no_time_zone_change() -> None:
@@ -597,11 +596,9 @@ def test_a_location_review_within_the_same_zone_states_no_time_zone_change() -> 
         expected_revision=system.region.revision,
         latitude=40,
         longitude=29.001,
-        timezone="Europe/Istanbul",
     )
     [change] = review_context(system.region.pk)["location_changes"]
     assert change["distance_km"] == pytest.approx(0.085, abs=0.001)
-    assert change["timezone_changes"] is False
     client, _ = verified_admin()
     page = client.get(reverse("admin:workspace_plant", args=(system.region.pk,))).content
     assert b"The time zone changes" not in page
@@ -611,11 +608,17 @@ def test_setup_page_shows_the_values_approval_activates_and_marks_a_waiting_subm
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    PlantSubmission.objects.create(plant=plant, dc_capacity_mw=99, submitted_by=system.member)
+    PlantSubmission.objects.create(
+        production_start=plant_today(),
+        mounting_type="fixed",
+        plant=plant,
+        submitted_by=system.member,
+        inverter_capacity_mw=99,
+    )
     client, _ = verified_admin()
     url = reverse("admin:workspace_plant", args=(system.region.pk,))
     page = client.get(url).content
-    assert b"<dt>Panel capacity (MWp)</dt><dd>130.0</dd>" in page
+    assert b'<td data-label="Panel capacity (MWp)">130</td>' in page
     assert b"99.0" not in page
     assert b'<span class="badge">In review</span>' not in page
     set_review_status(Region.objects.get(pk=system.region.pk), RegionStatus.PENDING)
@@ -624,17 +627,22 @@ def test_setup_page_shows_the_values_approval_activates_and_marks_a_waiting_subm
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name=plant.name, dc_capacity_mw=77, export_limit_mw=100),
+        PlantParameters(
+            production_start=declared_start(plant),
+            mounting_type="fixed",
+            name=plant.name,
+            inverter_capacity_mw=77,
+        ),
     )
     page = client.get(url).content
-    assert b"<dt>Panel capacity (MWp)</dt><dd>77.0</dd>" in page
-    assert b"130.0" not in page
+    assert b"<dt>Inverter capacity (MW AC)</dt><dd>77.0</dd>" in page
+    assert b'<td data-label="Panel capacity (MWp)">130</td>' in page
     assert b'<span class="badge">In review</span>' in page
 
 
-def test_setup_page_says_when_a_plant_declares_no_values_yet() -> None:
-    system = make_system(approved=True)
-    Plant.objects.create(region=system.region, name="Bare plant")
+def test_setup_page_says_when_a_damaged_plant_has_no_declaration() -> None:
+    system = make_system()
+    plant_without_declaration(system, system.region, "Bare plant")
     client, _ = verified_admin()
     page = client.get(reverse("admin:workspace_plant", args=(system.region.pk,))).content
     assert b"<h1>Bare plant</h1>" in page

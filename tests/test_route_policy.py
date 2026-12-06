@@ -34,10 +34,11 @@ from pyracast.change_requests.operations import (
     withdraw_request,
 )
 from pyracast.errors import ErrorCode, ForbiddenError
+from pyracast.plants.capacity import Values
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from tests.support.api import verified_admin
-from tests.support.domain import make_system
+from tests.support.domain import make_system, plant_today
 from tests.support.support_visits import (
     open_path,
     operator_in_visit,
@@ -81,6 +82,7 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     TENANT + "members/": {"GET": (ADMIN, None)},
     TENANT + "members/<int:user_id>/": {"DELETE": (ADMIN, None)},
     TENANT + "sites/": {"GET": (MEMBER, None), "POST": (ADMIN, SUBMISSION)},
+    TENANT + "sites/location-check/": {"POST": (ADMIN, SUBMISSION)},
     TENANT + "trash/regions/": {"GET": (ADMIN, None)},
     REGION: {"DELETE": (ADMIN, None)},
     REGION + "location-change-requests/": {
@@ -94,6 +96,7 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     REGION + "restore/": {"POST": (ADMIN, SUBMISSION)},
     REGION + "resubmit/": {"POST": (ADMIN, SUBMISSION)},
     PLANT: {"PUT": (ADMIN, None)},
+    PLANT + "capacity/": {"POST": (ADMIN, None)},
     PLANT + "change-requests/incidents/": {"POST": (PERSONAL, SUBMISSION)},
     PLANT + "change-requests/production/": {"POST": (PERSONAL, IMPORT)},
     PLANT + "days/": {"GET": (MEMBER, DAYS)},
@@ -152,6 +155,7 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     TENANT + "members/": {"GET": OK},
     TENANT + "members/<int:user_id>/": {"DELETE": NO_CONTENT},
     TENANT + "sites/": {"GET": OK, "POST": INVALID},
+    TENANT + "sites/location-check/": {"POST": INVALID},
     TENANT + "trash/regions/": {"GET": OK},
     REGION: {"DELETE": NO_CONTENT},
     REGION + "location-change-requests/": {"GET": OK, "POST": INVALID},
@@ -162,6 +166,7 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     REGION + "restore/": {"POST": OK},
     REGION + "resubmit/": {"POST": INVALID},
     PLANT: {"PUT": INVALID},
+    PLANT + "capacity/": {"POST": INVALID},
     PLANT + "change-requests/incidents/": {"POST": INVALID},
     PLANT + "change-requests/production/": {"POST": INVALID},
     PLANT + "days/": {"GET": OK},
@@ -273,7 +278,8 @@ def test_each_role_meets_the_route_policy(route: str, method: str) -> None:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Plant", dc_capacity_mw=10),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
+        Values(10, 10),
     )
     access = POLICIES[route][method][0]
     present = {"tenant_id": system.tenant.pk, "region_id": system.region.pk, "plant_id": plant.pk}
@@ -351,6 +357,7 @@ def test_operations_document_the_refusals_their_policy_allows() -> None:
     location = {"application/json": {"schema": {"$ref": "#/components/schemas/LocationRefusal"}}}
     located = {
         ("/api/tenants/{tenant_id}/sites/", "post"),
+        ("/api/tenants/{tenant_id}/sites/location-check/", "post"),
         ("/api/tenants/{tenant_id}/regions/{region_id}/location-change-requests/", "post"),
     }
     assert schema["components"]["schemas"]["LocationRefusal"]["allOf"][0] == {
@@ -374,6 +381,13 @@ def test_operations_document_the_refusals_their_policy_allows() -> None:
         "404",
     ]
     assert documented[("/api/tenants/{tenant_id}/sites/", "post")] == [
+        "400",
+        "401",
+        "403",
+        "415",
+        "429",
+    ]
+    assert documented[("/api/tenants/{tenant_id}/sites/location-check/", "post")] == [
         "400",
         "401",
         "403",
@@ -470,7 +484,8 @@ def test_a_visit_reads_every_tenant_route_as_the_administrator_and_changes_nothi
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Plant", dc_capacity_mw=10),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
+        Values(10, 10),
     )
     ids = {"tenant_id": system.tenant.pk, "region_id": system.region.pk, "plant_id": plant.pk}
     ids.update(

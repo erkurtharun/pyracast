@@ -4,10 +4,11 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Member
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.scheduler import enqueue_due
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, System, plant_today
 from tests.support.notification_preparation import complete_saved
 from tests.support.notifications import SLOT, configured
 
@@ -21,7 +22,10 @@ def report_delivery(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Electrical plant", dc_capacity_mw=130, export_limit_mw=100),
+        PlantParameters(
+            production_start=plant_today(), mounting_type="fixed", name="Electrical plant"
+        ),
+        Values(100, 130),
     )
     if with_snapshot:
         return system, plant, saved_delivery(system)

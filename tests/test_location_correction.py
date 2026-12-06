@@ -27,7 +27,6 @@ def test_location_correction_requests_and_approves_in_one_step() -> None:
         expected_revision=system.region.revision,
         latitude=40.1234567,
         longitude=29.5,
-        timezone="Europe/Istanbul",
         reason="Surveyed coordinates",
     )
     region = Region.objects.get(pk=system.region.pk)
@@ -61,15 +60,13 @@ def test_location_correction_refusals_change_nothing() -> None:
             expected_revision=revision,
             latitude=41,
             longitude=29,
-            timezone="UTC",
         )
     refusals: dict[str, dict[str, Any]] = {
-        "location_unchanged": {"latitude": 40, "longitude": 29, "timezone": "Europe/Istanbul"},
+        "location_unchanged": {"latitude": 40, "longitude": 29},
         "region_revision_changed": {
             "expected_revision": revision + 1,
             "latitude": 41,
             "longitude": 29,
-            "timezone": "UTC",
         },
     }
     for code, values in refusals.items():
@@ -87,7 +84,6 @@ def test_location_correction_refusals_change_nothing() -> None:
         expected_revision=revision,
         latitude=41,
         longitude=29,
-        timezone="UTC",
     )
     with pytest.raises(DomainError) as refusal:
         correct_location(
@@ -96,7 +92,6 @@ def test_location_correction_refusals_change_nothing() -> None:
             expected_revision=revision,
             latitude=41,
             longitude=29,
-            timezone="UTC",
         )
     assert refusal.value.code == "location_change_already_pending"
     region = Region.objects.get(pk=system.region.pk)

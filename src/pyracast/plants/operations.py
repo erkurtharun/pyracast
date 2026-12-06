@@ -7,6 +7,7 @@ from django.core.exceptions import ValidationError
 from django.db import models, transaction
 from django.db.models import Max
 from django.utils import timezone
+from django.utils.formats import date_format
 from django.utils.translation import gettext, gettext_lazy
 
 from pyracast.accounts.authorization import Platform, WorkspaceAccess, authorize_change
@@ -26,6 +27,17 @@ from pyracast.plants.calibration_runs import (
     current_activation,
     pin_inputs,
     supersede_open_runs,
+)
+from pyracast.plants.capacity import (
+    EARLIER_DAY,
+    Values,
+    capacity_origin,
+    capacity_rows,
+    current_capacity,
+    declare_capacity,
+    first_capacity_day,
+    in_force,
+    local_day,
 )
 from pyracast.plants.events import record_plant_event
 from pyracast.plants.models import (
@@ -164,7 +176,11 @@ def _locked_plant(**lookup: object) -> Plant:
 
 
 def create_plant(
-    access: WorkspaceAccess, tenant_id: int, region_id: int, parameters: PlantParameters
+    access: WorkspaceAccess,
+    tenant_id: int,
+    region_id: int,
+    parameters: PlantParameters,
+    capacity: Values,
 ) -> Plant:
     with transaction.atomic():
         actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
@@ -172,7 +188,17 @@ def create_plant(
         if Plant.objects.filter(region=region).exists():
             raise DomainError(ErrorCode.LOCATION_ALREADY_HAS_PLANT)
         plant = Plant.objects.create(region=region, name=parameters.name)
-        _save_plant_parameters(actor, plant, region, parameters, expected_revision=None)
+        _save_plant_parameters(
+            actor, plant, region, parameters, expected_revision=None, earliest_day=None
+        )
+        declare_capacity(
+            actor,
+            plant,
+            region,
+            capacity,
+            parameters.production_start,
+            origin=capacity_origin(access),
+        )
         return plant
 
 
@@ -216,7 +242,14 @@ def revise_plant_outcome(
         region = Region.objects.active().select_for_update().get(pk=region_id, tenant_id=tenant_id)
         plant = _locked_plant(pk=plant_id, region=region)
         before = plant.parameters_revision
-        changed = _save_plant_parameters(actor, plant, region, parameters, expected_revision)
+        changed = _save_plant_parameters(
+            actor,
+            plant,
+            region,
+            parameters,
+            expected_revision,
+            earliest_day=first_capacity_day(plant.pk),
+        )
         return PlantRevision(plant, before, changed)
 
 
@@ -226,8 +259,9 @@ def _save_plant_parameters(
     region: Region,
     parameters: PlantParameters,
     expected_revision: int | None,
+    *,
+    earliest_day: date | None,
 ) -> bool:
-    """Returns whether the save wrote anything."""
     if block := plant_edit_block(region):
         raise DomainError(ErrorCode.PLANT_EDIT_BLOCKED, EDIT_BLOCK_MESSAGES[block])
     current = declared_parameters(plant)
@@ -242,6 +276,15 @@ def _save_plant_parameters(
         return False
     if current != parameters and expected_revision not in (None, plant.parameters_revision):
         raise StaleParametersError(plant)
+    if parameters.production_start > local_day(timezone.now(), region.timezone):
+        raise DomainError(ErrorCode.INVALID_REQUEST, EARLIER_DAY, field="production_start")
+    if earliest_day is not None and parameters.production_start > earliest_day:
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST,
+            gettext("Choose %(date)s or an earlier day.")
+            % {"date": date_format(earliest_day, "j F Y")},
+            field="production_start",
+        )
     _rename(actor, plant, region, parameters.name)
     if current is None or current.declared() != parameters.declared() or rebound:
         if approved:
@@ -310,6 +353,15 @@ def request_calibration(
             raise ValidationError(
                 gettext("Choose a period of 7 to 90 days that ends before today.")
             )
+        capacity = current_capacity(plant.pk)
+        row = in_force(capacity_rows(capacity), local_day(now, configuration.timezone))
+        if row is None:
+            raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
+        if start_date < row.first_day:
+            raise ValidationError(
+                gettext("Choose a period that starts on %(date)s or later.")
+                % {"date": row.first_day.isoformat()}
+            )
         pending = CalibrationRun.objects.filter(plant=plant, status__in=OPEN_STATUSES).first()
         if pending is not None:
             if (pending.configuration_id, pending.window_start, pending.window_end) == (
@@ -329,6 +381,7 @@ def request_calibration(
             plant,
             configuration,
             pin_inputs(configuration, start_date, end_date, now, watermark),
+            capacity=capacity,
             comparison=current_activation(plant, configuration),
             requested_by=actor,
             manual=True,

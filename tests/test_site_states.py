@@ -9,14 +9,15 @@ from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.connections.models import SiteBinding
 from pyracast.plants.approval import decide_review
-from pyracast.plants.models import Plant, PlantSubmission
+from pyracast.plants.capacity import Values
+from pyracast.plants.models import Plant, PlantCapacityRow
 from pyracast.plants.operations import create_plant, revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.sites import submit_site
 from pyracast.regions.models import Region
 from pyracast.regions.operations import submit_region
 from tests.support.budgets import assert_scale_invariant
-from tests.support.domain import System, make_system
+from tests.support.domain import System, declared_start, make_system, plant_today
 from tests.support.errors import raises_code
 from tests.support.ob4 import SiteFree, approve_without_site
 from tests.support.ob4 import site_free as site_free
@@ -43,10 +44,12 @@ def _pending_site(system: System, latitude: float) -> Region:
     return submit_site(
         Member(system.member),
         system.tenant.pk,
-        PlantParameters(name=f"Pending {latitude}", dc_capacity_mw=3),
+        PlantParameters(
+            production_start=plant_today(), mounting_type="fixed", name=f"Pending {latitude}"
+        ),
+        Values(3, 3),
         latitude=latitude,
         longitude=31,
-        timezone="Europe/Istanbul",
     )
 
 
@@ -73,7 +76,12 @@ def test_an_approved_plant_remains_editable_with_a_disabled_account(
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="Plant", dc_capacity_mw=140, export_limit_mw=100),
+        PlantParameters(
+            production_start=declared_start(plant),
+            mounting_type="fixed",
+            name="Plant",
+            inverter_capacity_mw=140,
+        ),
     )
     assert revised.current_configuration_id != plant.current_configuration_id
     assert _states(system, system.region) == (None, None)
@@ -90,9 +98,10 @@ def test_a_suspended_plant_is_marked_and_its_technical_details_are_refused_with_
         f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/",
         {
             "name": "Plant",
-            "dc_capacity_mw": 140,
-            "export_limit_mw": 100,
+            "inverter_capacity_mw": 140,
             "expected_revision": plant.parameters_revision,
+            "mounting_type": "fixed",
+            "production_start": declared_start(plant),
         },
         content_type="application/json",
     )
@@ -129,7 +138,8 @@ def test_a_suspended_location_without_a_plant_refuses_setup_and_writes_no_plant(
             Member(system.member),
             system.tenant.pk,
             system.region.pk,
-            PlantParameters(name="Site", dc_capacity_mw=5),
+            PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Site"),
+            Values(5, 5),
         )
     assert not Plant.objects.filter(region=system.region).exists()
     assert _states(system, system.region) == ("suspended", "suspended")
@@ -142,9 +152,10 @@ def test_a_rejected_location_without_a_plant_records_the_setup_for_its_resubmiss
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Site", dc_capacity_mw=5),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Site"),
+        Values(5, 5),
     )
-    assert PlantSubmission.objects.get(plant=plant).dc_capacity_mw == 5
+    assert PlantCapacityRow.objects.get(capacity__plant=plant).dc_capacity_mw == 5
 
 
 @pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
@@ -167,18 +178,20 @@ def test_the_site_list_reads_a_fixed_number_of_statements_at_one_and_ten_times_t
                 Member(system.member),
                 system.tenant.pk,
                 suspended.pk,
-                PlantParameters(name=f"Suspended {added}", dc_capacity_mw=2),
+                PlantParameters(
+                    production_start=plant_today(), mounting_type="fixed", name=f"Suspended {added}"
+                ),
+                Values(2, 2),
             )
             decide_review(system.admin, suspended.pk, "suspend", reason="Paused.")
-            rejected = _pending_site(system, 10 + added)
+            rejected = _pending_site(system, 39.9 + added / 100)
             decide_review(system.admin, rejected.pk, "reject", reason="Wrong.")
             submit_region(
                 Member(system.member),
                 system.tenant.pk,
                 name=f"Location {added}",
-                latitude=-10 - added,
-                longitude=30,
-                timezone="Europe/Istanbul",
+                latitude=39.8 + added / 100,
+                longitude=32.8,
             )
 
     client = Client()
@@ -205,8 +218,10 @@ def test_a_location_already_in_the_portfolio_names_the_plant_that_holds_it() -> 
             "name": "Second",
             "latitude": 37,
             "longitude": 31,
-            "timezone": "Europe/Istanbul",
             "dc_capacity_mw": 4,
+            "export_limit_mw": 4,
+            "production_start": "2025-10-23",
+            "mounting_type": "fixed",
         },
         content_type="application/json",
     )
@@ -221,7 +236,8 @@ def _region_in(system: System, state: str, *, with_plant: bool) -> Region:
             Member(system.member),
             system.tenant.pk,
             system.region.pk,
-            PlantParameters(name="Plant", dc_capacity_mw=5),
+            PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
+            Values(5, 5),
         )
     if state == "connection_stopped":
         system.account.credential_revision += 1
@@ -266,7 +282,12 @@ def test_a_save_that_is_both_blocked_and_stale_is_refused_for_the_block(
             system.tenant.pk,
             system.region.pk,
             plant.pk,
-            PlantParameters(name="Plant", dc_capacity_mw=140, export_limit_mw=100),
+            PlantParameters(
+                production_start=declared_start(plant),
+                mounting_type="fixed",
+                name="Plant",
+                inverter_capacity_mw=140,
+            ),
             expected_revision=plant.parameters_revision + 1,
         )
 
@@ -292,9 +313,10 @@ def test_a_viewer_or_an_outsider_writing_to_a_blocked_plant_learns_only_the_refu
         f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/",
         {
             "name": "Plant",
-            "dc_capacity_mw": 140,
-            "export_limit_mw": 100,
+            "inverter_capacity_mw": 140,
             "expected_revision": plant.parameters_revision,
+            "mounting_type": "fixed",
+            "production_start": declared_start(plant),
         },
         content_type="application/json",
     )

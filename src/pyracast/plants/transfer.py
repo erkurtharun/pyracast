@@ -49,6 +49,7 @@ def reference_power_mw(
     power_kw: float,
     *,
     model_version: str,
+    dc_capacity_mw: float,
 ) -> float:
     """Uncalibrated plant-basis power for one reference interval mean under the model a
     result records."""
@@ -57,7 +58,7 @@ def reference_power_mw(
     binding = configuration.binding
     if binding is None:
         raise ValueError("Missing reference site")
-    power_mw = power_kw / binding.capacity_kw * configuration.dc_capacity_mw
+    power_mw = power_kw / binding.capacity_kw * dc_capacity_mw
     if (
         model_version == MODEL_VERSION
         or not tracking_modeled(configuration)

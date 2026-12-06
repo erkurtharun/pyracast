@@ -14,13 +14,14 @@ from pyracast.connections.models import ProviderAccount
 from pyracast.errors import DomainError
 from pyracast.incidents.operations import save_incident
 from pyracast.plants.activation import activate_calibration
+from pyracast.plants.capacity import Values
 from pyracast.plants.operations import create_plant, revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production_changes import ObservationInput, import_observations, validate_batch
 from pyracast.regions.operations import request_location_change
 from tests.support.admin_mfa_bootstrap import TEST_PASSWORD
 from tests.support.admin_recovery_security import AUTH, RECOVERY, authenticated_account, submit
-from tests.support.domain import NOW, System, make_system
+from tests.support.domain import NOW, System, declared_start, make_system, plant_today
 from tests.support.plant_operations import make_plant, ready_run
 from tests.support.workspaces import (
     administered_workspace,
@@ -40,13 +41,10 @@ NAME = {
     "en": "The plant name contains an invisible character. Type the name again.",
     "tr": "Santral ad\u0131nda görünmeyen bir karakter var. Ad\u0131 yeniden yaz\u0131n.",
 }
-TILT = {
-    "en": "Enter a panel tilt from 0 to 90°.",
-    "tr": "0 ile 90° aras\u0131nda bir panel eğimi girin.",
-}
-AZIMUTH = {
-    "en": "Enter a panel azimuth of at least 0° and less than 360°.",
-    "tr": "0° veya daha büyük, 360°'den küçük bir panel azimutu girin.",
+EIC_LENGTH = {"en": "Enter 16 characters.", "tr": "16 karakter girin."}
+EIC_CHARACTERS = {
+    "en": "Use only letters A-Z, digits or hyphens.",
+    "tr": "Yaln\u0131zca A-Z harfleri, rakam veya k\u0131sa çizgi kullan\u0131n.",
 }
 ROW_TIME = {
     "en": "Row 3: the date or time is not valid.",
@@ -82,26 +80,24 @@ def refusal_text(call: Any, accept: str) -> list[str]:
     ("change", "field", "texts"),
     [
         ({"name": "Solar\x00 One"}, "name", NAME),
-        ({"surface_tilt_degrees": 91}, "surface_tilt_degrees", TILT),
-        ({"surface_tilt_degrees": -1}, "surface_tilt_degrees", TILT),
-        ({"surface_azimuth_degrees": 360}, "surface_azimuth_degrees", AZIMUTH),
-        ({"surface_azimuth_degrees": -1}, "surface_azimuth_degrees", AZIMUTH),
+        ({"eic": "123"}, "eic", EIC_LENGTH),
+        ({"eic": "48W00000000012_4"}, "eic", EIC_CHARACTERS),
     ],
 )
-def test_the_plant_form_answers_a_refused_name_or_angle_with_its_own_sentence(
+def test_the_plant_form_answers_a_refused_name_or_eic_with_its_own_sentence(
     accept: str, form: str, change: dict[str, object], field: str, texts: dict[str, str]
 ) -> None:
     system = make_system(approved=True)
     values: dict[str, object] = {
         "name": "Plant",
         "dc_capacity_mw": 10,
+        "export_limit_mw": 10,
         "mounting_type": "fixed",
-        "surface_tilt_degrees": 30,
-        "surface_azimuth_degrees": 180,
+        "production_start": "2025-10-23",
     }
     path = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/"
     if form == "site":
-        values |= {"latitude": 41, "longitude": 30, "timezone": "Europe/Istanbul"}
+        values |= {"latitude": 41, "longitude": 30}
         path = f"/api/tenants/{system.tenant.pk}/sites/"
 
     response = member_client(system).post(
@@ -243,7 +239,12 @@ def test_a_calibration_of_earlier_technical_details_asks_for_a_new_calibration(
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="Changed", dc_capacity_mw=140),
+        PlantParameters(
+            production_start=declared_start(plant),
+            mounting_type="fixed",
+            name="Changed",
+            inverter_capacity_mw=140,
+        ),
     )
 
     with translation.override(accept), pytest.raises(DomainError) as refusal:
@@ -361,7 +362,11 @@ def test_character_limits_are_written_with_the_language_grouping(
 ) -> None:
     system = make_system(approved=True)
     plant = create_plant(
-        Member(system.member), system.tenant.pk, system.region.pk, PlantParameters("PV", 1)
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters("PV", production_start=plant_today(), mounting_type="fixed"),
+        Values(1, 1),
     )
 
     def long_reason() -> object:
@@ -372,7 +377,6 @@ def test_character_limits_are_written_with_the_language_grouping(
             expected_revision=system.region.revision,
             latitude=41,
             longitude=30,
-            timezone="UTC",
             reason="x" * 1001,
         )
 
@@ -405,10 +409,16 @@ def test_a_missing_number_in_the_plant_form_asks_for_a_value(
     accept: str, form: str, field: str
 ) -> None:
     system = make_system(approved=True)
-    values: dict[str, object] = {"name": "Plant", "dc_capacity_mw": 10}
+    values: dict[str, object] = {
+        "name": "Plant",
+        "dc_capacity_mw": 10,
+        "export_limit_mw": 10,
+        "production_start": "2025-10-23",
+        "mounting_type": "fixed",
+    }
     path = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/"
     if form == "site":
-        values |= {"latitude": 41, "longitude": 30, "timezone": "Europe/Istanbul"}
+        values |= {"latitude": 41, "longitude": 30}
         path = f"/api/tenants/{system.tenant.pk}/sites/"
     del values[field]
 
@@ -418,5 +428,18 @@ def test_a_missing_number_in_the_plant_form_asks_for_a_value(
 
     assert (response.status_code, response.json()) == (
         400,
-        {"code": "invalid_request", "message": CHECK[accept], "fields": {field: VALUE[accept]}},
+        {
+            "code": "invalid_request",
+            "message": CHECK[accept],
+            "fields": {
+                field: (
+                    {
+                        "tr": "0'dan büyük bir değer girin.",
+                        "en": "Enter a value above 0.",
+                    }[accept]
+                    if form == "plant"
+                    else VALUE[accept]
+                )
+            },
+        },
     )

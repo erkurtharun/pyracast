@@ -22,26 +22,23 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.serializers import AwareDateTime
 from pyracast.regions.models import Region
-from tests.support.domain import make_system
+from tests.support.domain import make_system, plant_today
 from tests.support.plant_api import setup_plant
 from tests.support.plant_operations import publish_snapshot
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def test_mounting_geometry_is_validated_and_versioned_in_api() -> None:
+def test_the_plant_declaration_is_validated_and_versioned_in_api() -> None:
     client, base, plant = setup_plant()
     configuration = plant["current_configuration"]
-    assert configuration["mounting_type"] == "unknown"
-    assert configuration["surface_tilt_degrees"] is None
-    assert configuration["surface_azimuth_degrees"] is None
+    assert configuration["mounting_type"] == "fixed"
+    assert configuration["eic"] == ""
     values = {
         "name": "Fixed PV",
-        "dc_capacity_mw": 130,
-        "export_limit_mw": 100,
         "mounting_type": "fixed",
-        "surface_tilt_degrees": 30,
-        "surface_azimuth_degrees": 180,
+        "production_start": configuration["production_start"],
+        "eic": "48W0000000001234",
         "expected_revision": plant["parameters_revision"],
     }
     detail = f"{base}{plant['id']}/"
@@ -50,15 +47,13 @@ def test_mounting_geometry_is_validated_and_versioned_in_api() -> None:
     values["expected_revision"] = response.json()["parameters_revision"]
     fixed = response.json()["current_configuration"]
     assert fixed["mounting_type"] == "fixed"
-    assert fixed["surface_tilt_degrees"] == 30
-    assert fixed["surface_azimuth_degrees"] == 180
-    assert fixed["export_limit_mw"] == 100
+    assert fixed["eic"] == "48W0000000001234"
+    assert response.json()["capacity"] == plant["capacity"]
     assert fixed["inverter_capacity_mw"] is None
     for invalid in (
-        {"mounting_type": "tracking"},
         {"mounting_type": "unknown"},
         {"mounting_type": "dual_axis"},
-        {"surface_tilt_degrees": True},
+        {"eic": "123"},
         {"surface_tilt_degrees": 91},
         {"surface_azimuth_degrees": 360},
     ):
@@ -66,20 +61,12 @@ def test_mounting_geometry_is_validated_and_versioned_in_api() -> None:
         assert response.status_code == 400, response.content
         assert client.get(base).json()["results"][0]["current_configuration"]["id"] == fixed["id"]
     response = client.put(
-        detail,
-        values
-        | {
-            "mounting_type": "tracking",
-            "surface_tilt_degrees": None,
-            "surface_azimuth_degrees": None,
-        },
-        content_type="application/json",
+        detail, values | {"mounting_type": "tracking", "eic": ""}, content_type="application/json"
     )
     assert response.status_code == 200, response.content
     tracking = response.json()["current_configuration"]
     assert tracking["mounting_type"] == "tracking"
-    assert tracking["surface_tilt_degrees"] is None
-    assert tracking["surface_azimuth_degrees"] is None
+    assert tracking["eic"] == ""
     assert tracking["revision"] == fixed["revision"] + 1
 
 
@@ -98,17 +85,19 @@ def test_new_plant_forecast_reports_unavailable_history_without_rejecting_capaci
             "name": "New plant",
             "dc_capacity_mw": 130,
             "inverter_capacity_mw": 100,
-            "export_limit_mw": None,
+            "export_limit_mw": 100,
             "measurement_basis": "net_export",
+            "mounting_type": "fixed",
+            "production_start": plant_today(),
         },
         content_type="application/json",
     )
     assert created.status_code == 201
     plant = created.json()
     configuration = plant["current_configuration"]
-    assert configuration["dc_capacity_mw"] == 130
+    assert plant["capacity"]["rows"][0]["dc_capacity_mw"] == 130
     assert configuration["inverter_capacity_mw"] == 100
-    assert configuration["export_limit_mw"] is None
+    assert plant["capacity"]["rows"][0]["export_limit_mw"] == 100
     detail = f"{base}{plant['id']}/forecast/"
     today = client.get(detail, {"date": "2026-11-10", "resolution_minutes": "30"})
     assert today.status_code == 200, today.content
@@ -163,6 +152,8 @@ def test_tenant_scope_and_production_input_validation() -> None:
     other_binding.save()
     other_plant = Plant.objects.create(region=other_region, name="Other PV")
     foreign_configuration = PlantConfiguration.objects.create(
+        production_start=plant_today(),
+        mounting_type="fixed",
         plant=other_plant,
         region=other_region,
         binding=other_binding,
@@ -171,7 +162,6 @@ def test_tenant_scope_and_production_input_validation() -> None:
         longitude=other_binding.longitude,
         timezone=other_binding.timezone,
         revision=1,
-        dc_capacity_mw=1,
         created_by=configuration.created_by,
     )
     assert (
@@ -199,7 +189,7 @@ def test_tenant_scope_and_production_input_validation() -> None:
     assert (
         client.put(
             detail,
-            {"name": "PV", "dc_capacity_mw": 1, "expected_revision": 1, "tenant_id": 1},
+            {"name": "PV", "inverter_capacity_mw": 1, "expected_revision": 1, "tenant_id": 1},
             content_type="application/json",
         ).status_code
         == 400
@@ -231,7 +221,13 @@ def test_forecast_query_validation_and_plant_edit_csrf() -> None:
     assert (
         client.put(
             detail,
-            {"name": "PV", "dc_capacity_mw": True, "expected_revision": 1},
+            {
+                "name": "PV",
+                "inverter_capacity_mw": True,
+                "expected_revision": 1,
+                "mounting_type": "fixed",
+                "production_start": plant_today(),
+            },
             content_type="application/json",
         ).status_code
         == 400
@@ -241,7 +237,13 @@ def test_forecast_query_validation_and_plant_edit_csrf() -> None:
     assert (
         guarded.put(
             detail,
-            {"name": "PV", "dc_capacity_mw": 1, "expected_revision": 1},
+            {
+                "name": "PV",
+                "inverter_capacity_mw": 1,
+                "expected_revision": 1,
+                "production_start": plant_today(),
+                "mounting_type": "fixed",
+            },
             content_type="application/json",
         ).status_code
         == 403
@@ -251,13 +253,16 @@ def test_forecast_query_validation_and_plant_edit_csrf() -> None:
 def test_provider_archive_keeps_the_clipped_figures_at_each_resolution() -> None:
     client, base, plant = setup_plant()
     detail = f"{base}{plant['id']}/"
-    response = client.put(
-        detail,
+    row = plant["capacity"]["rows"][0]
+    response = client.post(
+        detail + "capacity/",
         {
-            "name": "PV",
+            "operation": "correct",
+            "entry": row["entry"],
+            "revision": plant["capacity"]["revision"],
+            "first_day": row["first_day"],
             "dc_capacity_mw": 1,
             "export_limit_mw": 0.5,
-            "expected_revision": plant["parameters_revision"],
         },
         content_type="application/json",
     )
