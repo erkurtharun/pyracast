@@ -322,7 +322,7 @@ def _check_disclosure(
         raise ConflictError(ErrorCode.REMINDER_DISCLOSURE_CHANGED)
 
 
-def _audit_details(schedule: ReminderSchedule, resolved: Resolved) -> dict[str, int]:
+def record_schedule_update(actor: User, schedule: ReminderSchedule, resolved: Resolved) -> None:
     visible = [
         address
         for address, role in zip(
@@ -332,11 +332,17 @@ def _audit_details(schedule: ReminderSchedule, resolved: Resolved) -> dict[str, 
         )
         if role != RecipientRole.BCC
     ]
-    return {
-        "schedule_revision": schedule.revision,
-        "visible_recipients": len(visible),
-        "visible_outside": sum(resolved.members.member(address) is None for address in visible),
-    }
+    record_audit(
+        AuditAction.REMINDER_SCHEDULE_UPDATED,
+        actor=actor,
+        region=schedule.region,
+        revision=schedule.region.revision,
+        details={
+            "schedule_revision": schedule.revision,
+            "visible_recipients": len(visible),
+            "visible_outside": sum(resolved.members.member(address) is None for address in visible),
+        },
+    )
 
 
 def configure_reminders(
@@ -431,11 +437,5 @@ def configure_reminders(
         if configured or rows:
             schedule.revision += 1
             schedule.save()
-            record_audit(
-                AuditAction.REMINDER_SCHEDULE_UPDATED,
-                actor=actor,
-                region=region,
-                revision=region.revision,
-                details=_audit_details(schedule, Resolved(planned, members, addresses)),
-            )
+            record_schedule_update(actor, schedule, Resolved(planned, members, addresses))
         return schedule

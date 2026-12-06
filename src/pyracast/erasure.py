@@ -185,7 +185,14 @@ def _mail() -> models.QuerySet[OutboundMail]:
     )
 
 
-def _addresses(account: User) -> tuple[set[str], set[str], int]:
+@dataclass(frozen=True)
+class ErasureAddresses:
+    identity: set[str]
+    forecast_keys: set[str]
+    left_out: int
+
+
+def _erasure_addresses(account: User) -> ErasureAddresses:
     current = [
         account.email,
         *EmailAddress.objects.filter(user=account).values_list("email", flat=True),
@@ -216,7 +223,7 @@ def _addresses(account: User) -> tuple[set[str], set[str], int]:
             )
             named |= _normalized(values)
         new = named - found - held
-    return found, forecast_keys, len(held)
+    return ErasureAddresses(identity=found, forecast_keys=forecast_keys, left_out=len(held))
 
 
 def _refuse_administrator(account_id: int) -> None:
@@ -236,12 +243,10 @@ def _forget_recipients(
     changes: Counter[str],
 ) -> None:
     departure = plan_departure(account_id, leaving, regions, keys)
-    _locked(departure.recipients())
-    _locked(departure.tie_rows())
     changes.update(departure.apply())
     delivered = _locked(
         DeliveryRecipient.objects.filter(
-            key__in=departure.unheld_keys, delivery__schedule__region_id__in=regions
+            key__in=departure.exclusive_keys, delivery__schedule__region_id__in=regions
         )
     )
     _count(changes, DeliveryRecipient.objects.filter(pk__in=delivered).delete())
@@ -377,7 +382,8 @@ def _erase(account_id: int) -> Erasure:
         .exists()
     ):
         raise LastPlatformAdministratorError(account_id)
-    addresses, keys, left_out = _addresses(account)
+    addresses = _erasure_addresses(account)
+    keys = addresses.forecast_keys
     memberships = dict(Membership.objects.filter(user_id=account_id).values_list("pk", "tenant_id"))
     entries = ReminderRecipient.objects.filter(
         Q(key__in=keys) | Q(ties__membership_id__in=memberships)
@@ -405,8 +411,8 @@ def _erase(account_id: int) -> Erasure:
     )
     changes: Counter[str] = Counter()
     _forget_recipients(account_id, keys, list(locked_regions), frozenset(memberships), changes)
-    _forget_mail(account_id, addresses, changes)
-    _forget_sessions(account, addresses, changes)
+    _forget_mail(account_id, addresses.identity, changes)
+    _forget_sessions(account, addresses.identity, changes)
     _forget_identity(account_id, changes)
     staff = account.is_staff or account.is_superuser
     _anonymize(account)
@@ -417,7 +423,7 @@ def _erase(account_id: int) -> Erasure:
         dict(sorted(changes.items())),
         platform_administrator=administrator,
         staff=staff,
-        addresses_left_out=left_out,
+        addresses_left_out=addresses.left_out,
     )
 
 

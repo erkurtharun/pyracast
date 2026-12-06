@@ -57,6 +57,13 @@ def _absent_under_workspace_lock(access: WorkspaceAccess, tenant_id: int, user_i
     return False
 
 
+def _revoke_removal_invitations(tenant_id: int, addresses: list[str]) -> None:
+    now = timezone.now()
+    WorkspaceInvitation.objects.filter(tenant_id=tenant_id).pending(now).alias(
+        normalized_email=Lower("email")
+    ).filter(normalized_email__in=addresses).revoke(now, InvitationRevocation.MEMBER_REMOVED)
+
+
 @transaction.atomic
 def remove_workspace_member(access: WorkspaceAccess, tenant_id: int, user_id: int) -> bool:
     # Account before tenant; a refused caller or a non-member locks no account.
@@ -71,22 +78,15 @@ def remove_workspace_member(access: WorkspaceAccess, tenant_id: int, user_id: in
     if membership is None:
         return False
     _refuse_administrator(membership)
-    addresses = list(EmailAddress.objects.filter(user_id=user_id).values_list("email", "verified"))
-    primary = membership.user.email
     from pyracast.notifications.recipients import remove_member_recipients
 
-    remove_member_recipients(
-        tenant_id,
-        membership.pk,
-        user_id,
-        {email for email, verified in addresses if verified} | {primary},
+    addresses = list(EmailAddress.objects.filter(user_id=user_id).values_list("email", "verified"))
+    primary = membership.user.email
+    forecast_addresses = {email for email, verified in addresses if verified} | {primary}
+    remove_member_recipients(tenant_id, membership.pk, user_id, forecast_addresses)
+    _revoke_removal_invitations(
+        tenant_id, [email.lower() for email, _ in addresses] + [primary.lower()]
     )
-    now = timezone.now()
-    WorkspaceInvitation.objects.filter(tenant_id=tenant_id).pending(now).alias(
-        normalized_email=Lower("email")
-    ).filter(
-        normalized_email__in=[email.lower() for email, _ in addresses] + [primary.lower()]
-    ).revoke(now, InvitationRevocation.MEMBER_REMOVED)
     WorkspaceMemberRemoval.objects.create(tenant_id=tenant_id, actor=actor, user_id=user_id)
     membership.delete()
     record_security_event(

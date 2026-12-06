@@ -106,16 +106,16 @@ class Workspace:
 NO_MEMBERS = Workspace(frozenset(), {}, {})
 
 
-def workspace(tenant_id: int, *, leaving: int | None = None) -> Workspace:
-    return workspaces([tenant_id], leaving=leaving)[tenant_id]
+def workspace(tenant_id: int) -> Workspace:
+    return workspaces([tenant_id])[tenant_id]
 
 
-def workspaces(tenant_ids: Iterable[int], *, leaving: int | None = None) -> dict[int, Workspace]:
+def workspaces(tenant_ids: Iterable[int], *, leaving: Collection[int] = ()) -> dict[int, Workspace]:
     """One statement: an address confirmation locks the account, not the workspace callers hold."""
     ids = set(tenant_ids)
     rows = Membership.objects.filter(tenant_id__in=ids)
-    if leaving is not None:
-        rows = rows.exclude(pk=leaving)
+    if leaving:
+        rows = rows.exclude(pk__in=leaving)
     people: dict[int, dict[int, Person]] = {pk: {} for pk in ids}
     for tenant_id, pk, role, active, primary, address, verified in rows.order_by(
         "pk", "user__emailaddress__pk"
@@ -246,6 +246,10 @@ class TypedChoice:
     role: str
     members: frozenset[int] = frozenset()
 
+    @property
+    def hides_tied_members(self) -> bool:
+        return self.role == RecipientRole.BCC
+
 
 NO_CHOICE = TypedChoice("")
 HIDDEN = TypedChoice(RecipientRole.BCC)
@@ -277,9 +281,7 @@ def choices(typed: Iterable[TypedRow], chosen: Mapping[int, RecipientRole]) -> C
     return Choices(
         {recipient_key(address): choice for address, choice, _ in rows if choice.role},
         chosen,
-        frozenset(
-            pk for _, choice, ties in rows if choice.role == RecipientRole.BCC for pk in ties
-        ),
+        frozenset(pk for _, choice, ties in rows if choice.hides_tied_members for pk in ties),
     )
 
 
@@ -573,7 +575,7 @@ def _held_keys(account_id: int, keys: Collection[str]) -> set[str]:
 class Departure:
     """What a departure deletes: it never adds a row, a tie or a choice."""
 
-    unheld_keys: set[str]
+    exclusive_keys: set[str]
     rows: set[int] = field(default_factory=set)
     ties: set[int] = field(default_factory=set)
     schedules: set[int] = field(default_factory=set)
@@ -585,9 +587,12 @@ class Departure:
         return ReminderRecipientTie.objects.filter(pk__in=self.ties)
 
     def apply(self) -> Counter[str]:
+        recipients, ties = self.recipients(), self.tie_rows()
+        list(recipients.select_for_update(of=("self",)).order_by("pk").values_list("pk", flat=True))
+        list(ties.select_for_update(of=("self",)).order_by("pk").values_list("pk", flat=True))
         changes: Counter[str] = Counter()
-        changes.update(self.recipients().delete()[1])
-        changes.update(self.tie_rows().delete()[1])
+        changes.update(recipients.delete()[1])
+        changes.update(ties.delete()[1])
         changes[ReminderSchedule._meta.label] += ReminderSchedule.objects.filter(
             pk__in=self.schedules
         ).update(revision=F("revision") + 1)
@@ -603,7 +608,7 @@ def plan_departure(
     departure = Departure(keys - _held_keys(account_id, keys))
     rows = (
         ReminderRecipient.objects.filter(schedule__region_id__in=region_ids)
-        .filter(Q(key__in=departure.unheld_keys) | Q(ties__membership_id__in=leaving))
+        .filter(Q(key__in=departure.exclusive_keys) | Q(ties__membership_id__in=leaving))
         .distinct()
         .prefetch_related("ties")
         .order_by("pk")
@@ -611,7 +616,7 @@ def plan_departure(
     for row in rows:
         ties = {tie.membership_id: tie.pk for tie in row.ties.all()}
         leaving_ties = {pk for membership, pk in ties.items() if membership in leaving}
-        if row.key in departure.unheld_keys or len(leaving_ties) == len(ties):
+        if row.key in departure.exclusive_keys or len(leaving_ties) == len(ties):
             departure.rows.add(row.pk)
         else:
             departure.ties.update(leaving_ties)
@@ -637,41 +642,51 @@ def remove_member_recipients(
         ).values_list("key", flat=True)
     )
     departure = plan_departure(account_id, frozenset({membership_id}), regions, own)
-    list(departure.recipients().select_for_update().order_by("pk").values_list("pk", flat=True))
-    list(departure.tie_rows().select_for_update().order_by("pk").values_list("pk", flat=True))
     departure.apply()
-    _revoke_unauthorized(tenant_id, membership_id, own | tied)
+    recheck_keys = own | tied
+    if recheck_keys:
+        schedules = ReminderSchedule.objects.filter(region_id__in=regions).values_list(
+            "pk", flat=True
+        )
+        unauthorized = _unauthorized_open_candidates(
+            dict.fromkeys(schedules, recheck_keys), leaving=(membership_id,)
+        )
+        DeliveryRecipient.objects.filter(pk__in=unauthorized).update(revoked=True)
 
 
-def _revoke_unauthorized(tenant_id: int, leaving: int, keys: set[str]) -> None:
-    """Revokes the open deliveries' rows of these keys that their schedule no longer authorizes
-    without the leaving membership; an address another active member holds stays."""
-    if not keys:
-        return
+def _unauthorized_open_candidates(
+    schedule_keys: Mapping[int, Collection[str]], *, leaving: Collection[int] = ()
+) -> list[int]:
+    schedules_by_keys: dict[frozenset[str], set[int]] = defaultdict(set)
+    for schedule_id, keys in schedule_keys.items():
+        if keys:
+            schedules_by_keys[frozenset(keys)].add(schedule_id)
+    if not schedules_by_keys:
+        return []
+    matches = Q()
+    for keys, schedule_ids in schedules_by_keys.items():
+        matches |= Q(delivery__schedule_id__in=schedule_ids, key__in=keys)
     candidates = list(
-        DeliveryRecipient.objects.filter(
-            delivery__schedule__region__tenant_id=tenant_id,
-            delivery__status__in=OPEN_DELIVERIES,
-            key__in=keys,
-        ).values_list(
+        DeliveryRecipient.objects.filter(matches, delivery__status__in=OPEN_DELIVERIES).values_list(
             "pk",
             "key",
             "delivery__schedule_id",
+            "delivery__schedule__region__tenant_id",
             "delivery__schedule__include_workspace_members",
         )
     )
     if not candidates:
-        return
-    schedules = {schedule_id: include for _, _, schedule_id, include in candidates}
-    explicit = explicit_recipients(schedules)
-    members = workspace(tenant_id, leaving=leaving)
-    authorized = {
-        (schedule_id, recipient_key(address))
-        for schedule_id, include in schedules.items()
-        for address in effective(include, explicit.get(schedule_id, []), members)
+        return []
+    schedules = {
+        schedule_id: (tenant_id, include) for _, _, schedule_id, tenant_id, include in candidates
     }
-    DeliveryRecipient.objects.filter(
-        pk__in=[
-            pk for pk, key, schedule_id, _ in candidates if (schedule_id, key) not in authorized
-        ]
-    ).update(revoked=True)
+    explicit = explicit_recipients(schedules)
+    members = workspaces({tenant_id for tenant_id, _ in schedules.values()}, leaving=leaving)
+    authorized = {
+        schedule_id: {
+            recipient_key(address)
+            for address in effective(include, explicit.get(schedule_id, []), members[tenant_id])
+        }
+        for schedule_id, (tenant_id, include) in schedules.items()
+    }
+    return [pk for pk, key, schedule_id, _, _ in candidates if key not in authorized[schedule_id]]

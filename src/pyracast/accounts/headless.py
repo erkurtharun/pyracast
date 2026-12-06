@@ -28,17 +28,16 @@ from django.http import HttpRequest, HttpResponse, HttpResponseBase
 from psycopg.errors import DeadlockDetected
 
 from pyracast.accounts import inputs
+from pyracast.accounts.email_verification import complete_email_verification
 from pyracast.accounts.login_limits import spent, throttled
 from pyracast.accounts.processes import (
     AuthorityChangedError,
     StartingView,
     authorize_credential_write,
-    code_account,
     confirmation,
     continuing,
     credential_write,
     lock_account,
-    renew_authority,
     require_authority,
 )
 from pyracast.accounts.security import Factor, strongest_factor
@@ -149,18 +148,9 @@ class VerifyEmailView(StepUpAnswers, views.VerifyEmailView):
             with transaction.atomic():
                 if process.email_address.pk:
                     claim(process.email_address)
-                require_authority(request, EMAIL_VERIFICATION_CODE_SESSION_KEY)
-                own_change = not self.stage and code_account(process.state) == request.user.pk
-                if self.stage:
-                    require_authority(request, LOGIN_SESSION_KEY)
-                elif own_change:
-                    # A signed-in session completing a change of its own address also needs its
-                    # authority record; a change that ended the code answers above as nothing
-                    # pending. A code of another account rests on that code's stamp alone.
-                    authorize_credential_write(request)
-                email_address = process.finish()
-                if own_change:
-                    renew_authority(request, request.user.pk)
+                email_address = complete_email_verification(
+                    request, process, signing_in=bool(self.stage)
+                )
                 response = None
                 if self.stage:
                     # The sign-in rests on the state checked above, so it commits under its locks.

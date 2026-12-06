@@ -28,7 +28,7 @@ from django.contrib.sessions.backends.db import SessionStore
 from django.contrib.sessions.models import Session
 from django.core import mail
 from django.core.management import CommandError, call_command
-from django.db import OperationalError, models
+from django.db import OperationalError, connection, models
 from django.db.models.functions import Cast
 from django.test import Client, override_settings
 from django.urls import reverse
@@ -1115,9 +1115,7 @@ def test_erasure_matches_a_pending_sign_up_only_by_its_own_ordered_names(
 
 
 @pytest.mark.parametrize("table", ["mail", "invitations", "recipients"])
-def test_a_row_committed_after_erasure_locked_its_table_is_not_deleted(
-    monkeypatch: pytest.MonkeyPatch, table: str
-) -> None:
+def test_a_row_committed_after_erasure_locked_its_table_is_not_deleted(table: str) -> None:
     address = "locked.out@example.com"
     person = person_with(address)
     tenant, inviter = administered_workspace()
@@ -1164,20 +1162,16 @@ def test_a_row_committed_after_erasure_locked_its_table_is_not_deleted(
             ),
         ),
     }[table]
-    locking = erasure._locked
     later: list[int] = []
 
-    def lock_then_another_client_commits(
-        rows: models.QuerySet[Any], *fields: str, no_key: bool = False
-    ) -> Any:
-        locked = locking(rows, *fields, no_key=no_key)
-        if rows.model is model and not later:
+    def lock_then_another_client_commits(execute: Callable[..., Any], sql: str, *args: Any) -> Any:
+        result = execute(sql, *args)
+        if f'FOR UPDATE OF "{model._meta.db_table}"' in sql and not later:
             later.append(committed_elsewhere(add))
-        return locked
+        return result
 
-    monkeypatch.setattr(erasure, "_locked", lock_then_another_client_commits)
-
-    erase_account(person.pk, execute=True)
+    with connection.execute_wrapper(lock_then_another_client_commits):
+        erase_account(person.pk, execute=True)
 
     assert later
     assert list(model._default_manager.values_list("pk", flat=True)) == later
