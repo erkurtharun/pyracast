@@ -1,7 +1,12 @@
 # Keep figures on a device: the setting, the refresh and the saved pages
 
-Figures are kept on a device by default; a person turns this off with a checkbox under "Account". The browser then
-holds the forecast and production figures of up to eight of the person's plants, and the application reads each plant's
+A [support visit](support-visit.md) leaves device choices and saved figures alone. The worker's
+offline pages only use the copy previously kept through membership.
+
+Customer accounts keep figures on a device by default and can turn this off under "Account". When the app adopts
+a platform account's signed-in session, it deletes the holder, plants and days and preserves the device's "off"
+and session-end marks. The saving hook stays inactive for that account and Account hides the setting. For customer
+accounts, the browser holds the forecast and production figures of up to eight plants and reads each plant's
 days again when they are due. When the server does not answer a page load under `/app/`, the service worker shows a
 page built from those figures. Sign-out, another person's sign-in, the setting, a removal on a saved page and 90 days
 without a sign-in remove them. The facts that decide whether figures may be kept and shown (the person's "off" and the

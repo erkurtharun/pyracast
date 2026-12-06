@@ -100,7 +100,7 @@ def test_plan_collection_handles_each_ending(
     day = TODAY - (5 if ending == "old_unpublished" else 1) * DAY
     deadline = None
     if ending == "refusal":
-        day = TODAY + DAY
+        day = TODAY
         deadline = datetime.combine(day + DAY, time(9), TIMEZONE)
         provider.error = REFUSAL
         job = _job(mapping, day)
@@ -182,7 +182,7 @@ def test_a_returned_daily_job_spends_one_attempt_even_if_its_window_closes(
     setup: tuple[System, Plant, JobProvider], window_closed: bool
 ) -> None:
     system, plant, provider = setup
-    day = TODAY + DAY
+    day = TODAY
     job = _job(manual_mapping(system, plant), day)
     deadline = datetime.combine(day + DAY, time(9), TIMEZONE)
     OfficialScheduleJob.objects.filter(pk=job.pk).update(retry_until=deadline)
@@ -580,8 +580,10 @@ def test_due_returns_share_the_single_reservation_and_keep_daily_priority(
     system, plant, provider = setup
     mapping = manual_mapping(system, plant)
     history = _job(mapping, TODAY - DAY)
-    daily = _job(mapping, TODAY + DAY)
-    OfficialScheduleJob.objects.filter(pk=daily.pk).update(retry_until=NOW + 2 * DAY)
+    daily = _job(mapping, TODAY)
+    OfficialScheduleJob.objects.filter(pk=daily.pk).update(
+        retry_until=datetime.combine(TODAY + DAY, time(9), TIMEZONE)
+    )
     provider.error = REFUSAL
     assert not _run(history)
     _returns_at(history, 1, NOW + HOUR)

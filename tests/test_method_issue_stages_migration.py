@@ -9,15 +9,16 @@ from pyracast.notifications.models import NotificationDelivery
 from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts
 from tests.support.domain import NOW, System
 from tests.support.method_email import method_email as method_email
+from tests.support.method_issues import capacity_of
 from tests.support.migrations import checks, forward, migrate, row_values
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 PREVIOUS = (
-    ("plants", "0016_configuration_location"),
-    ("notifications", "0016_delivery_region_revision"),
+    ("plants", "0019_declaration"),
+    ("notifications", "0017_drop_reminder_departure_mark"),
 )
-UPGRADE = (("plants", "0017_method_issue_stages"), ("notifications", "0017_delivery_today_issue"))
+UPGRADE = (("plants", "0020_method_issue_stages"), ("notifications", "0018_delivery_today_issue"))
 
 
 def test_the_upgrade_keeps_issued_and_failed_rows_and_accepts_old_writers(
@@ -33,6 +34,7 @@ def test_the_upgrade_keeps_issued_and_failed_rows_and_accepts_old_writers(
             "plant_id": plant.pk,
             "facts_id": facts.pk,
             "configuration_id": plant.current_configuration_id,
+            "capacity_id": capacity_of(plant).pk,
             "version": "open-blend-v2",
             "slot_at": NOW,
             "reference_at": NOW,

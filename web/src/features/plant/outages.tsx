@@ -14,7 +14,7 @@ import { UnconfirmedNotice, type Submitted } from "@/ui/form";
 import { Resource } from "@/ui/resource";
 import { Notice } from "@/ui/ui";
 import { useCodeLabel, useLabel, useReceipt } from "@/ui/vocabulary";
-import { useCanManageWorkspace } from "@/ui/workspace-access";
+import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import {
     attemptPayload,
     INITIAL_OUTAGES,
@@ -74,11 +74,13 @@ export function Outages({
     timezone,
     onChanged,
     configuration,
+    capacity,
 }: {
     scope: PlantScope;
     timezone: string;
     onChanged: () => Promise<unknown>;
     configuration?: Configuration | null;
+    capacity: Plant["capacity"];
 }) {
     const t = useTranslations("Outages");
     const csvFile = useTranslations("CsvFile");
@@ -86,7 +88,7 @@ export function Outages({
     const label = useLabel();
     const proposals = useTranslations("ChangeRequests");
     const receipt = useReceipt();
-    const direct = useCanManageWorkspace();
+    const { manage: direct, propose } = useWorkspaceCapabilities();
     const plant = useExportPlant();
     const [screen, setScreen] = useState(INITIAL_OUTAGES);
     const [reconciled, setReconciled] = useState<Live>();
@@ -111,7 +113,10 @@ export function Outages({
         apply({ type: "rowsLoaded", live });
     }
     const controls = outageControls(screen, live);
-    const derived = reviewId === null ? controls : { ...controls, acts: false };
+    const derived =
+        direct || propose
+            ? { ...controls, acts: controls.acts && reviewId === null }
+            : { ...controls, acts: false, offered: new Set<number>() };
     const { workflow } = screen;
     const section = useRef<HTMLElement>(null);
     const shown = useRef(workflow);
@@ -190,11 +195,15 @@ export function Outages({
         ((change: OutageChange) =>
             lost.payload === attemptPayload(change, direct, configured));
     const ceilings = (outage?: Outage): Ceilings | undefined =>
-        configuration &&
-        (!outage ||
-            !outage.ends_at ||
-            outage.declared_configuration_id === configuration.id)
-            ? configuration
+        configuration
+            ? {
+                  rows: capacity.rows,
+                  ...((!outage?.ends_at ||
+                      outage.declared_configuration_id ===
+                          configuration.id) && {
+                      inverter_capacity_mw: configuration.inverter_capacity_mw,
+                  }),
+              }
             : undefined;
     const holdText = (hold: Hold) =>
         hold === "held"
@@ -207,7 +216,8 @@ export function Outages({
     const hold = derived.hold && holdText(derived.hold);
     const unavailable = direct
         ? !configuration && t("configurationRequired")
-        : offer &&
+        : propose &&
+          offer &&
           !offer.can_propose &&
           reason(
               offer.proposal_unavailable_reason ?? "",
@@ -253,7 +263,7 @@ export function Outages({
                 <div>
                     <h2 tabIndex={-1}>{t("plantOutages")}</h2>
                 </div>
-                {derived.create && (
+                {(direct || propose) && derived.create && (
                     <button
                         className="button"
                         data-opens="create"
@@ -306,9 +316,10 @@ export function Outages({
                 scope={scope}
                 timezone={timezone}
                 direct={direct}
+                propose={propose}
                 locked={!!workflow || !!lost}
                 outages={resource.data?.results}
-                ceilings={configuration ?? undefined}
+                ceilings={ceilings()}
                 reviewId={reviewId}
                 onReview={setReviewId}
                 onChanged={onChanged}

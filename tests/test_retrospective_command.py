@@ -1,4 +1,6 @@
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from io import StringIO
 from typing import Any
@@ -7,11 +9,14 @@ import pytest
 from django.conf import LazySettings
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db.models import F
 
 from pyracast.forecasts.models import CollectionJob
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.plants.models import MethodIssue, PlantMethodFacts
-from tests.support.method_issues import fake_version, recorded_access
+from pyracast.regions.models import Region
+from tests.support.concurrency import committed_elsewhere
+from tests.support.method_issues import capacity_of, fake_version, recorded_access
 from tests.support.retrospective import (
     DAY,
     NOW,
@@ -69,6 +74,7 @@ def test_trial_computes_the_same_retrospective_day_without_storing_any_rows(
         DAY,
         TIMES,
         expected_facts=facts.pk,
+        expected_capacity=capacity_of(facts.plant).pk,
         now=NOW,
     )
     deliver_retrospective_unit(request.units.get().pk, monotonic=lambda: 0)
@@ -116,6 +122,7 @@ def test_stored_lines_preserve_digests_and_include_a_refused_and_an_untouched_up
         DAY,
         TIMES,
         expected_facts=facts.pk,
+        expected_capacity=capacity_of(facts.plant).pk,
         now=NOW,
     )
     midnight = SLOT.replace(hour=0, minute=0)
@@ -163,8 +170,11 @@ def test_live_input_export_ignores_retrospective_rows_without_live_inputs(
 
     system, _, facts = retrospective_plant(monkeypatch)
     site = WeatherSite(
-        PlantFacts(Site(39, 35, 1000), system.region.timezone, dated_facts(facts)),
+        PlantFacts(
+            Site(39, 35, 1000), system.region.timezone, dated_facts(capacity_of(facts.plant))
+        ),
         facts,
+        capacity_of(facts.plant),
         SLOT,
         Mode.PAID,
     )
@@ -291,6 +301,79 @@ def test_trial_emits_a_refusal_when_its_vintage_has_no_configuration(
     assert line["recorded"] is None
     assert line["inputs"] is None
     assert not MethodIssue.objects.exists()
+
+
+def moved_to_another_cell(region_id: int, **changes: object) -> None:
+    Region.objects.filter(pk=region_id).update(
+        latitude=39.5, longitude=35.5, revision=F("revision") + 1, **changes
+    )
+
+
+def test_trial_reads_the_plant_in_the_snapshot_it_calculates_from(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from pyracast.db import read_snapshot
+    from pyracast.method_forecasts.management.commands import forecast_method_status
+
+    system, _, facts = retrospective_plant(monkeypatch)
+    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
+    recorded_access(monkeypatch, settings)
+    fake_version(monkeypatch)
+    held_run(SLOT.replace(hour=0, minute=0), fetched_at=NOW)
+
+    @contextmanager
+    def moved_before_the_snapshot() -> Iterator[None]:
+        committed_elsewhere(lambda: moved_to_another_cell(system.region.pk, status="pending"))
+        with read_snapshot():
+            yield
+
+    monkeypatch.setattr(forecast_method_status, "read_snapshot", moved_before_the_snapshot)
+    day = DAY.isoformat()
+    with pytest.raises(CommandError) as error:
+        lines(system.admin.username, facts, "--retrospective", "trial", "--from", day, "--to", day)
+    assert (error.value.returncode, str(error.value)) == (
+        2,
+        "The requested days are outside the retrospective period.",
+    )
+
+
+@pytest.mark.parametrize("moved", ["after_the_calculation", "before_the_claim"])
+def test_stored_lines_stay_readable_after_a_move_to_another_cell(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, moved: str
+) -> None:
+    from pyracast.method_forecasts.retrospective import start_retrospective
+    from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
+
+    system, _, facts = retrospective_plant(monkeypatch)
+    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
+    recorded_access(monkeypatch, settings)
+    fake_version(monkeypatch)
+    held_run(SLOT.replace(hour=0, minute=0), fetched_at=NOW)
+    request = start_retrospective(
+        system.admin,
+        system.region.pk,
+        DAY,
+        DAY,
+        TIMES,
+        expected_facts=facts.pk,
+        expected_capacity=capacity_of(facts.plant).pk,
+        now=NOW,
+    )
+    reapproved = {"approved_revision": F("revision") + 1}
+    if moved == "before_the_claim":
+        moved_to_another_cell(system.region.pk, **reapproved)
+    deliver_retrospective_unit(request.units.get().pk)
+    if moved == "after_the_calculation":
+        moved_to_another_cell(system.region.pk, **reapproved)
+
+    day = DAY.isoformat()
+    (stored,) = lines(
+        system.admin.username, facts, "--retrospective", "stored", "--from", day, "--to", day
+    )
+    assert stored["target_date"] == day
+    assert stored["status"] == (
+        "issued" if moved == "after_the_calculation" else "facts_incomplete"
+    )
 
 
 def test_trial_requires_a_plant_facts_revision(monkeypatch: pytest.MonkeyPatch) -> None:

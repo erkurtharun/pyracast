@@ -18,8 +18,8 @@ from pyracast.method_forecasts.retrospective_progress import (
 from pyracast.method_forecasts.retrospective_throttle import live_priority
 from pyracast.plants.models import MountingType, PlantConfiguration
 from pyracast.regions.models import Region, RegionStatus
-from tests.support.method_issues import enroll
-from tests.support.retrospective import DAY, NOW, SLOT, TIMES, retrospective_plant
+from tests.support.method_issues import capacity_of, enroll
+from tests.support.retrospective import DAY, ENROLLED, NOW, SLOT, TIMES, retrospective_plant
 from tests.support.trash_operations import sibling_plant
 
 DAY_STEP = timedelta(days=1)
@@ -53,7 +53,14 @@ def test_the_run_state_follows_the_dispatch_order(
     system, _, facts = retrospective_plant(monkeypatch)
     CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
     request = start_retrospective(
-        system.admin, system.region.pk, DAY, DAY, TIMES, expected_facts=facts.pk, now=NOW
+        system.admin,
+        system.region.pk,
+        DAY,
+        DAY,
+        TIMES,
+        expected_facts=facts.pk,
+        expected_capacity=capacity_of(facts.plant).pk,
+        now=NOW,
     )
     assert not live_priority(NOW)
     sample = NOW
@@ -98,7 +105,7 @@ def test_the_run_state_follows_the_dispatch_order(
             mounting_type=MountingType.TRACKING
         )
         other.refresh_from_db()
-        other_facts = enroll(system, other, monkeypatch, at=NOW)
+        other_facts = enroll(system, other, monkeypatch, at=ENROLLED)
         other_request = start_retrospective(
             system.admin,
             other.region_id,
@@ -106,6 +113,7 @@ def test_the_run_state_follows_the_dispatch_order(
             DAY,
             TIMES,
             expected_facts=other_facts.pk,
+            expected_capacity=capacity_of(other_facts.plant).pk,
             now=NOW - MINUTE,
         )
         if scenario == "other_lease":
@@ -172,6 +180,7 @@ def test_calculating_hides_time_left_when_a_retry_cannot_run_before_the_estimate
         DAY,
         TIMES,
         expected_facts=facts.pk,
+        expected_capacity=capacity_of(facts.plant).pk,
         now=NOW - 10 * MINUTE,
     )
     units = list(request.units.order_by("target_date"))
@@ -205,6 +214,7 @@ def test_keys_saved_at_claim_do_not_trigger_the_estimator_finish_read(
         DAY,
         TIMES,
         expected_facts=facts.pk,
+        expected_capacity=capacity_of(facts.plant).pk,
         now=NOW - MINUTE,
     )
     request.units.exclude(target_date=DAY).update(
@@ -282,6 +292,7 @@ def test_time_left_during_a_pause_requires_a_known_window_without_live_work(
         DAY,
         TIMES,
         expected_facts=facts.pk,
+        expected_capacity=capacity_of(facts.plant).pk,
         now=NOW,
     )
     sample = (
@@ -323,7 +334,14 @@ def test_a_table_of_results_uses_the_saved_slot_in_the_plants_current_zone(
 ) -> None:
     system, _, facts = retrospective_plant(monkeypatch)
     request = start_retrospective(
-        system.admin, system.region.pk, DAY, DAY, TIMES, expected_facts=facts.pk, now=NOW
+        system.admin,
+        system.region.pk,
+        DAY,
+        DAY,
+        TIMES,
+        expected_facts=facts.pk,
+        expected_capacity=capacity_of(facts.plant).pk,
+        now=NOW,
     )
     request.units.update(
         status="running",

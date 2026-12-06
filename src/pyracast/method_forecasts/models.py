@@ -128,6 +128,7 @@ class UnitOutcome(models.TextChoices):
 
 
 class RetrospectiveRequest(models.Model):
+    capacity = models.ForeignKey("plants.PlantCapacity", on_delete=models.PROTECT)
     plant = models.ForeignKey("plants.Plant", on_delete=models.PROTECT)
     facts = models.ForeignKey("plants.PlantMethodFacts", on_delete=models.PROTECT)
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)

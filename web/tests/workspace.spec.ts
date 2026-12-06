@@ -90,13 +90,10 @@ test("one plant request saves location and technical details before approval", a
             name: "New solar park",
             latitude: 36.5,
             longitude: 30.2,
-            timezone: "Europe/Berlin",
             dc_capacity_mw: 130,
-            inverter_capacity_mw: 100,
-            export_limit_mw: null,
+            export_limit_mw: 100,
+            production_start: "2025-10-01",
             mounting_type: "fixed",
-            surface_tilt_degrees: 0,
-            surface_azimuth_degrees: 180,
         });
         return route.fallback();
     });
@@ -106,31 +103,24 @@ test("one plant request saves location and technical details before approval", a
     await page.getByLabel("Plant name", { exact: true }).fill("New solar park");
     await page.getByLabel("Latitude").fill("36.5");
     await page.getByLabel("Longitude").fill("30.2");
-    await page.getByLabel("Time zone").selectOption("Europe/Berlin");
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await page.getByLabel("Panel capacity (MWp)").fill("130");
-    await page.getByLabel("Inverter capacity (MW AC, optional)").fill("100");
-    await page.getByLabel("Mounting").selectOption("fixed");
-    await page.getByLabel("Panel tilt (°, optional)").fill("0");
-    await page.getByLabel("Panel azimuth (°, optional)").fill("180");
-    await expect(
-        page.getByLabel("Panel azimuth (°, optional)"),
-    ).toHaveAccessibleDescription("Clockwise from north.");
-    await expect(page.getByText("Capacity and mounting guide")).toHaveCount(0);
-    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await page.getByRole("radio", { name: "Fixed" }).check();
+    await page
+        .getByLabel("Grid export limit (MW)", { exact: true })
+        .fill("100");
+    await page.getByLabel("Production start date").fill("2025-10-01");
     expect(writes).toBe(0);
     await expect(
-        page.getByRole("heading", { name: "Check the details" }),
+        page.getByText("Forecasts are not yet available for fixed panels."),
     ).toBeVisible();
-    await page.getByRole("button", { name: "Back", exact: true }).click();
-    await expect(page.getByLabel("Panel capacity (MWp)")).toHaveValue("130");
-    await expect(page.getByLabel("Panel tilt (°, optional)")).toHaveValue("0");
     await page.getByRole("button", { name: "Back", exact: true }).click();
     await expect(page.getByLabel("Plant name", { exact: true })).toHaveValue(
         "New solar park",
     );
     await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect(page.getByLabel("Panel capacity (MWp)")).toHaveValue("130");
+    await expect(page.getByRole("radio", { name: "Fixed" })).toBeChecked();
     await page.getByRole("button", { name: "Send for approval" }).click();
     await expect(
         page.getByRole("heading", { name: "New solar park" }),
@@ -151,24 +141,16 @@ test("one plant request saves location and technical details before approval", a
     ])
         await expect(page.getByText(removed)).toHaveCount(0);
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await expect(page.getByLabel("Panel capacity (MWp)")).toHaveValue("130");
+    await expect(page.getByText(/Panel capacity 130\u00a0MWp/)).toBeVisible();
     await expect(page.getByText("Capacity and mounting guide")).toHaveCount(0);
     expect(writes).toBe(1);
 });
 
-test("plant configuration saves fixed angles and clears them when tracking", async ({
+test("technical details validate, save and clear inverter capacity", async ({
     page,
 }) => {
     await mockApi(page);
-    let updated = {
-        ...plant,
-        current_configuration: {
-            ...plant.current_configuration,
-            mounting_type: "fixed",
-            surface_tilt_degrees: 33,
-            surface_azimuth_degrees: 180,
-        },
-    };
+    let updated = { ...plant };
     const bodies: Record<string, unknown>[] = [];
     await page.route("**/plants/21/", async (route) => {
         if (route.request().method() !== "PUT") return route.fallback();
@@ -201,33 +183,30 @@ test("plant configuration saves fixed angles and clears them when tracking", asy
     });
     await expect(page.getByText(/1 row read/)).toBeVisible();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.getByLabel("Mounting").selectOption("fixed");
-    await page.getByLabel("Panel tilt (°, optional)").fill("0");
-    await page.getByLabel("Panel azimuth (°, optional)").fill("360");
+    await page.getByRole("radio", { name: "Fixed" }).check();
+    const inverter = page.getByLabel("Inverter capacity (MW AC, optional)");
+    await inverter.fill("4,2.5");
     await page.getByRole("button", { name: "Save technical details" }).click();
+    await expect(inverter.and(page.locator(":invalid"))).toHaveCount(1);
     expect(bodies).toHaveLength(0);
-    await page.getByLabel("Panel azimuth (°, optional)").fill("180");
+    await inverter.fill("4,25");
     await page.getByRole("button", { name: "Save technical details" }).click();
     await expect.poll(() => bodies.length).toBe(1);
     await page.getByRole("button", { name: "Production", exact: true }).click();
     await expect(page.getByText(/1 row read/)).toHaveCount(0);
     expect(bodies[0]).toMatchObject({
         mounting_type: "fixed",
-        surface_tilt_degrees: 0,
-        surface_azimuth_degrees: 180,
-        dc_capacity_mw: 5,
-        inverter_capacity_mw: 4,
-        export_limit_mw: null,
+        inverter_capacity_mw: 4.25,
     });
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await expect(page.getByLabel("Panel tilt (°, optional)")).toHaveValue("0");
-    await page.getByLabel("Mounting").selectOption("tracking");
+    await expect(inverter).toHaveValue("4.25");
+    await page.getByRole("radio", { name: "Single-axis tracking" }).check();
+    await inverter.fill("");
     await page.getByRole("button", { name: "Save technical details" }).click();
     await expect.poll(() => bodies.length).toBe(2);
     expect(bodies[1]).toMatchObject({
         mounting_type: "tracking",
-        surface_tilt_degrees: null,
-        surface_azimuth_degrees: null,
+        inverter_capacity_mw: null,
     });
 });
 
@@ -874,6 +853,7 @@ test("mock contract: saves cached forecast reminders without provider queries", 
         language: "en",
         times: ["08:00", "17:30"],
         expected_revision: 0,
+        expected_member_set: expect.stringMatching(/^[0-9a-f]{64}$/),
         hide_recipients: true,
     });
     await expect(

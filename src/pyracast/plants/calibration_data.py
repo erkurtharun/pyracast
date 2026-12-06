@@ -15,13 +15,19 @@ from pyracast.forecasts.history import HISTORY_SELECTION_POLICY, select_actual_s
 from pyracast.forecasts.models import CollectionEndpoint, ForecastSnapshot
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.availability import actual_power_intervals
+from pyracast.plants.calibration_runs import calibration_capacity
 from pyracast.plants.forecasting import power_limit
 from pyracast.plants.measurements import (
     Measurement,
     production_identity_current,
     select_measurements,
 )
-from pyracast.plants.models import CalibrationRun, PlantConfiguration, ProductionObservation
+from pyracast.plants.models import (
+    CalibrationRun,
+    PlantCapacity,
+    PlantConfiguration,
+    ProductionObservation,
+)
 from pyracast.plants.numerics import (
     DAYLIGHT_COVERAGE_POLICY,
     CalibrationSample,
@@ -263,6 +269,7 @@ def _select_reference_cohort(
     sources: dict[str, dict[str, object] | None],
     required_windows: RequiredWindows,
     configuration: PlantConfiguration,
+    limit_mw: float | None,
 ) -> tuple[set[int], RequiredWindows, dict[str, object]]:
     products = ("rooftop_pv_power", "historical_rooftop_pv", "unknown")
     groups: dict[str, list[int]] = {product: [] for product in products}
@@ -281,7 +288,7 @@ def _select_reference_cohort(
         evaluation = evaluate_samples(
             tuple(samples[index] for index in indexes),
             timezone=str(zone),
-            limit_mw=power_limit(configuration),
+            limit_mw=limit_mw,
             required_windows=windows,
         )
         counts[product] = cast(int, evaluation["valid_days"])
@@ -323,6 +330,8 @@ def _select_reference_cohort(
 def build_calibration_dataset(
     run: CalibrationRun, configuration: PlantConfiguration
 ) -> CalibrationDataset:
+    capacity = calibration_capacity(run, configuration)
+    limit = power_limit(configuration, capacity.export_limit_mw)
     required_windows = _daylight_windows(run, configuration)
     model = transfer_model(configuration, None)
     comparison = _comparison_calibration(run, model)
@@ -385,6 +394,7 @@ def build_calibration_dataset(
                     configuration,
                     model_version=model,
                     source_intervals=reference.intervals,
+                    rows=(capacity,),
                 )
             )
         pieces = tuple(
@@ -409,7 +419,7 @@ def build_calibration_dataset(
             )
         )
     selected, fit_windows, cohort = _select_reference_cohort(
-        tuple(samples), sources, required_windows, configuration
+        tuple(samples), sources, required_windows, configuration, limit
     )
     fit_samples = tuple(sample for index, sample in enumerate(samples) if index in selected)
     fit_observations = [row for index, row in enumerate(observations) if index in selected]
@@ -430,8 +440,9 @@ def build_calibration_dataset(
         "configuration_declared_at": configuration.created_at.isoformat(),
         "configuration_time_policy": "current-declaration-applied-retrospectively-v1",
         "binding_id": configuration.binding_id,
-        "dc_capacity_mw": configuration.dc_capacity_mw,
-        "limit_mw": power_limit(configuration),
+        "capacity_revision": cast(PlantCapacity, run.capacity).revision,
+        "dc_capacity_mw": capacity.dc_capacity_mw,
+        "limit_mw": limit,
         "measurement_basis": configuration.measurement_basis,
         "cutoff_at": run.cutoff_at.isoformat(),
         "observation_id_cutoff": run.observation_id_cutoff,

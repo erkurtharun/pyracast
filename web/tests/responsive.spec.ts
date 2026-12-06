@@ -411,7 +411,16 @@ for (const width of [320, 390, 768, 1440]) {
             fullPage: true,
         });
         await page.getByRole("button", { name: "Add plant" }).click();
-        await fits(page, "New region", audit);
+        await fits(page, "Plant location", audit);
+        await page.getByLabel("Plant name", { exact: true }).fill("Test plant");
+        await page.getByLabel("Latitude").fill("37");
+        await page.getByLabel("Longitude").fill("31");
+        await page
+            .getByRole("button", { name: "Continue", exact: true })
+            .click();
+        await page.getByRole("radio", { name: "Fixed" }).check();
+        await fits(page, "Plant declaration", audit);
+        await page.getByRole("button", { name: "Cancel", exact: true }).click();
         await page
             .getByRole("button", { name: /East array|Antalya solar park/ })
             .click();
@@ -884,20 +893,25 @@ test("mobile viewer retains the read-only indicator and no workspace management 
     await fits(page, "Read-only portfolio", false);
 });
 
-test("mobile platform administrator can reach administration and customer navigation", async ({
+test("a mobile platform administrator can reach the console from Account", async ({
     page,
 }) => {
     await page.setViewportSize({ width: 320, height: 740 });
     await mockApi(page, { admin: true });
-    await page.goto("/app/w/");
-    await expect(page).toHaveURL(/\/app\/w\/1\/$/);
+    await page.goto("/app/account/");
+    await expect(
+        page.getByRole("heading", { name: "Account", exact: true }),
+    ).toBeVisible();
     const navigation = page.getByRole("navigation", {
         name: "Main navigation",
     });
     await expect(
         navigation.getByRole("link", { name: "Pyracast console" }),
     ).toHaveAttribute("href", "/admin/");
-    await expect(navigation.locator("button, a")).toHaveCount(5);
+    await expect(
+        navigation.getByRole("button", { name: "Account", exact: true }),
+    ).toHaveAttribute("aria-current", "page");
+    await expect(navigation.locator("button, a")).toHaveCount(2);
     const controls = await navigation
         .locator("button, a")
         .evaluateAll((elements) =>
@@ -918,5 +932,5 @@ test("mobile platform administrator can reach administration and customer naviga
                 control.height >= 44,
         ),
     ).toBe(true);
-    await fits(page, "Administrator customer workspace", false);
+    await fits(page, "Platform administrator Account", false);
 });

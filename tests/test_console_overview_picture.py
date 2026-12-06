@@ -53,7 +53,11 @@ def test_the_overview_counts_suspended_plants_and_plants_needing_attention() -> 
 def test_the_plant_list_filters_plants_with_a_pending_location_change() -> None:
     system = make_system()
     other = submit_region(
-        system.member, system.tenant.pk, name="Other", latitude=41, longitude=30, timezone="UTC"
+        system.member,
+        system.tenant.pk,
+        name="Other",
+        latitude=41,
+        longitude=30,
     )
     decide_review(system.admin, other.pk, ReviewDecision.REJECT, reason="Wrong coordinates.")
     request_location_change(
@@ -61,9 +65,8 @@ def test_the_plant_list_filters_plants_with_a_pending_location_change() -> None:
         other.pk,
         system.tenant.pk,
         expected_revision=other.revision,
-        latitude=42,
+        latitude=41.1,
         longitude=31,
-        timezone="UTC",
     )
 
     listed = plant_list_context("", "", "1", location_change="pending")
@@ -181,7 +184,6 @@ def test_the_overview_omits_the_plant_schedule_panel_when_no_step_waits(
     if case == "confirmed":
         mapping = automatic_mapping(system, plant, TODAY, NOW, unit=UNIT)
         stored_snapshot(mapping, TODAY, NOW)
-        stored_snapshot(mapping, TODAY + DAY, NOW)
         OfficialScheduleBasis.objects.create(
             mapping=mapping,
             starts_on=TODAY,

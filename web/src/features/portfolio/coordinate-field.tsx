@@ -1,6 +1,7 @@
 "use client";
 import { useTranslations } from "next-intl";
 import type { ClipboardEvent } from "react";
+import { useFormat } from "@/lib/format/use-format";
 import { Field } from "@/ui/form";
 import {
     coordinatePair,
@@ -37,6 +38,7 @@ export function CoordinateField({
     defaultValue?: number;
 }) {
     const t = useTranslations("CoordinateField");
+    const format = useFormat();
     const latitude = axis === "latitude";
     return (
         <Field
@@ -44,7 +46,7 @@ export function CoordinateField({
             name={axis}
             pattern={coordinatePattern(axis)}
             title={t(axis)}
-            defaultValue={defaultValue}
+            defaultValue={format.editableDecimal(defaultValue)}
             hint={latitude ? t("pasteHint") : undefined}
             onPaste={latitude ? fillPair : undefined}
             required

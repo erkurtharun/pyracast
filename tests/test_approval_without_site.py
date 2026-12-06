@@ -35,10 +35,11 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatus
 from pyracast.regions.operations import configure_binding, correct_location, submit_region
 from pyracast.regions.review import SETUP_CHANGED
+from tests.support.domain import declared_start
 from tests.support.metering import FixtureClient, connect
 from tests.support.method_email import issue
-from tests.support.method_issues import FACTS, HISTORY_FROM
-from tests.support.notifications import LOCAL_MAIL
+from tests.support.method_issues import HISTORY_FROM, enrol_capacity
+from tests.support.notifications import LOCAL_MAIL, member_set
 from tests.support.ob4 import (
     APPROVED_AT,
     MORNING,
@@ -103,7 +104,6 @@ def test_a_location_without_a_plant_cannot_be_approved(site_free: SiteFree) -> N
         name="Empty location",
         latitude=40,
         longitude=35,
-        timezone="Europe/Istanbul",
     )
     url = reverse("admin:workspace_plant", args=(region.pk,))
     page = site_free.client.get(url)
@@ -129,7 +129,6 @@ def test_an_earlier_location_page_cannot_approve_a_reapproved_plant(site_free: S
         expected_revision=1,
         latitude=40,
         longitude=36,
-        timezone=region.timezone,
         reason="Correct the plant location.",
     )
     region.refresh_from_db()
@@ -171,7 +170,6 @@ def test_forecast_email_starts_with_the_first_slot_at_or_after_approval(
             expected_revision=1,
             latitude=40,
             longitude=36,
-            timezone=region.timezone,
             reason="Correct the plant location.",
         )
         region.refresh_from_db()
@@ -201,6 +199,7 @@ def test_the_only_send_after_a_reapproval_on_its_day_is_not_an_edition(
         site_free.member,
         site_free.tenant.pk,
         region.pk,
+        expected_member_set=member_set(site_free.tenant.pk),
         language="en",
         enabled=True,
         recipients=["forecast@example.com"],
@@ -215,7 +214,6 @@ def test_the_only_send_after_a_reapproval_on_its_day_is_not_an_edition(
         expected_revision=1,
         latitude=39.1,
         longitude=35,
-        timezone=region.timezone,
         reason="Correct the plant location.",
     )
     region.refresh_from_db()
@@ -223,12 +221,14 @@ def test_the_only_send_after_a_reapproval_on_its_day_is_not_an_edition(
     monkeypatch.setattr(timezone, "now", lambda: reapproved_at)
     assert approve_without_site(site_free).status_code == 302
     plant = Plant.objects.get(pk=site_free.plant.pk)
+    enrol_capacity(plant, site_free.operator, reapproved_at)
     facts = PlantMethodFacts.objects.create(
+        latitude=plant.region.latitude,
+        longitude=plant.region.longitude,
         plant=plant,
         revision=1,
         altitude_m=1000,
         history_from=HISTORY_FROM,
-        facts=FACTS,
         recorded_at=reapproved_at,
         actor=site_free.operator,
         reason="Use the dated capacity declaration",
@@ -280,6 +280,7 @@ def test_reapproval_keeps_its_time_until_the_location_changes(
         site_free.member,
         site_free.tenant.pk,
         region.pk,
+        expected_member_set=member_set(site_free.tenant.pk),
         language="en",
         enabled=True,
         recipients=["forecast@example.com"],
@@ -299,7 +300,6 @@ def test_reapproval_keeps_its_time_until_the_location_changes(
         expected_revision=1,
         latitude=39.1,
         longitude=35,
-        timezone=region.timezone,
         reason="Correct the plant location.",
     )
     region.refresh_from_db()
@@ -359,7 +359,6 @@ def test_a_replacement_site_reopens_a_plant_approved_after_a_move(
         expected_revision=region.revision,
         latitude=41,
         longitude=29,
-        timezone=region.timezone,
     )
     approval = approve_region(system.admin, region.pk, None, timezone.now())
     assert approval.changed
@@ -404,7 +403,12 @@ def test_approved_plant_can_save_technical_details_and_connect_metering(
         site_free.tenant.pk,
         site_free.region.pk,
         site_free.plant.pk,
-        PlantParameters(name=site_free.plant.name, dc_capacity_mw=110, export_limit_mw=76),
+        PlantParameters(
+            production_start=declared_start(site_free.plant),
+            mounting_type="fixed",
+            name=site_free.plant.name,
+            inverter_capacity_mw=110,
+        ),
     )
     configuration = plant.configurations.get(revision=2)
     assert (
@@ -412,7 +416,7 @@ def test_approved_plant_can_save_technical_details_and_connect_metering(
         configuration.latitude,
         configuration.longitude,
         configuration.timezone,
-        configuration.dc_capacity_mw,
+        configuration.inverter_capacity_mw,
     ) == (1, 39, 35, "Europe/Istanbul", 110)
     assert configuration.binding_id is None
 

@@ -4,7 +4,7 @@ from pyracast import health
 from pyracast.accounts.social_views import provider_callback
 from pyracast.api import error_pages
 from pyracast.api.csp_reports import CSPReportView
-from pyracast.api.session import SessionLanguageView, SessionView
+from pyracast.api.session import SessionLanguageView, SessionSupportEndView, SessionView
 from pyracast.api.trash import RestoreRegionView, TrashedRegionsView
 from pyracast.api.views import (
     LocationChangeRequestsView,
@@ -22,7 +22,7 @@ from pyracast.api.workspaces import (
     WorkspaceMembersView,
     WorkspaceMemberView,
 )
-from pyracast.plants.site_api import SitesView
+from pyracast.plants.site_api import SiteLocationCheckView, SitesView
 from pyracast.platform_admin.site import site
 
 handler400 = error_pages.bad_request
@@ -50,6 +50,7 @@ urlpatterns = [
     path("api/csp-reports/", CSPReportView.as_view()),
     path("api/session/", SessionView.as_view()),
     path("api/session/language/", SessionLanguageView.as_view()),
+    path("api/session/support/end/", SessionSupportEndView.as_view()),
     path("api/", include("pyracast.notifications.urls")),
     path("api/tenants/", TenantsView.as_view()),
     path("api/tenants/<int:tenant_id>/change-requests/", include("pyracast.change_requests.urls")),
@@ -67,6 +68,7 @@ urlpatterns = [
     path("api/invitations/accept/", InvitationAcceptanceView.as_view()),
     path("api/invitations/preview/", InvitationPreviewView.as_view()),
     path("api/tenants/<int:tenant_id>/sites/", SitesView.as_view()),
+    path("api/tenants/<int:tenant_id>/sites/location-check/", SiteLocationCheckView.as_view()),
     path("api/tenants/<int:tenant_id>/trash/regions/", TrashedRegionsView.as_view()),
     path("api/tenants/<int:tenant_id>/regions/<int:region_id>/", RegionView.as_view()),
     path(

@@ -28,7 +28,11 @@ def member(tenant: Tenant, address: str, role: str, *, active: bool = True) -> U
 
 def plant(tenant: Tenant, actor: User, name: str, *, automated: bool) -> Plant:
     region = submit_region(
-        actor, tenant.pk, name=name, latitude=40 + len(name) / 100, longitude=29, timezone="UTC"
+        actor,
+        tenant.pk,
+        name=name,
+        latitude=40 + len(name) / 100,
+        longitude=29,
     )
     created = Plant.objects.create(region=region, name=name)
     if automated:

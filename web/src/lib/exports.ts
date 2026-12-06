@@ -229,23 +229,14 @@ export function retrospectiveExport(
     );
 }
 
-type PlantSettings = Pick<
-    Schemas["ConfigurationOutput"],
-    | "dc_capacity_mw"
-    | "inverter_capacity_mw"
-    | "export_limit_mw"
-    | "measurement_basis"
-    | "mounting_type"
-    | "surface_tilt_degrees"
-    | "surface_azimuth_degrees"
->;
-
 export function plantExport(
     plant: PlantRef,
     location: Pick<Schemas["RegionOutput"], "latitude" | "longitude">,
-    settings: PlantSettings | null,
+    settings: Schemas["PlantParametersOutput"] | null,
+    capacity: Schemas["CapacityOutput"],
     kind: string,
 ): CsvExport {
+    const current = capacity.rows.find((row) => row.state === "current");
     return table<null>(
         plantFilename(plant.name, kind),
         [
@@ -253,16 +244,16 @@ export function plantExport(
             ["latitude", () => location.latitude],
             ["longitude", () => location.longitude],
             ["time_zone", () => plant.timezone],
-            ["panel_capacity_mwp", () => settings?.dc_capacity_mw ?? null],
+            ["panel_capacity_mwp", () => current?.dc_capacity_mw ?? null],
             [
                 "inverter_capacity_mw",
                 () => settings?.inverter_capacity_mw ?? null,
             ],
-            ["export_limit_mw", () => settings?.export_limit_mw ?? null],
+            ["export_limit_mw", () => current?.export_limit_mw ?? null],
             ["meter_point", () => settings && word(settings.measurement_basis)],
             ["mounting", () => settings && word(settings.mounting_type)],
-            ["tilt", () => settings?.surface_tilt_degrees ?? null],
-            ["azimuth", () => settings?.surface_azimuth_degrees ?? null],
+            ["production_start", () => settings?.production_start ?? null],
+            ["eic", () => settings?.eic || null],
         ],
         [null],
     );

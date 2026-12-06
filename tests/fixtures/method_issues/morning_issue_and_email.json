@@ -429,7 +429,7 @@
       ]
     }
   ],
-  "issue_statements": 77,
+  "issue_statements": 79,
   "issues": [
     {
       "cutoff_at": "2026-12-03T04:41:49.204Z",
@@ -533,8 +533,8 @@
         "30": {
           "complete": true,
           "configuration": {
-            "dc_capacity_mw": 130.0,
-            "export_limit_mw": 100.0,
+            "dc_capacity_mw": 100.0,
+            "export_limit_mw": 76.0,
             "id": 1,
             "inverter_capacity_mw": null,
             "measurement_basis": "net_export",
@@ -1019,8 +1019,8 @@
         "60": {
           "complete": true,
           "configuration": {
-            "dc_capacity_mw": 130.0,
-            "export_limit_mw": 100.0,
+            "dc_capacity_mw": 100.0,
+            "export_limit_mw": 76.0,
             "id": 1,
             "inverter_capacity_mw": null,
             "measurement_basis": "net_export",
@@ -1540,8 +1540,8 @@
         "30": {
           "complete": true,
           "configuration": {
-            "dc_capacity_mw": 130.0,
-            "export_limit_mw": 100.0,
+            "dc_capacity_mw": 100.0,
+            "export_limit_mw": 76.0,
             "id": 1,
             "inverter_capacity_mw": null,
             "measurement_basis": "net_export",
@@ -2026,8 +2026,8 @@
         "60": {
           "complete": true,
           "configuration": {
-            "dc_capacity_mw": 130.0,
-            "export_limit_mw": 100.0,
+            "dc_capacity_mw": 100.0,
+            "export_limit_mw": 76.0,
             "id": 1,
             "inverter_capacity_mw": null,
             "measurement_basis": "net_export",
@@ -2547,8 +2547,8 @@
         "30": {
           "complete": true,
           "configuration": {
-            "dc_capacity_mw": 130.0,
-            "export_limit_mw": 100.0,
+            "dc_capacity_mw": 100.0,
+            "export_limit_mw": 76.0,
             "id": 1,
             "inverter_capacity_mw": null,
             "measurement_basis": "net_export",
@@ -3033,8 +3033,8 @@
         "60": {
           "complete": true,
           "configuration": {
-            "dc_capacity_mw": 130.0,
-            "export_limit_mw": 100.0,
+            "dc_capacity_mw": 100.0,
+            "export_limit_mw": 76.0,
             "id": 1,
             "inverter_capacity_mw": null,
             "measurement_basis": "net_export",

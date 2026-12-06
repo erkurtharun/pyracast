@@ -10,6 +10,7 @@ from pyracast.accounts.models import Membership
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.operations import submit_incident, submit_production, withdraw_request
 from pyracast.incidents.operations import save_incident
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
@@ -21,7 +22,7 @@ from tests.support.change_request_boundaries import (
     incident_values,
     make_request_case,
 )
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, System, plant_today
 from tests.support.notification_groups import second_workspace
 from tests.support.trash_operations import sibling_plant
 
@@ -87,7 +88,8 @@ def _other_workspace_plant(case: RequestCase) -> tuple[System, Plant]:
         other.member,
         other.tenant.pk,
         other.region.pk,
-        PlantParameters(name="Other plant", dc_capacity_mw=130, export_limit_mw=100),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Other plant"),
+        Values(100, 130),
     )
     assert plant.current_configuration_id is not None
     PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(

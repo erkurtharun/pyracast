@@ -12,7 +12,7 @@ to use live issues.
   confirmed start. `/admin/plants/{region_id}/retrospective/progress/` reads the progress fragment.
   `/admin/plants/{region_id}/retrospective/preview/` reads the selection size.
 - `start_retrospective` records a request from an active platform administrator and creates its
-  units in one transaction. The caller supplies the facts revision it reviewed.
+  units in one transaction. The caller supplies the facts and capacity revisions it reviewed. The request retains both revisions for calculation.
 - `dispatch_retrospective` reserves a due unit during the dispatcher cycle. The
   `compute_retrospective_unit` actor calls `deliver_retrospective_unit` to claim and compute it.
 - `retrospective_page` reads the selection, default dates and other requests.
@@ -24,7 +24,9 @@ to use live issues.
   Use `stored` to replay saved issues and verify input digests, or to read a finished unit's
   refusal. Each mode prints one canonical JSON line per day and update time, in that order.
   The only accepted `--time` is the period's morning reference in plant time. It is also the
-  default. Trial uses the current time as its input vintage. Both modes are read-only.
+  default. Trial uses the current time as its input vintage. Both modes are read-only and read
+  the plant in the snapshot they compute from. A new calculation needs forecast details recorded
+  in the plant's current 0.01-degree cell; stored reads keep the same period limits without it.
   Stored output includes an entry with null status for an untouched slot.
 
 ## Sequence
@@ -37,7 +39,7 @@ sequenceDiagram
     participant D as Dispatcher
     participant C as Shared worker
     participant S as forecast_method_status
-    A->>R: Start with the reviewed facts revision
+    A->>R: Start with the reviewed facts and capacity revisions
     R->>P: Lock tenant, region and plant. Check facts, period and days.<br/>Save request and units in one transaction.
     D->>P: Reserve one due unit while quiet
     D-->>C: Send the unit id after commit
@@ -56,7 +58,7 @@ sequenceDiagram
 
 | Table | Use |
 | --- | --- |
-| `method_forecasts_retrospectiverequest` | Plant, pinned facts, actor, dates, update times, creation vintage and completion. One open request per plant. |
+| `method_forecasts_retrospectiverequest` | Plant, pinned facts and capacity revisions, actor, dates, update times, creation vintage and completion. One open request per plant. |
 | `method_forecasts_retrospectiveunit` | A target day and slot, dispatch reservation timestamp, lease, attempt count, outcome and refusal reason. |
 | `plants_methodissue` | Immutable successful values, hourly calculation stages and recorded inputs, under the shared plant, version, slot and day key. |
 
@@ -94,7 +96,7 @@ previous day's morning update time in plant time as read-only text.
 Changing a date clears the stable size status and disables Start until the preview settles.
 The preview updates that same status element with work, saved keys and previous refusals. If it
 fails, the empty status stays and Start is available. The confirmed start revalidates the selection
-and facts revision, and a refused submission keeps the selection preview. The address keeps the
+and facts and capacity revisions, and a refused submission keeps the selection preview. The address keeps the
 selection through language changes, confirmation and a busy response.
 
 The open card refreshes every ten seconds while visible. Pausing shows the last update time in
@@ -112,7 +114,7 @@ the console updates the results, form, history and authenticator notice in place
 
 | Condition | Result |
 | --- | --- |
-| Stale facts revision or a request already open at start | Refuse with a conflict. |
+| Stale facts or capacity revision, or a request already open at start | Refuse with a conflict. |
 | No eligible period, dates outside it or a reversed range at start | Refuse with a date-out-of-range error. |
 | An explicit time other than the single morning reference, or more than 1,000 days at start | Refuse with an invalid-request error. |
 | Busy plant at start | Fail immediately on lock contention. |
@@ -123,6 +125,7 @@ the console updates the results, form, history and authenticator notice in place
 | Transient failure | Allow up to three attempts, then complete the unit with `attempts_exhausted`. |
 | Lease lost before completion | Leave data untouched. |
 | Plant trashed, region not approved or request closed at claim or completion | Leave data untouched. |
+| Location revision changed between claim and completion | Store nothing and make the unit due again at once without spending an attempt. |
 | Live work becomes due or an update window opens before claim | Clear the reservation and leave the unit eligible without spending an attempt. |
 | Publication fails or the unit is never claimed | The reservation expires and a quiet cycle can send the unit again. |
 | Command run by a user without active platform administrator access, or plant missing or inactive | Exit with code 2. |
@@ -137,7 +140,7 @@ the console updates the results, form, history and authenticator notice in place
   recorded history start. It ends by yesterday, before the first day with a live issued forecast
   made strictly before its cutoff.
   The previous day's morning reference must be strictly before the first live method job,
-  or before the latest facts revision if no job exists.
+  or before the latest facts revision if no job exists. The first eligible day is at least 60 days after the later of the facts history start and the earliest capacity row.
 - New requests store one unit per date for up to 1,000 dates. Requests already in progress use
   their stored unit instants.
 - The request creation time bounds stored weather acquisitions and meter and outage evidence.

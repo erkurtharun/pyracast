@@ -7,7 +7,7 @@ from pyracast.db import JsonType
 
 
 class Migration(migrations.Migration):
-    dependencies: ClassVar = [("plants", "0016_configuration_location")]
+    dependencies: ClassVar = [("plants", "0019_declaration")]
 
     operations: ClassVar[list[Operation]] = [
         migrations.AddField(

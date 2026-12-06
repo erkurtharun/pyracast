@@ -29,6 +29,9 @@ failure_logger = logging.getLogger(__name__)
 
 
 class SecurityEvent(StrEnum):
+    SUPPORT_ENTERED = "support_entered"
+    SUPPORT_READ = "support_read"
+    SUPPORT_CLOSED = "support_closed"
     LOGIN_SUCCEEDED = "login_succeeded"
     LOGOUT = "logout"
     LOGIN_FAILED = "login_failed"
@@ -113,6 +116,9 @@ CHANGE_EVENTS = frozenset(
         SecurityEvent.INVITATION_ACCEPTED,
         SecurityEvent.WORKSPACE_MEMBER_REMOVED,
         SecurityEvent.WORKSPACE_ADMIN_REASSIGNED,
+        SecurityEvent.SUPPORT_ENTERED,
+        SecurityEvent.SUPPORT_READ,
+        SecurityEvent.SUPPORT_CLOSED,
     }
 )
 
@@ -150,6 +156,7 @@ LINE_KINDS: Mapping[str, Kind] = {
     "subject": TEXT,
     "tenant_id": INTEGER,
     "target_id": INTEGER,
+    "site_id": INTEGER,
     "reason": TEXT,
     "view": TEXT,
     "method": TEXT,
@@ -193,6 +200,9 @@ SECURITY_EVENT_DETAILS: Mapping[SecurityEvent, frozenset[str]] = {
     SecurityEvent.INVITATION_DENIED: WORKSPACE_DETAILS | {"reason"},
     SecurityEvent.WORKSPACE_MEMBER_REMOVED: WORKSPACE_DETAILS,
     SecurityEvent.WORKSPACE_ADMIN_REASSIGNED: WORKSPACE_DETAILS,
+    SecurityEvent.SUPPORT_ENTERED: WORKSPACE_DETAILS,
+    SecurityEvent.SUPPORT_READ: WORKSPACE_DETAILS | {"view", "site_id"},
+    SecurityEvent.SUPPORT_CLOSED: WORKSPACE_DETAILS | {"reason"},
 }
 
 
@@ -235,6 +245,7 @@ def record_security_event(
     address: str | None = None,
     tenant_id: int | None = None,
     target_id: int | None = None,
+    site_id: int | None = None,
     reason: str | None = None,
     view: str | None = None,
     method: str | None = None,
@@ -248,6 +259,7 @@ def record_security_event(
             "subject": None if address is None else redacted_key(address),
             "tenant_id": tenant_id,
             "target_id": target_id,
+            "site_id": site_id,
             "reason": reason,
             "view": view,
             "method": method,

@@ -9,14 +9,61 @@ from django.core.exceptions import PermissionDenied
 from django.db import connection, transaction
 from django.http import HttpResponseBase
 from django.test import Client
+from django.utils import timezone
 
+from pyracast.accounts import support
 from pyracast.accounts.authorization import (
+    Member,
+    Support,
+    confirm_access,
     is_platform_admin,
     require_platform_admin,
     requires_admin_mfa,
     tenant_membership,
 )
-from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
+from pyracast.accounts.models import Membership, SupportClosing, Tenant, WorkspaceRole
+from pyracast.errors import ErrorCode, ForbiddenError
+from tests.support.support_visits import operator_in_visit
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_workspace_reader_carries_visibility_and_only_its_own_membership() -> None:
+    tenant, administrator, viewer, _ = _workspace()
+    admin_row = Membership.objects.get(tenant=tenant, user=administrator)
+    viewer_row = Membership.objects.get(tenant=tenant, user=viewer)
+    _, visit = operator_in_visit(tenant)
+
+    for access, expected in (
+        (Member(admin_row), (True, admin_row)),
+        (Member(viewer_row), (False, viewer_row)),
+        (Support(visit), (True, None)),
+    ):
+        reader = confirm_access(access, tenant.pk)
+        assert (reader.tenant_id, reader.administrator, reader.membership) == (tenant.pk, *expected)
+
+    Membership.objects.filter(pk=admin_row.pk).update(role=WorkspaceRole.VIEWER)
+    demoted = confirm_access(Member(admin_row), tenant.pk)
+    assert demoted.administrator is False
+    assert demoted.membership is not None
+    assert demoted.membership.role == WorkspaceRole.VIEWER
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("end", ["closed", "expired", "other_workspace"])
+def test_a_visit_reader_requires_an_open_visit_to_that_workspace(
+    end: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant = Tenant.objects.create(name="Visited workspace")
+    _, visit = operator_in_visit(tenant)
+    if end == "closed":
+        support.close(visit, SupportClosing.LEFT)
+    if end == "expired":
+        monkeypatch.setattr(timezone, "now", lambda: visit.ends_at)
+    if end == "other_workspace":
+        tenant = Tenant.objects.create(name="Another workspace")
+    with pytest.raises(ForbiddenError) as refused:
+        confirm_access(Support(visit), tenant.pk)
+    assert refused.value.code == ErrorCode.SUPPORT_ENDED
 
 
 def _workspace() -> tuple[Tenant, User, User, User]:

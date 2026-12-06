@@ -7,8 +7,8 @@ from django.db.migrations.operations.base import Operation
 
 class Migration(migrations.Migration):
     dependencies: ClassVar = [
-        ("notifications", "0016_delivery_region_revision"),
-        ("plants", "0017_method_issue_stages"),
+        ("notifications", "0017_drop_reminder_departure_mark"),
+        ("plants", "0020_method_issue_stages"),
     ]
 
     operations: ClassVar[list[Operation]] = [

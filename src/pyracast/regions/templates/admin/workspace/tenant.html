@@ -1,5 +1,5 @@
 {% extends "admin/workspace/base.html" %}
-{% load i18n %}
+{% load i18n capacity_format %}
 {% block title %}{{ tenant.name }}{% endblock %}
 {% block heading %}{{ tenant.name }}{% endblock %}
 {% block backlink %}<a href="{% url 'admin:workspace_tenants' %}" class="back-link">{% translate "Workspaces" %}</a>{% endblock %}
@@ -15,7 +15,26 @@
       {% else %}<a href="{% url 'admin:workspace_plant_new' tenant.pk %}">{% translate "Add the first plant" %}</a>{% endif %}
     </dd></div>
     <div><dt>{% translate "Members" %}</dt><dd><a href="#members-title">{% blocktranslate count counter=members|length %}{{ counter }} member{% plural %}{{ counter }} members{% endblocktranslate %}</a></dd></div>
+    <div><dt>{% translate "Support visits" %}</dt><dd>
+      {% if support_count %}<a href="{% url 'admin:accounts_supportvisit_changelist' %}?tenant_id={{ tenant.pk }}">{% blocktranslate count counter=support_count %}{{ counter }} visit{% plural %}{{ counter }} visits{% endblocktranslate %}</a>
+      {% else %}{% translate "None" context "support visit count" %}{% endif %}
+    </dd></div>
   </dl>
+  <div class="support-workspace-entry">
+    {% if support_return %}
+      <a href="{{ support_workspace_url }}">{% translate "Return to visit" %}</a>
+    {% else %}
+      <form method="post" action="{% url 'admin:workspace_support_open' tenant.pk %}">
+        {% csrf_token %}
+        {{ support_proof.non_field_errors }}
+        <div class="support-entry">
+          {% include "admin/workspace/field.html" with field=support_entry.reason %}
+          {% if support_proof %}{% include "admin/workspace/field.html" with field=support_proof.code %}{% endif %}
+          <button type="submit" class="btn">{% translate "Start support visit" %}</button>
+        </div>
+      </form>
+    {% endif %}
+  </div>
 {% endblock %}
 {% block content %}
   <section class="panel" aria-labelledby="plants-title">
@@ -38,7 +57,7 @@
               <span class="row-meta">{{ summary.latitude }}°, {{ summary.longitude }}° · {{ summary.timezone }}</span>
             </span></th>
             <td data-label="{% translate "Review" context "review status" %}"><span class="badge badge--{{ summary.status|slugify }}">{{ summary.status_label }}</span></td>
-            <td data-label="{% translate "Panel capacity (MWp)" %}">{% if plant.capacity_mw is not None %}{{ plant.capacity_mw }}{% else %}<span class="muted">{% translate "Not set" %}</span>{% endif %}</td>
+            <td data-label="{% translate "Panel capacity (MWp)" %}">{% if plant.capacity_mw is not None %}{{ plant.capacity_mw|capacity_number }}{% else %}<span class="muted">{% translate "Not set" %}</span>{% endif %}</td>
             {% if summary.connection %}<td data-label="{% translate "Connection" %}"><span class="badge badge--{{ summary.connection|slugify }}">{% translate summary.connection %}</span></td>{% else %}<td class="cell-empty"></td>{% endif %}
           </tr>{% endwith %}{% endfor %}</tbody>
         </table>

@@ -690,6 +690,9 @@ test("mobile admin reviews current context, refreshes a conflict and approves ex
         /^9 Nov 2026, 08:00 \(UTC\+3\) – 9 Nov 2026, 09:00 \(UTC\+3\): 1\xa0MWh$/,
     );
     await expect(detail.getByText("0.5 MWh", { exact: true })).toHaveCount(0);
+    await expect(
+        detail.getByRole("button", { name: "Reject", exact: true }),
+    ).toBeVisible();
     await detail.getByRole("button", { name: "Approve", exact: true }).click();
     await expect(
         detail.getByRole("button", { name: "Approve" }),

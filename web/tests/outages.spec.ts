@@ -56,10 +56,11 @@ async function workspace(
         id: 31,
         revision: 1,
         created_at: "2026-01-01T00:00:00Z",
-        dc_capacity_mw: 5,
         inverter_capacity_mw: 4,
-        export_limit_mw: 4,
         measurement_basis: "net_export",
+        mounting_type: "tracking",
+        production_start: "2026-01-01",
+        eic: "",
     };
     const region = {
         id: 11,
@@ -95,6 +96,18 @@ async function workspace(
                             ? configuration
                             : null,
                         parameters: configuration,
+                        capacity: {
+                            revision: 1,
+                            rows: [
+                                {
+                                    entry: 1,
+                                    first_day: "2026-01-01",
+                                    state: "current",
+                                    dc_capacity_mw: 5,
+                                    export_limit_mw: 4,
+                                },
+                            ],
+                        },
                         parameters_revision: 1,
                     },
                 },
@@ -229,36 +242,51 @@ async function workspace(
                 intervals,
                 quality_flags: [],
             };
-            const active = incident?.status === "active";
             data = {
                 date: "2026-11-12",
                 timezone: region.timezone,
                 freshness: "fresh",
                 source_kind: "forecasts",
                 result,
-                outage_scenario: active
-                    ? {
-                          evaluated_at: "2026-11-11T12:00:00Z",
-                          status: unknownImpact
-                              ? "unknown_impact"
-                              : "estimated",
-                          incident_revision_ids: [incident?.revision],
-                          incidents: [incident],
-                          result: {
-                              ...result,
-                              quality_flags: configurationChanged
-                                  ? ["outage_configuration_changed"]
-                                  : [],
-                              energy_mwh: unknownImpact ? null : 0,
-                              partial_energy_mwh: 0,
-                              intervals: intervals.map((row) => ({
-                                  ...row,
-                                  mean_power_mw: unknownImpact ? null : 0,
+                outage_scenario:
+                    incident?.status === "active"
+                        ? {
+                              evaluated_at: "2026-11-11T12:00:00Z",
+                              status: unknownImpact
+                                  ? "unknown_impact"
+                                  : "estimated",
+                              incident_revision_ids: [incident?.revision],
+                              incidents: [
+                                  {
+                                      id: incident.id,
+                                      revision: incident.revision,
+                                      kind: incident.kind,
+                                      starts_at: incident.starts_at,
+                                      ends_at: incident.ends_at,
+                                      available_dc_mw: incident.available_dc_mw,
+                                      available_inverter_mw:
+                                          incident.available_inverter_mw,
+                                      available_export_mw:
+                                          incident.available_export_mw,
+                                      declared_configuration_id:
+                                          incident.declared_configuration_id,
+                                  },
+                              ],
+                              result: {
+                                  ...result,
+                                  quality_flags: configurationChanged
+                                      ? ["outage_configuration_changed"]
+                                      : [],
                                   energy_mwh: unknownImpact ? null : 0,
-                              })),
-                          },
-                      }
-                    : null,
+                                  partial_energy_mwh: 0,
+                                  intervals: intervals.map((row) => ({
+                                      ...row,
+                                      mean_power_mw: unknownImpact ? null : 0,
+                                      energy_mwh: unknownImpact ? null : 0,
+                                  })),
+                              },
+                          }
+                        : null,
             };
         } else throw new Error(`Unmocked ${method} ${path}`);
         await route.fulfill({ json: data });
@@ -974,7 +1002,7 @@ test("reduced capacity needs at least one available value", async ({
     expect(state.incident()).toBeNull();
 });
 
-test("capacity inputs show the configured ceiling", async ({ page }) => {
+test("capacity inputs show the declared ceiling", async ({ page }) => {
     await workspace(page);
     await page.getByRole("button", { name: "Outages", exact: true }).click();
     await page

@@ -26,10 +26,12 @@ from pyracast.plants.calibration_data import build_calibration_dataset, current_
 from pyracast.plants.calibration_runs import (
     OPEN_STATUSES,
     SupersedeReason,
+    calibration_capacity,
     finish_run,
     requeue_run,
     start_run,
 )
+from pyracast.plants.capacity import current_capacity
 from pyracast.plants.forecasting import power_limit
 from pyracast.plants.incident_policy import exclusions_changed
 from pyracast.plants.measurements import production_identity_current
@@ -71,10 +73,14 @@ def _follow_up(plant: Plant, run: CalibrationRun, now: datetime) -> None:
 def _supersede_reason(
     run: CalibrationRun, configuration: PlantConfiguration, now: datetime
 ) -> SupersedeReason | None:
+    if run.capacity_id is None:
+        return SupersedeReason.CAPACITY_CHANGED
     if not provider_configuration_is_current(configuration):
         return SupersedeReason.CONFIGURATION_CHANGED
     if run.binding_id != configuration.binding_id:
         return SupersedeReason.BINDING_CHANGED
+    if current_capacity(run.plant_id).pk != run.capacity_id:
+        return SupersedeReason.CAPACITY_CHANGED
     if not production_identity_current(run):
         return SupersedeReason.PRODUCTION_SOURCE_CHANGED
     if exclusions_changed(run, now):
@@ -182,13 +188,14 @@ def run_calibration(run_id: int, now: datetime | None = None) -> bool:
     if lease is None:
         return False
     try:
+        capacity = calibration_capacity(lease.run, lease.configuration)
         dataset = build_calibration_dataset(lease.run, lease.configuration)
         fit_started = time.monotonic()
         result = fit_calibration(
             dataset.samples,
             timezone=lease.configuration.timezone,
-            normalization_mw=lease.configuration.dc_capacity_mw,
-            limit_mw=power_limit(lease.configuration),
+            normalization_mw=capacity.dc_capacity_mw,
+            limit_mw=power_limit(lease.configuration, capacity.export_limit_mw),
             incumbent_factor=dataset.incumbent_factor,
             incumbent_is_active=dataset.incumbent_is_active,
             required_windows=dataset.required_windows,

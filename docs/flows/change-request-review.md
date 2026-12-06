@@ -89,9 +89,11 @@ Rejection takes the Tenant, Region, Plant and ChangeRequest locks and the same s
 
 ## Authorization
 
+A [support visit](support-visit.md) can read the pending inbox, decision history and request details without marking outcomes seen or exposing personal markers and review actions.
+
 - Session authentication for every endpoint; DRF enforces CSRF on the POSTs of a signed-in session. Anonymous callers get 401.
 - Route policy (`pyracast.api.permissions.ROUTE_POLICIES`): approve and reject are `ADMIN` routes (active administrator membership, checked before the body is validated); the inbox and detail GETs are `MEMBER` routes.
-- Operations re-check: `pyracast.accounts.authorization.tenant_membership(role=admin, lock=True)` reads the membership, then locks the tenant and reads it again (again inside `change_production`, `save_incident`, `finish_incident`); reads use `tenant_membership` without a lock.
+- Recheck: reads resolve the reader with `pyracast.accounts.authorization.confirm_access`. Approval and rejection use `tenant_membership(role=admin, lock=True)` to read the membership, lock the tenant and read it again. `change_production`, `save_incident` and `finish_incident` repeat the write check.
 - Row scope in `change_requests.policy.visible_requests`: the request's location must not be trashed and the request belongs to the tenant; admins see every request, others only rows where both `proposed_by` and `proposer_membership_id` match the current membership, so a rejoined user does not regain old requests. `inbox`, `request_detail` and `request_summaries` use the same policy. Only a reviewer receives `review_fingerprint`. Platform staff status grants nothing here.
 
 ## Failure paths
@@ -115,7 +117,7 @@ Rejection takes the Tenant, Region, Plant and ChangeRequest locks and the same s
 ## Rules and invariants
 
 - Lock order for decisions: Tenant, Region, Plant, ChangeRequest; approving an update, resolve or cancel proposal then locks the target `PlantIncident`. Inner operations re-acquire the same locks re-entrantly. A failed approval rolls back everything, including the stored `reviewed_context`.
-- Fingerprint is `"v1:" + sha256` of canonical JSON (`preparation.digest`) over `review_context`: request id, payload hash, plant's current configuration id, and either per-interval bounds, `current`, `automatic`, `provider_intervals`, `warnings` plus the ids of overlapping current observation heads, or `(id, revision)` of the target incident and, for create and update, of every overlapping non-cancelled incident. Provider snapshot ids are excluded, so an unchanged reacquisition keeps the fingerprint.
+- Fingerprint is `"v1:" + sha256` of canonical JSON (`preparation.digest`) over `review_context`: request id, payload hash, plant's current configuration id, and either per-interval bounds, `current`, `automatic`, `provider_intervals`, `warnings` plus the ids of overlapping current observation heads, or `(id, revision)` of the target incident and, for create and update, of every overlapping non-cancelled incident plus the dated capacity row in force at the proposed plant-local start. The row contributes its start date and both capacity values. A start before the first row uses that first row. A planned step away from the proposed start and an unchanged provider reacquisition preserve the fingerprint.
 - Decisions are idempotent per outcome. Status moves only from `pending` to `approved` or `rejected` (here) or `withdrawn` (proposer); `changerequest_review_chk` pins which fields each status may set and `changerequest_decision_reason_chk` refuses a rejection without a reason.
 - `reviewed_context` (version 1) freezes the decision-time view; approved and rejected production details are rendered from it, not from live data (pending and withdrawn ones are computed live).
 - Approval runs as the administrator: new observations and incident revisions record the admin, while the request keeps the proposer. Production is applied with origin `change_request` and the approval counts as the plausibility confirmation. Unchanged production values reuse the existing head as `applied_observation`. When the deciding admin is also the proposer, `outcome_seen_at` is set at close, so no unread badge appears.

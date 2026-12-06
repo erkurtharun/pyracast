@@ -17,7 +17,7 @@ import { useFormat } from "@/lib/format/use-format";
 import { useApiQuery, useRefresh } from "@/lib/api/query";
 import { Resource } from "@/ui/resource";
 import { StatusTag, useLabel } from "@/ui/vocabulary";
-import { useCanManageWorkspace } from "@/ui/workspace-access";
+import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { sectionUnavailable } from "@/lib/on-demand";
 import {
     EMPTY,
@@ -223,7 +223,7 @@ function OutcomeLine({
             {kept &&
                 outcome !== "saved" &&
                 outcome !== "lost" &&
-                ` ${t("editsKept", { outcome })}`}
+                ` ${t("editsKept")}`}
         </p>
     );
 }
@@ -233,14 +233,14 @@ function ReminderSettings({ scope, region }: ReminderProps) {
     const headingId = useId();
     const resource = useApiQuery(PATH, { path: scope });
     const refresh = useRefresh();
-    const canManage = useCanManageWorkspace();
+    const { adminView } = useWorkspaceCapabilities();
     const [panel, setPanel] = useState(START);
     const heading = useRef<HTMLHeadingElement>(null);
     const line = useRef<HTMLParagraphElement>(null);
     const focused = useRef<EventTarget | null>(null);
     const answer = resource.data;
     const carried = !!answer?.addresses;
-    const access = !canManage || resource.denied ? false : answer && carried;
+    const access = !adminView || resource.denied ? false : answer && carried;
     const was = useRef<boolean | undefined>(undefined);
     const lose = useEffectEvent(() => {
         setPanel((now) => ({ ...now, draft: EMPTY, dropped: [] }));
@@ -276,10 +276,13 @@ function ReminderSettings({ scope, region }: ReminderProps) {
                     if (now.draft !== sent) return { ...now };
                     own = true;
                     focused.current = null;
+                    // A changed list is never merged with a stale draft: that could resend a person who left.
+                    // A draft kept after an unknown outcome keeps its revision and members, so a committed save refuses it.
                     return {
                         draft:
-                            path === "conflict" || path === "unknown"
-                                ? { ...now.draft, base: undefined }
+                            outcome !== "changed" &&
+                            (path === "conflict" || path === "unknown")
+                                ? now.draft
                                 : EMPTY,
                         outcome,
                         dropped: [],
@@ -371,7 +374,9 @@ function ReminderPanel({
     region,
 }: ReminderProps & { answer: Answer; desk: Desk }) {
     const t = useTranslations("Reminders");
-    const addresses = useCanManageWorkspace() ? answer.addresses : null;
+    const addresses = useWorkspaceCapabilities().adminView
+        ? answer.addresses
+        : null;
     return (
         <>
             <p className="fine" role="status">

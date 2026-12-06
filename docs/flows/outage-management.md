@@ -96,6 +96,7 @@ observations.
 A gap in usable observations leaves the end unconfirmed. A sustained candidate's measured and
 expected totals cover the latest seven supported low days, which may be separated by gaps.
 The displayed comparison dates and matched hours identify which observations the totals use.
+The comparison guidance appears for workspace readers who can record or propose outages.
 Reviewers can use inverter telemetry, work orders, snow observations and grid restrictions to
 establish the cause and dates.
 
@@ -175,16 +176,18 @@ sequenceDiagram
 
 | Table | R/W | What |
 | --- | --- | --- |
-| `incidents_plantincident` | R/W | Current state: kind, title, notes, `starts_at`, `ends_at` (null = active), three capacities, `cancelled_at`, `revision`, `declared_configuration_id`, the create's `idempotency_key` |
+| `incidents_plantincident` | R/W | Current state: kind, title, notes, `starts_at`, `ends_at` (null = active), three capacities, `cancelled_at`, `revision`, `declared_configuration_id`, `declared_dc_mw`, the create's `idempotency_key` |
 | `incidents_incidentrevision` | R/W | One snapshot per revision. `created_at` is the knowledge time for `as_of`. Calibration checks compare excluded periods from pinned and current revisions. |
 | `accounts_tenant`, `accounts_membership`, `regions_region`, `plants_plant` | R (`FOR UPDATE` on tenant, region, plant); R | Locked in that order by `tenant_membership` and `lock_incident_plant`; member check by the route policy, administrator check in the policy and again in the operation |
-| `plants_plantconfiguration` | R | Current or declared configuration gives the capacity ceilings |
+| `plants_plantconfiguration`, `plants_plantcapacity`, `plants_plantcapacityrow` | R | Technical details supply the inverter ceiling. The capacity row in force at the outage's local start supplies panel capacity and the export ceiling. |
 | `change_requests_changerequest`, `change_requests_incidentchange` | R | The actor's own pending requests on the outages a list or a stale-write conflict returns; the proposal flag counts the member's pending requests on the plant, production requests included |
 | `plants_calibrationrun`, `plants_plantevent` | R/W | Pending or running runs superseded, one `calibration_completed` event each; after commit a preparation attempt may insert a pending run with a `calibration_scheduled` event |
 | `plants_plant` | W | `calibration_preparation_due_at`: the durable request for preparation |
 | `plants_productionobservation`, `metering_epiasconnection`, `metering_epiassnapshot`, `forecasts_forecastsnapshot`, `plants_calibrationactivation`, provider binding | R | After commit, in its own transaction: `prepare_calibration` reads these to decide whether a run is needed |
 
 ## Authorization
+
+A [support visit](support-visit.md) reads outages and the administrator's candidate evidence, with viewing controls only.
 
 - Route policy: `RoutePolicy` (`pyracast.api.permissions`) runs before validation: writes admit only active administrators of `tenant_id`, so a viewer gets 403 `workspace_admin_required` even for an invalid body; reads admit any member (`membership_required` otherwise). `SessionAuthentication` enforces CSRF on writes (403 `csrf_failed`). Region and plant must belong to the tenant and the region must not be trashed (`ScopedView.plant_queryset`).
 - Operation: `tenant_membership(role=admin, lock=True)` re-checks under `FOR UPDATE` on the tenant (serializes with administrator reassignment). The incident is fetched with `plant=plant`, so an id from another plant or tenant is a 404.
@@ -200,7 +203,7 @@ sequenceDiagram
 | Unknown or trashed location or plant; unknown incident id for the plant | 404 `not_found` (also when trashed after the view check) |
 | Unknown field | 400 `invalid_request`, reason in `message` without `fields` |
 | Naive timestamp, bad kind, negative or non-finite capacity, blank or long title, long notes, missing or non-positive `expected_revision`, missing resolve `ends_at` | 400 `invalid_request` with `fields` |
-| Start in the future; end not after start; end after now; capacity above the configuration's ceiling; overlap; edit of a cancelled outage, resolve of a resolved or cancelled one, cancel of a cancelled one; no current configuration to report or reopen against | 400 `incident_starts_in_future`, `incident_ends_before_start`, `incident_ends_in_future`, `incident_capacity_exceeded`, `incident_overlap`, `incident_closed`, `configuration_unavailable` |
+| Start in the future; end not after start; end after now; capacity above the ceiling in force when the outage started; overlap; edit of a cancelled outage, resolve of a resolved or cancelled one, cancel of a cancelled one; no current configuration to report or reopen against | 400 `incident_starts_in_future`, `incident_ends_before_start`, `incident_ends_in_future`, `incident_capacity_exceeded`, `incident_overlap`, `incident_closed`, `configuration_unavailable` |
 | Create with a key this person already used on this plant, with values other than its first revision's | 409 `idempotency_key_reused` (generic `Error` body); nothing written |
 | `expected_revision` differs (checked before the closed checks) | 409 `incident_revision_changed` with the stored outage as `current`, as the actor's list row (`IncidentListOutput`) |
 | Lock wait over 5 s (`lock_timeout`); deadlock | 503 `busy`; 503 `database_conflict`; both with `Retry-After: 1` |
@@ -211,19 +214,25 @@ sequenceDiagram
 | UI: a write whose answer was lost (`UnconfirmedError`: no answer, an unreadable 2xx, a bare gateway status or the maintenance refusal) | The form stays open with the "Change not confirmed" notice and the list is read again; while the input equals the attempt the notice says that sending it again saves it once, and that send reuses the attempt's key and revision. A repeat of the outstanding attempt that is a direct edit of the same outage, answered 409 with a `current` that is the next revision, not cancelled and holding every value sent (times as instants), closes as saved after a list reload, sending nothing more |
 | UI: the list read fails while an attempt is outstanding | The general "Change not confirmed" notice stays beside the read failure |
 
+## Capacity and outage history
+
+An outage revision keeps its declared panel capacity. Every create and edit, also one that changes only the notes, records the panel capacity in force on the start day, so it rescales the reported panels when that value differs from the previous revision's. An outage that starts before the capacity list uses its first row. Scans pin the list when they claim work and use the values for each day. A [capacity change](plant-capacity.md) affecting processed days queues a bounded recheck while keeping decided candidates.
+
 ## Rules and invariants
 
+- Satellite requests for fixed panels use horizontal geometry, with tilt and azimuth both set to zero. The scan starts no earlier than the first capacity row, which is bounded by production start.
+
 - [Shadow issues](method-issues.md) freeze the outage revisions known at the update slot and
-  apply them to the method's capped median steps. A DC derating uses the DC capacity the outage
-  was declared against. A record without figures reports unknown impact. Power is missing during
+  apply them to the method's capped median steps. A record without figures reports unknown
+  impact. Power is missing during
   the affected intervals, and the scenario has an incomplete day with no energy total. Method
   training leaves out a valid whole meter hour only if at least one overlapping recorded outage
   states a remaining capacity, including zero.
 
 - Lock order is Tenant, Region, Plant, incident row. The plant lock makes the application overlap check race-free; the exclusion constraint is only the backstop.
 - Intervals are half-open and touching periods are allowed. An open period overlaps everything that ends after its start, so one active outage blocks any new open one. Simultaneous faults share one period (`multiple`). Times must be aware, start not in the future, end no later than the server clock. A null capacity means unknown, never zero. `PUT` replaces all fields: omitted optional fields fall back to defaults (null capacities, empty notes, null `ends_at`).
-- Outage forms show the plant's local time. The default report start and resolution end are set to the start of the current minute. The report, edit and end forms also keep the original instant for an unchanged time. An edited time uses the first occurrence of a repeated hour and is refused if the plant zone skips it. Both roles need a current plant configuration to report an outage, and "reduced" capacity needs at least one value. Capacity inputs carry the ceilings of the configuration the server validates against; the status tag shows a translated label, with a warning tone for an active outage, and cancelled entries are collapsed.
-- A write whose `ends_at` is null (a new outage, or an edit that leaves or reopens one open) is declared and validated against the current plant configuration; an edit with an end keeps the declared configuration; resolve and cancel never change it. When preparing an archive issuance from a collected forecast snapshot, the scenario applies reported capacities if the declared DC, inverter and export capacities and meter basis match the issuance configuration. A change to any of those values yields `unknown_impact` and `outage_configuration_changed`. An export constraint in an AC generation issuance is flagged `export_constraint_not_applied_to_ac_generation`.
+- Outage forms show the plant's local time. The default report start and resolution end are set to the start of the current minute. The report, edit and end forms also keep the original instant for an unchanged time. An edited time uses the first occurrence of a repeated hour and is refused if the plant zone skips it. Both roles need a current plant configuration to report an outage, and "reduced" capacity needs at least one value. The form shows panel and export ceilings from the capacity row in force on the reported local start day, including when editing a resolved outage declared under an older configuration. When an inverter capacity is recorded, the form shows its ceiling for reports, open outages and resolved outages declared under the current configuration. The form has no ceilings without a current configuration. The server validates the dated panel and export ceilings and uses the declared configuration's inverter limit for a resolved outage. The status tag shows a translated label, with a warning tone for an active outage, and cancelled entries are collapsed.
+- A write whose `ends_at` is null (a new outage, or an edit that leaves or reopens one open) is declared and validated against the current plant configuration. An edit with an end keeps the declared configuration, as do resolve and cancel. Scenarios scale reported panel availability by the target day's panel capacity divided by `declared_dc_mw`. The grid export cap follows the target day's row. For a background issuance, only a change to inverter capacity or the meter point invalidates the declared configuration and sets `unknown_outage_impact` and `outage_configuration_changed`. An export constraint in an AC generation issuance sets `export_constraint_not_applied_to_ac_generation`.
 - A member's outage controls follow the list: the new-outage button and its explanation follow `can_propose` and `proposal_unavailable_reason` (`outage_proposal_refusal`); the administrator's follow the configuration. An outage holding the member's own pending request shows "Waiting for approval · View" in place of change, resolution and cancellation; at `pending_request_limit` every card hides them and the explanation names them. A card offers no proposal while an editor is open on its outage. An open editor whose outage disappears or is cancelled (for a resolution: is no longer active), or, for a member, whose outage comes to hold the member's own pending request or whose member reaches the limit, cannot send, says so and stays held until it is closed. The "Sent" notice clears on the next action.
 - `select_incidents` takes, per incident, the newest revision with `created_at` at or before `known_at` and drops cancelled ones, so an `as_of` before a cancellation still sees the outage. `pinned_incidents` replays exact revision ids.
 - A keyed create is answered once per plant, author and key: a repeat with the values of the first revision answers 201 with the stored outage in its current state (also after an edit, resolution or cancellation) and writes nothing. The workspace and plant locks serialize the key lookup and the create, so concurrent repeats see the first; `plantincident_idempotency_key_uniq` is the database backstop. Without a key every create is new.

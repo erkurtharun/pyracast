@@ -53,9 +53,15 @@ def test_starting_a_past_day_calculation_stores_it_and_returns_to_the_page(
     system, _, facts = retrospective_plant(monkeypatch)
     url = reverse("admin:workspace_retrospective", args=(system.region.pk,))
     client, actor = verified_admin()
+    form = client.get(url).context["form"]
     response = client.post(
         url,
-        {"first_day": str(DAY), "last_day": str(DAY), "expected_facts": facts.pk},
+        {
+            "first_day": str(DAY),
+            "last_day": str(DAY),
+            "expected_facts": facts.pk,
+            "expected_capacity": form["expected_capacity"].value(),
+        },
     )
     saved = RetrospectiveRequest.objects.get()
     assert (saved.plant_id, saved.facts_id, saved.actor_id, saved.units.count()) == (
@@ -216,7 +222,6 @@ def test_a_location_decision_settles_the_request_and_returns_to_the_plant(
         expected_revision=system.region.revision,
         latitude=39.6,
         longitude=28.6,
-        timezone="Europe/Istanbul",
     )
     system.region.refresh_from_db()
     client, _ = verified_admin()
@@ -235,18 +240,17 @@ def site_fields(**changes: object) -> dict[str, object]:
         "name": "Console plant",
         "latitude": "41.0082",
         "longitude": "28.9784",
-        "timezone": "Europe/Istanbul",
         "dc_capacity_mw": "1.5",
-        "measurement_basis": "net_export",
-        "mounting_type": "unknown",
+        "export_limit_mw": "1.5",
+        "mounting_type": "fixed",
+        "production_start": "2025-10-23",
         **changes,
     }
 
 
-def test_editing_plant_details_saves_them_and_returns_to_the_plant(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_plant(monkeypatch)
+def test_editing_plant_details_saves_them_and_returns_to_the_plant() -> None:
+    system = admin_system()
+    plant = submitted_plant(system)
     client, _ = verified_admin()
     url = reverse("admin:workspace_plant_details", args=(system.region.pk,))
     form = client.get(url).context["form"]

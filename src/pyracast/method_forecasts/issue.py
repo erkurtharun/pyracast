@@ -7,8 +7,9 @@ from django.utils import timezone
 
 from pyracast.background.failures import log_failure
 from pyracast.forecast_method import method
-from pyracast.forecast_method.contract import DatedFacts, MethodInput, MethodOutput, PlantFacts
+from pyracast.forecast_method.contract import MethodInput, MethodOutput, PlantFacts
 from pyracast.irradiance import local_day_bounds
+from pyracast.plants.capacity import capacity_rows, covering
 from pyracast.plants.forecast_archive import forecast_cutoff
 from pyracast.plants.models import MethodIssue, MethodIssueStatus, PlantConfiguration
 from pyracast.solar import daylight_window
@@ -54,6 +55,7 @@ def _row(
         plant_id=site.facts.plant_id,
         configuration=configuration,
         facts=site.facts,
+        capacity=site.capacity,
         version=version,
         slot_at=label,
         reference_at=site.slot,
@@ -120,10 +122,6 @@ def _diagnostics(site: WeatherSite, prepared: Prepared, day: date) -> dict[str, 
     }
 
 
-def _capacity_at(facts: tuple[DatedFacts, ...], day: date) -> DatedFacts:
-    return next(value for value in reversed(facts) if value.first_day <= day)
-
-
 def _version_rows(
     site: WeatherSite,
     configuration: PlantConfiguration,
@@ -140,6 +138,7 @@ def _version_rows(
     ):
         raise ValueError("The method returned a different version or target days")
     rows = []
+    capacity = capacity_rows(site.capacity)
     for day in output.days:
         if day.stages_error is not None:
             log_failure(
@@ -153,7 +152,7 @@ def _version_rows(
             figures(
                 day,
                 site.plant,
-                _capacity_at(site.plant.facts_by_date, day.day),
+                covering(capacity, day.day),
                 configuration,
                 version,
                 site.slot,

@@ -6,6 +6,7 @@ import { api } from "@/lib/api/client";
 import { UnconfirmedError } from "@/lib/api/errors";
 import { cadence, useApiQuery } from "@/lib/api/query";
 import { productionExport } from "@/lib/exports";
+import { qualityOf } from "@/lib/production";
 import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { useLeaveGuard } from "@/lib/leave-guard";
@@ -19,7 +20,7 @@ import {
 } from "@/ui/form";
 import { Notice, ReadFailed } from "@/ui/ui";
 import { useCodeLabel, useLabel, useReceipt } from "@/ui/vocabulary";
-import { useCanManageWorkspace } from "@/ui/workspace-access";
+import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { ProductionDayNav } from "./history/day-nav";
 import { IntervalEditor } from "./history/interval-editor";
 import {
@@ -80,7 +81,7 @@ export function ProductionHistory({
     const receipt = useReceipt();
     const reason = useCodeLabel("ProductionHistory.reasons");
     const label = useLabel();
-    const canManage = useCanManageWorkspace();
+    const { manage: canManage, propose } = useWorkspaceCapabilities();
     const proposals = useTranslations("ChangeRequests");
     const plant = useExportPlant();
     const [reconciled, setReconciled] = useState<{
@@ -97,7 +98,9 @@ export function ProductionHistory({
         ? "none"
         : canManage
           ? "direct"
-          : "propose";
+          : propose
+            ? "propose"
+            : "none";
     const [screen, setScreen] = useState(() => initialScreen(date, access));
     // Each message replaces the spoken node, so a message said again is announced again.
     const [message, setSaid] = useState({ text: "", count: 0 });
@@ -203,7 +206,10 @@ export function ProductionHistory({
             ? t("remove_correction")
             : t("save_value", {
                   energy: format.recorded(write.change.energy ?? 0),
-                  quality: label("ObservationQuality", write.change.quality),
+                  quality: label(
+                      "ObservationQuality",
+                      qualityOf(write.change.quality),
+                  ),
               });
     const orphanRepeats = repeatsOrphan(screen);
     const datedInterval = (key: string) => {
@@ -495,7 +501,7 @@ export function ProductionHistory({
                             </span>
                         )}
                     </div>
-                    {!canManage &&
+                    {propose &&
                         rows.length > 0 &&
                         !rows.some((row) => row.can_propose) && (
                             <Notice>

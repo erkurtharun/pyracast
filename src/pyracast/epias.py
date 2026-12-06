@@ -4,6 +4,7 @@ import time
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from enum import StrEnum
 from threading import Lock
 from typing import Literal, NoReturn
 from zoneinfo import ZoneInfo
@@ -24,8 +25,19 @@ MAX_SCHEDULE_ORGANIZATIONS = 10_000
 TIMEZONE = ZoneInfo("Europe/Istanbul")
 FIRST_KGUP_ENDPOINT = "dpp-first-version"
 SourceKind = Literal["realtime_generation", "settlement_injection"]
+Transport = Literal["timeout", "network", "too_large", "slow_body"]
 CREDENTIALS_MISSING = "epias_credentials_missing"
 CREDENTIALS_REJECTED = "epias_credentials_rejected"
+
+
+class EpiasCall(StrEnum):
+    SIGN_IN = "sign_in"
+    PLANT_LIST = "plant_list"
+    UNITS_BY_PLANT = "units_by_plant"
+    UNITS_BY_ORG = "units_by_org"
+    ORGANIZATION_LIST = "organization_list"
+    UNIT_CHECK = "unit_check"
+    PLAN = "plan"
 
 
 class EpiasError(Exception):
@@ -36,19 +48,22 @@ class EpiasError(Exception):
         retry_after_seconds: int | None = None,
         retryable: bool = True,
         http_status: int | None = None,
+        call: EpiasCall | None = None,
+        transport: Transport | None = None,
     ) -> None:
         super().__init__(code)
         self.retry_after_seconds = retry_after_seconds
         self.retryable = retryable
         self.http_status = http_status
+        self.call = call
+        self.transport = transport
 
 
 class EpiasCredentialsError(EpiasError):
-    """Missing or rejected credentials: no data request was sent, and none can succeed until
-    the process restarts with other credentials."""
-
-    def __init__(self, code: str) -> None:
-        super().__init__(code, retryable=False)
+    def __init__(
+        self, code: str, *, call: EpiasCall | None = None, http_status: int | None = None
+    ) -> None:
+        super().__init__(code, retryable=False, call=call, http_status=http_status)
 
 
 @dataclass(frozen=True)
@@ -308,6 +323,7 @@ class EpiasClient:
         method: str,
         url: str,
         *,
+        call: EpiasCall | None,
         headers: dict[str, str],
         body: dict[str, object] | None = None,
         form: dict[str, str] | None = None,
@@ -326,27 +342,36 @@ class EpiasClient:
                 auth=None,
             ) as response:
                 if response.status_code != expected_status:
-                    self._refuse(url, response)
+                    self._refuse(url, response, call)
                 return read_bounded(response, started, limit=MAX_RESPONSE_BYTES)
         except UnboundedResponseError as error:
             raise EpiasError(
                 "epias_response_too_large" if error.too_large else "epias_request_failed",
                 retryable=not error.too_large,
+                call=call,
+                transport="too_large" if error.too_large else "slow_body",
             ) from None
-        except httpx.HTTPError:
-            raise EpiasError("epias_request_failed") from None
+        except httpx.HTTPError as error:
+            raise EpiasError(
+                "epias_request_failed",
+                call=call,
+                transport="timeout" if isinstance(error, httpx.TimeoutException) else "network",
+            ) from None
 
-    def _refuse(self, url: str, response: httpx.Response) -> NoReturn:
+    def _refuse(self, url: str, response: httpx.Response, call: EpiasCall | None) -> NoReturn:
         if response.status_code in (401, 403):
             self._ticket = ""
             if url == AUTH_URL:
                 self._rejected = True
-                raise EpiasCredentialsError(CREDENTIALS_REJECTED)
+                raise EpiasCredentialsError(
+                    CREDENTIALS_REJECTED, call=call, http_status=response.status_code
+                )
         raise EpiasError(
             "epias_request_failed",
             retryable=provider_retry.retryable_status(response.status_code)
             or response.status_code == 401,
             http_status=response.status_code,
+            call=call,
             retry_after_seconds=(
                 provider_retry.retry_after_seconds(response.headers.get("Retry-After"))
                 if response.status_code in (429, 503)
@@ -363,6 +388,7 @@ class EpiasClient:
             answer = self._request(
                 "POST",
                 AUTH_URL,
+                call=EpiasCall.SIGN_IN,
                 headers={"Accept": "text/plain"},
                 form={"username": self._username, "password": self._password},
                 expected_status=201,
@@ -380,6 +406,7 @@ class EpiasClient:
         body: dict[str, object] | None = None,
         deadline: float | None = None,
         *,
+        call: EpiasCall | None = None,
         pms: bool = False,
     ) -> dict[str, object]:
         """``deadline`` is a ``time.monotonic()`` value after which no request is sent."""
@@ -389,6 +416,7 @@ class EpiasClient:
         answer = self._request(
             "GET" if body is None else "POST",
             f"{PMS_URL if pms else BASE_URL}/{endpoint}",
+            call=call,
             headers={"TGT": ticket, "Accept": "application/json"},
             body=body,
         )
@@ -408,6 +436,7 @@ class EpiasClient:
             "uevcb-list",
             {"organizationId": _schedule_id(organization_id), "startDate": start.isoformat()},
             deadline,
+            call=EpiasCall.UNITS_BY_ORG,
         )
         units: dict[int, EpiasScheduleUnit] = {}
         for item in _catalog_rows(payload):
@@ -421,7 +450,11 @@ class EpiasClient:
         self, plant_eic: str, target_date: date, *, deadline: float | None = None
     ) -> int:
         payload = self._data(
-            "power-plant-list-by-organization-id", _day_query(target_date), deadline, pms=True
+            "power-plant-list-by-organization-id",
+            _day_query(target_date),
+            deadline,
+            call=EpiasCall.PLANT_LIST,
+            pms=True,
         )
         rows = (_object(item) for item in _catalog_rows(payload))
         matches = [row for row in rows if row.get("eic") == plant_eic]
@@ -439,6 +472,7 @@ class EpiasClient:
             "uevcb-list-by-power-plant-id",
             {"powerPlantId": _schedule_id(pms_plant_id), "startDate": start.isoformat()},
             deadline,
+            call=EpiasCall.UNITS_BY_PLANT,
             pms=True,
         )
         return tuple(_catalog_unit(_object(item)) for item in _catalog_rows(payload))
@@ -446,7 +480,9 @@ class EpiasClient:
     def schedule_organizations(
         self, target_date: date, *, deadline: float | None = None
     ) -> tuple[int, ...]:
-        payload = self._data("organization-list", _day_query(target_date), deadline)
+        payload = self._data(
+            "organization-list", _day_query(target_date), deadline, call=EpiasCall.ORGANIZATION_LIST
+        )
         entries = _catalog_rows(payload)
         if len(entries) > MAX_SCHEDULE_ORGANIZATIONS:
             raise EpiasError("epias_schedule_discovery_budget_exceeded", retryable=False)
@@ -470,6 +506,7 @@ class EpiasClient:
             "uevcb-list-bulk",
             {"organizationIds": list(organization_ids), "startDate": start.isoformat()},
             deadline,
+            call=EpiasCall.UNIT_CHECK,
         )
         result = []
         for item in _catalog_rows(payload):
@@ -503,7 +540,7 @@ class EpiasClient:
         total: int | None = None
         while True:
             body["page"] = {"number": number, "size": self._page_size}
-            payload = self._data(FIRST_KGUP_ENDPOINT, body, deadline)
+            payload = self._data(FIRST_KGUP_ENDPOINT, body, deadline, call=EpiasCall.PLAN)
             items = payload.get("items")
             if number == 1 and payload.get("page") is None and items == []:
                 break

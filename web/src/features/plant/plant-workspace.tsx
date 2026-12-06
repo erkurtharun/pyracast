@@ -9,6 +9,7 @@ import { useFormat } from "@/lib/format/use-format";
 import { useNavigate } from "@/lib/leave-guard";
 import { sectionUnavailable } from "@/lib/on-demand";
 import {
+    plantSections,
     plantView,
     routes,
     type PlantAddress,
@@ -21,7 +22,7 @@ import { ViewNav } from "@/ui/action";
 import { ExportPlant } from "@/ui/export-plant";
 import { usePageTitle } from "@/ui/page-title";
 import { StatusTag } from "@/ui/vocabulary";
-import { useCanManageWorkspace } from "@/ui/workspace-access";
+import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { ReviewNotice } from "./review-notice";
 import { ShownDays } from "./shown-days";
 import { ForecastSection } from "./workspace/forecast-section";
@@ -83,7 +84,7 @@ export function PlantWorkspace({
 }) {
     const t = useTranslations("PlantWorkspace");
     const format = useFormat();
-    const canManage = useCanManageWorkspace();
+    const { propose } = useWorkspaceCapabilities();
     const { tenant } = useWorkspace();
     const navigate = useNavigate();
     const refresh = useRefresh();
@@ -124,7 +125,7 @@ export function PlantWorkspace({
             <button className="back-button" onClick={() => navigate(portfolio)}>
                 {t("allPlants")}
             </button>
-            {!canManage && (tab === "production" || tab === "outages") && (
+            {propose && (tab === "production" || tab === "outages") && (
                 <OwnPendingRequests
                     tenantId={scope.tenant_id}
                     plantId={plant.id}
@@ -148,12 +149,7 @@ export function PlantWorkspace({
                 tabs
                 label={t("plantSections")}
                 busy={navigation.navigating}
-                views={[
-                    ["forecast", t("forecast")],
-                    ["production", t("production")],
-                    ["outages", t("outages")],
-                    ["settings", t("settings")],
-                ]}
+                views={plantSections.map((section) => [section, t(section)])}
                 current={tab}
                 onSelect={navigation.selectTab}
             />
@@ -175,6 +171,7 @@ export function PlantWorkspace({
                     ) : tab === "outages" ? (
                         <Outages
                             configuration={configuration}
+                            capacity={currentPlant.capacity}
                             scope={scope}
                             timezone={timezone}
                             onChanged={changed}
@@ -188,7 +185,11 @@ export function PlantWorkspace({
                             view={plantView("settings", address)}
                             leaving={navigation.leaving("settings")}
                             show={navigation.show}
-                            onSaved={setSavedPlant}
+                            onSaved={(saved) =>
+                                setSavedPlant((previous) =>
+                                    latestPlant(saved, previous),
+                                )
+                            }
                             onChanged={changed}
                             onDeleted={async () => {
                                 await changed();

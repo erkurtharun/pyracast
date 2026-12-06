@@ -5,14 +5,12 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
-from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.test import Client
 from rest_framework.pagination import PageNumberPagination
 
-from pyracast.accounts.authorization import tenant_membership
-from pyracast.accounts.models import Membership
+from pyracast.accounts.authorization import Reader, WorkspaceAccess, confirm_access
 from pyracast.accounts.operations import reassign_workspace_admin
 from pyracast.change_requests import operations, queries
 from pyracast.change_requests.models import ChangeRequest, IncidentChange, ProductionChangeItem
@@ -26,6 +24,8 @@ from pyracast.errors import ConflictError
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
+from pyracast.method_forecasts.capacity_save import save_capacity
+from pyracast.plants.capacity import Add, Correct, Row, capacity_rows
 from pyracast.plants.measurements import select_measurements, selection_fingerprint
 from pyracast.plants.models import ProductionObservation
 from pyracast.plants.operations import revise_plant
@@ -43,7 +43,8 @@ from tests.support.change_request_boundaries import (
     make_request_case,
     production_request,
 )
-from tests.support.domain import NOW
+from tests.support.domain import NOW, declared_start, member_access
+from tests.support.method_issues import capacity_of
 from tests.support.production_changes import provider
 from tests.support.provisional_measurements import DAY, acquisition
 
@@ -51,9 +52,9 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def approve(case: RequestCase, request: ChangeRequest) -> ChangeRequest:
-    fingerprint = request_detail(case.system.member, case.system.tenant.pk, request.pk)[
-        "review_fingerprint"
-    ]
+    fingerprint = request_detail(
+        member_access(case.system.member, case.system.tenant.pk), case.system.tenant.pk, request.pk
+    )["review_fingerprint"]
     return approve_request(
         case.system.member, case.system.tenant.pk, request.pk, review_fingerprint=fingerprint
     )
@@ -83,10 +84,14 @@ def test_provider_review_tracks_semantic_values_and_freezes_approval(
     source = configuration, provider(case.system, case.plant)
     acquisition(source)
     request = provider_request(case)
-    before = request_detail(case.system.member, case.system.tenant.pk, request.pk)
+    before = request_detail(
+        member_access(case.system.member, case.system.tenant.pk), case.system.tenant.pk, request.pk
+    )
     assert before["production_items"][0]["current"]["energy_mwh"] == 26
     acquisition(source, minute=1)
-    identical = request_detail(case.system.member, case.system.tenant.pk, request.pk)
+    identical = request_detail(
+        member_access(case.system.member, case.system.tenant.pk), case.system.tenant.pk, request.pk
+    )
     assert identical["review_fingerprint"] == before["review_fingerprint"]
     acquisition(source, minute=2, values=["30"] * 24)
     with pytest.raises(ConflictError, match="changed after you opened it"):
@@ -98,12 +103,18 @@ def test_provider_review_tracks_semantic_values_and_freezes_approval(
         )
     assert not ProductionObservation.objects.filter(plant=case.plant).exists()
     approve(case, request)
-    frozen = request_detail(case.system.member, case.system.tenant.pk, request.pk)
+    frozen = request_detail(
+        member_access(case.system.member, case.system.tenant.pk), case.system.tenant.pk, request.pk
+    )
     assert frozen["production_items"][0]["current"]["energy_mwh"] == 30
     assert frozen["production_items"][0]["proposed"]["energy_mwh"] == 3
     acquisition(source, minute=3, values=["40"] * 24)
     assert (
-        request_detail(case.system.member, case.system.tenant.pk, request.pk)["production_items"]
+        request_detail(
+            member_access(case.system.member, case.system.tenant.pk),
+            case.system.tenant.pk,
+            request.pk,
+        )["production_items"]
         == frozen["production_items"]
     )
 
@@ -119,7 +130,9 @@ def test_revert_proposal_restores_approval_time_automatic_value(
     first = approve(case, provider_request(case))
     observation = first.production_items.get().applied_observation_id
     revert = provider_request(case, action="revert", expected=observation)
-    detail = request_detail(case.proposer, case.system.tenant.pk, revert.pk)
+    detail = request_detail(
+        member_access(case.proposer, case.system.tenant.pk), case.system.tenant.pk, revert.pk
+    )
     assert detail["production_items"][0]["energy_mwh"] is None
     assert detail["production_items"][0]["proposed"]["energy_mwh"] == 26
     acquisition(source, minute=1, values=["31"] * 24)
@@ -146,7 +159,9 @@ def test_half_hour_review_preserves_native_provider_evidence_and_coverage_warnin
         reason="Half-hour meter",
         idempotency_key=uuid4(),
     )
-    detail = request_detail(case.system.member, case.system.tenant.pk, request.pk)
+    detail = request_detail(
+        member_access(case.system.member, case.system.tenant.pk), case.system.tenant.pk, request.pk
+    )
     item = detail["production_items"][0]
     assert item["automatic"] is None
     assert item["provider_intervals"] == [
@@ -184,9 +199,11 @@ def test_half_hour_review_preserves_native_provider_evidence_and_coverage_warnin
         idempotency_key=uuid4(),
     )
     assert (
-        request_detail(case.system.member, case.system.tenant.pk, revert.pk)["production_items"][0][
-            "warnings"
-        ]
+        request_detail(
+            member_access(case.system.member, case.system.tenant.pk),
+            case.system.tenant.pk,
+            revert.pk,
+        )["production_items"][0]["warnings"]
         == []
     )
     approve(case, revert)
@@ -246,7 +263,9 @@ def test_unrelated_production_change_does_not_change_review_fingerprint(
 ) -> None:
     case = make_request_case(monkeypatch)
     request = production_request(case)
-    before = request_detail(case.system.member, case.system.tenant.pk, request.pk)
+    before = request_detail(
+        member_access(case.system.member, case.system.tenant.pk), case.system.tenant.pk, request.pk
+    )
     assert case.plant.current_configuration_id is not None
     change_production(
         *case.scope(case.system.member),
@@ -257,7 +276,11 @@ def test_unrelated_production_change_does_not_change_review_fingerprint(
         ],
     )
     assert (
-        request_detail(case.system.member, case.system.tenant.pk, request.pk)["review_fingerprint"]
+        request_detail(
+            member_access(case.system.member, case.system.tenant.pk),
+            case.system.tenant.pk,
+            request.pk,
+        )["review_fingerprint"]
         == before["review_fingerprint"]
     )
 
@@ -299,6 +322,42 @@ def test_incident_create_update_resolve_cancel_use_canonical_revisions(
     assert IncidentRevision.objects.count() == 4
 
 
+@pytest.mark.parametrize("correct_start_day", [True, False])
+def test_incident_review_checks_the_capacity_in_force_on_the_start_day(
+    monkeypatch: pytest.MonkeyPatch, correct_start_day: bool
+) -> None:
+    case = make_request_case(monkeypatch)
+    request = submit_incident(
+        *case.scope(case.proposer),
+        action="create",
+        idempotency_key=uuid4(),
+        values=incident_values() | {"available_dc_mw": 60},
+    )
+    reviewer = case.system.member
+    tenant_id = case.system.tenant.pk
+    opened = request_detail(member_access(reviewer, tenant_id), tenant_id, request.pk)
+    capacity = capacity_of(case.plant)
+    original = capacity_rows(capacity)[0]
+    operation = (
+        Correct(Row(original.entry, original.first_day, original.export_limit_mw, 131))
+        if correct_start_day
+        else Add(Row(0, NOW.date() + timedelta(days=7), original.export_limit_mw, 132))
+    )
+    save_capacity(*case.scope(reviewer), capacity.revision, operation)
+    if correct_start_day:
+        with pytest.raises(ConflictError, match="changed after you opened it"):
+            approve_request(
+                reviewer, tenant_id, request.pk, review_fingerprint=opened["review_fingerprint"]
+            )
+        assert not PlantIncident.objects.filter(plant=case.plant).exists()
+    else:
+        approve_request(
+            reviewer, tenant_id, request.pk, review_fingerprint=opened["review_fingerprint"]
+        )
+        applied = PlantIncident.objects.get(plant=case.plant)
+        assert (applied.available_dc_mw, applied.declared_dc_mw) == (60, original.dc_capacity_mw)
+
+
 def test_incident_overlap_and_configuration_change_are_derived_conflicts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -316,13 +375,27 @@ def test_incident_overlap_and_configuration_change_are_derived_conflicts(
     request.refresh_from_db()
     assert request.status == "pending"
     assert (
-        request_detail(case.system.member, case.system.tenant.pk, request.pk)["conflict"]
+        request_detail(
+            member_access(case.system.member, case.system.tenant.pk),
+            case.system.tenant.pk,
+            request.pk,
+        )["conflict"]
         is not None
     )
-    revise_plant(*case.scope(case.system.member), PlantParameters(name="Plant", dc_capacity_mw=150))
+    revise_plant(
+        *case.scope(case.system.member),
+        PlantParameters(
+            production_start=declared_start(case.plant),
+            mounting_type="fixed",
+            name="Plant",
+            inverter_capacity_mw=150,
+        ),
+    )
     with pytest.raises(ConflictError, match="changed after this change request was sent"):
         approve(case, request)
-    detail = request_detail(case.system.member, case.system.tenant.pk, request.pk)
+    detail = request_detail(
+        member_access(case.system.member, case.system.tenant.pk), case.system.tenant.pk, request.pk
+    )
     assert detail["can_review"]
     operations.reject_request(
         case.system.member, case.system.tenant.pk, request.pk, reason="Configuration changed"
@@ -355,7 +428,8 @@ def test_member_capabilities_preserve_direct_write_restrictions(
 ) -> None:
     case = make_request_case(monkeypatch)
     day = NOW.date() - timedelta(days=1)
-    result = production_history(case.plant, actor=case.proposer, start_date=day, end_date=day)
+    reader = Reader.for_member(member_access(case.proposer, case.system.tenant.pk).membership)
+    result = production_history(case.plant, reader=reader, start_date=day, end_date=day)
     assert all(not row["can_edit"] for row in result["intervals"])
     assert all(row["can_propose"] for row in result["intervals"])
     assert all(not row["can_propose_revert"] for row in result["intervals"])
@@ -369,7 +443,7 @@ def test_member_capabilities_preserve_direct_write_restrictions(
         unit="MWh",
         changes=[ProductionChange(slot, slot + timedelta(hours=1), None, "set", 1)],
     )
-    result = production_history(case.plant, actor=case.proposer, start_date=day, end_date=day)
+    result = production_history(case.plant, reader=reader, start_date=day, end_date=day)
     recorded = next(row for row in result["intervals"] if row["starts_at"] == slot)
     assert recorded["can_propose"]
     assert recorded["can_propose_revert"]
@@ -392,7 +466,7 @@ def test_trash_restore_and_purge_preserve_then_remove_request_children(
     trash_region(*location)
     with pytest.raises(ChangeRequest.DoesNotExist):
         request_detail(
-            case.proposer,
+            member_access(case.proposer, case.system.tenant.pk),
             case.system.tenant.pk,
             ChangeRequest.objects.order_by("pk").get(kind="production").pk,
         )
@@ -467,13 +541,13 @@ def test_detail_rechecks_ownership_when_final_membership_read_sees_admin_transfe
     client = Client()
     client.force_login(case.system.member)
 
-    def transferred_membership(actor: User, tenant_id: int, **options: Any) -> Membership:
+    def confirm_after_transfer(access: WorkspaceAccess, tenant_id: int) -> Reader:
         reassign_workspace_admin(
             case.system.admin, tenant_id, case.proposer.pk, expected_admin_id=case.system.member.pk
         )
-        return tenant_membership(actor, tenant_id, **options)
+        return confirm_access(access, tenant_id)
 
-    monkeypatch.setattr(queries, "tenant_membership", transferred_membership)
+    monkeypatch.setattr(queries, "confirm_access", confirm_after_transfer)
     response = client.get(f"/api/tenants/{case.system.tenant.pk}/change-requests/{request.pk}/")
     assert response.status_code == 404
     assert response.json() == {"code": "not_found", "message": "The requested item was not found."}

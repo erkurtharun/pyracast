@@ -59,6 +59,8 @@ sequenceDiagram
 
 ## Authorization
 
+A [support visit](support-visit.md) reads workspace members, their roles and pending invitations. Invitation and removal controls require administrator membership.
+
 - Authentication and CSRF: `SessionAuthentication` plus `RoutePolicy` (`REST_FRAMEWORK` in `settings.py`); CSRF is enforced on an authenticated `POST` and `DELETE`, and the SPA sends `X-CSRFToken` from the session payload.
 - Route: every invitation route is `ADMIN` in `ROUTE_POLICIES` (`pyracast.api.permissions`): an active administrator membership of `tenant_id`, without a lock.
 - Operation: `authorize_workspace_admin` locks the tenant row and re-reads the membership; with `platform=True` a platform administrator replaces the membership check. An `admin` invitation needs platform authority (403 `platform_admin_required` otherwise) and a workspace without administrator (409 `workspace_admin_changed`); the API only ever invites viewers.
@@ -74,6 +76,7 @@ sequenceDiagram
 | Viewer, any method | 403 `workspace_admin_required` |
 | Unknown JSON field such as `role`, an address that is not plain (`InvitationInput.validate_email`, `accounts.addresses.plain_address`) | 400 `invalid_request` with "Something went wrong. Try again." or the field error "Enter a valid email address."; nothing is created. `invite_workspace_member` refuses it too, on the stripped, lower-cased value it stores, so the console's invitation and workspace-creation forms show it as a form error |
 | Email already a member (case-insensitive, inactive users included) | 400 `invitation_member_exists` |
+| Invite member or New workspace in the console uses the signed-in operator's account email or a verified address (case-insensitive) | 400 with "Enter the email of the person you are inviting." on the email field. Other inputs stay on the form |
 | A budget is used up (see Rules) | 429 `invitation_rate_limited`, `Retry-After` equal to the wait of the largest violated budget |
 | Row lock not acquired within 5 s; same-session request still running after 5 s | 503 `busy` / 429 `session_busy`, both `Retry-After: 1` |
 | Cancel or resend with an unknown id, another tenant's id or an accepted invitation; resend of a closed one | 400 `invitation_unavailable`; for an invitation accepted meanwhile "This invitation was already accepted. Reload the list." |
@@ -86,6 +89,7 @@ sequenceDiagram
 - Budgets (`InvitationBudget` in `invitations.py`): 20 an hour per workspace; one a minute per workspace and address (not counting an invitation whose delivery `failed` or was `uncertain`); 50 a day per sender; 3 a day per address; one workspace per address a day. Cancelled, superseded and accepted rows count.
 - One open invitation per address: a new invitation sets `revoked_at` and `revoked_reason` `superseded` on every open invitation of that address in the workspace, expired ones included; an administrator invitation also closes every open administrator invitation. `WorkspaceInvitation.state_at` derives the state; `expires_at` is the natural deadline and never moves. Cancel stores reason `cancelled`; member removal and administrator reassignment close with `member_removed` and `administrator_changed`.
 - Resend takes an open invitation of this workspace (pending or expired) and issues a new one with the same address and role under the same budgets; the old one becomes superseded.
+- Invitation creation and resend use the same state, budgets, audit and mail for platform and customer addresses. The console address check uses only the signed-in operator's own account and verified addresses. Platform accounts are refused when they [accept](invitation-acceptance.md).
 - No token exists until the mailer sends: it mints one, stores only its digest and renders the link into the message. An invitation closed before the send is skipped (`invitation_unavailable`) and stays `pending`; a send that fails before transmission is retried with a new token.
 - Mail language is the language chosen in the console form, else the administrator's saved language, else the request language, never the invitee's. The requests of this flow delete no rows. The retention phase deletes an invitation, after its mail, 90 days after it closed (accepted, revoked or past `expires_at`; `accounts.retention.purge_closed_invitations`), and account erasure deletes the invitations addressed to an address of the erased account or accepted by it (flow `account-erasure`).
 
@@ -93,5 +97,6 @@ sequenceDiagram
 
 - `tests/test_invitation_lifecycle.py` (state, cancel, supersede, send again), `tests/test_invitation_limits.py` (each budget, wait values), `tests/test_workspace_http_failures.py` (every failure above), `tests/test_outbound_mail.py` (answer before send, token only in the message, retries).
 - `tests/test_plain_addresses.py` (the API and the console refuse an address that is not plain and create nothing; the stored address is lower-cased).
+- `tests/test_platform_account_doors.py` (uniform creation and resend, field error for the operator's own address).
 - `web/tests/workspace-roles.spec.ts` (invite, send again, cancel against a mocked API).
 - Gaps: no real-backend Playwright run; no Playwright test shows the recipient-limit warning (mocks return 0).

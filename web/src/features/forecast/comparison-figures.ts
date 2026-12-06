@@ -6,6 +6,13 @@ export type ComparisonDayData = Performance["days"][number];
 export type Closer =
     { kind: "equal" } | { kind: "forecast" | "plan"; margin: number };
 
+const exactHundredthsLimit = 1e13;
+
+export function closer(forecast: number, plan: number): Closer;
+export function closer(
+    forecast: number | null,
+    plan: number | null,
+): Closer | null;
 export function closer(
     forecast: number | null,
     plan: number | null,
@@ -19,12 +26,61 @@ export function closer(
     };
 }
 
-export function hundredths(value: number) {
+function hundredths(value: number) {
     return Math.round(value * 100);
 }
 
+export function hourlyErrorShare(
+    margin: number,
+    forecast: number,
+    plan: number,
+) {
+    const larger = Math.max(forecast, plan);
+    if (larger >= exactHundredthsLimit)
+        return Math.round((margin / larger) * 100);
+    const denominator = BigInt(hundredths(larger));
+    return Number(
+        (BigInt(hundredths(margin)) * 100n + denominator / 2n) / denominator,
+    );
+}
+
+export function rangeTotals(data: Performance) {
+    const plan = data.plan_comparison;
+    if (
+        !plan ||
+        plan.compared_hour_days < 2 ||
+        plan.forecast_hourly_mae_mwh == null ||
+        plan.plan_hourly_mae_mwh == null ||
+        plan.forecast_hourly_error_sum_mwh == null ||
+        plan.plan_hourly_error_sum_mwh == null
+    )
+        return null;
+    return {
+        forecast: {
+            average: plan.forecast_hourly_mae_mwh,
+            total: plan.forecast_hourly_error_sum_mwh,
+        },
+        plan: {
+            average: plan.plan_hourly_mae_mwh,
+            total: plan.plan_hourly_error_sum_mwh,
+        },
+        hours: plan.matched_hours,
+        days: plan.compared_hour_days,
+        requested: data.days.length,
+    };
+}
+
+export function rangeCoverage(hours: number, days: number, requested: number) {
+    return {
+        hours,
+        days,
+        requested,
+        coverage: days < requested ? "partial" : "all",
+    };
+}
+
 function difference(value: number, actual: number) {
-    if (Math.max(Math.abs(value), Math.abs(actual)) >= 1e13)
+    if (Math.max(Math.abs(value), Math.abs(actual)) >= exactHundredthsLimit)
         return value - actual;
     return (hundredths(value) - hundredths(actual)) / 100;
 }

@@ -19,6 +19,7 @@ export function AcceptInvitation({
     const t = useTranslations("WorkspaceMembers");
     usePageTitle(t("joinWorkspace"));
     const { session } = useSessionState();
+    const platform = session?.user?.is_platform_account;
     const [accepting, setAccepting] = useState(false);
     const claimed = useRef(false);
     const claim = () => {
@@ -51,8 +52,13 @@ export function AcceptInvitation({
             <section className="auth-card">
                 <h1>{t("joinWorkspace")}</h1>
                 <InvitationDetails state={preview} />
+                {platform && preview.status === "ready" && (
+                    <p className="notice error" role="status">
+                        {t("platformAccountCannotJoin")}
+                    </p>
+                )}
                 <p>{t("signedInAs", { email: session?.user?.email ?? "" })}</p>
-                {preview.status !== "unavailable" && (
+                {!platform && preview.status !== "unavailable" && (
                     <AsyncButton
                         permitted
                         errorTitle={t("acceptFailed")}
@@ -76,7 +82,9 @@ export function AcceptInvitation({
                     className="text-button"
                     onClick={() => {
                         clearWorkspaceInvitation();
-                        window.location.replace(routes.workspaces());
+                        window.location.replace(
+                            platform ? "/admin/" : routes.workspaces(),
+                        );
                     }}
                 >
                     {t("dismiss")}

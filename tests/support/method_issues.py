@@ -6,10 +6,19 @@ from typing import TYPE_CHECKING
 import httpx
 import pytest
 from django.conf import LazySettings
+from django.contrib.auth.models import User
 from django.utils import timezone
 
 from pyracast.irradiance import local_day_bounds
-from pyracast.plants.models import MountingType, Plant, PlantConfiguration
+from pyracast.plants.capacity import Row, capacity_rows, latest_capacity, record_capacity
+from pyracast.plants.models import (
+    CapacityOrigin,
+    MountingType,
+    Plant,
+    PlantCapacity,
+    PlantConfiguration,
+)
+from pyracast.regions.models import Region
 from tests.support.domain import System, provider_key
 from tests.support.hosted_weather import recorded_history, refuse_socket
 from tests.support.plant_operations import make_plant
@@ -32,10 +41,48 @@ SLOT = datetime(2026, 11, 28, 6, 50, tzinfo=UTC)
 LIVE_SLOT = SLOT.replace(hour=5, minute=40)
 HISTORY_FROM = date(2025, 11, 1)
 VERSION = "open-blend-v2"
-FACTS = [
-    {"first_day": "2025-11-01", "dc_mw": 92.0, "export_limit_mw": 70.0},
-    {"first_day": "2026-11-30", "dc_mw": 100.0, "export_limit_mw": 76.0},
-]
+FACTS = (
+    Row(1, HISTORY_FROM, 70, 92),
+    Row(2, date(2026, 11, 30), 76, 100),
+)
+
+
+def capacity_of(plant: Plant) -> PlantCapacity:
+    capacity = latest_capacity(plant.pk)
+    assert capacity is not None
+    return capacity
+
+
+def capacity_at(plant: Plant, moment: datetime) -> PlantCapacity:
+    capacity = latest_capacity(plant.pk, as_of=moment)
+    assert capacity is not None
+    return capacity
+
+
+def rows_at(plant_id: int, moment: datetime) -> tuple[Row, ...]:
+    """The rows a reader selects for a forecast collected at `moment`."""
+    capacity = latest_capacity(plant_id, as_of=moment)
+    assert capacity is not None
+    return capacity_rows(capacity)
+
+
+def enrol_capacity(
+    plant: Plant, actor: User, at: datetime, rows: tuple[Row, ...] = FACTS
+) -> PlantCapacity:
+    revision = latest_capacity(plant.pk)
+    return record_capacity(
+        plant,
+        rows,
+        actor=actor,
+        origin=CapacityOrigin.SYSTEM,
+        recorded_at=at,
+        revision=1 if revision is None else revision.revision + 1,
+    )
+
+
+def region_point(plant: Plant) -> tuple[float, float]:
+    """The plant's location as stored now; a cached region may predate a move."""
+    return Region.objects.values_list("latitude", "longitude").get(pk=plant.region_id)
 
 
 def neutral_plant(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
@@ -61,17 +108,21 @@ def enroll(
     monkeypatch: pytest.MonkeyPatch,
     *,
     at: datetime = SLOT - timedelta(days=4),
+    rows: tuple[Row, ...] = FACTS,
 ) -> PlantMethodFacts:
     from pyracast.plants.models import PlantMethodFacts
 
+    latitude, longitude = region_point(plant)
     with monkeypatch.context() as clock:
         clock.setattr(timezone, "now", lambda: at)
+        enrol_capacity(plant, system.admin, at, rows)
         return PlantMethodFacts.objects.create(
+            latitude=latitude,
+            longitude=longitude,
             plant=plant,
             revision=1,
             altitude_m=1000,
             history_from=HISTORY_FROM,
-            facts=FACTS,
             recorded_at=at,
             actor=system.admin,
             reason="Use the dated capacity declaration",

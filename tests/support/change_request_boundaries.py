@@ -16,7 +16,7 @@ from pyracast.change_requests.operations import (
 from pyracast.change_requests.queries import request_detail
 from pyracast.plants.models import Plant
 from pyracast.plants.production_changes import ProductionChange
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, System, member_access
 from tests.support.plant_operations import make_plant
 
 
@@ -80,7 +80,11 @@ def incident_request(case: RequestCase) -> ChangeRequest:
 def review_fingerprint(case: RequestCase, request: ChangeRequest) -> str:
     return cast(
         str,
-        request_detail(case.system.member, case.system.tenant.pk, request.pk)["review_fingerprint"],
+        request_detail(
+            member_access(case.system.member, case.system.tenant.pk),
+            case.system.tenant.pk,
+            request.pk,
+        )["review_fingerprint"],
     )
 
 

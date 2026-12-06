@@ -161,28 +161,21 @@
       {% empty %}<li>{% translate "No market units verified yet." %}</li>{% endfor %}
     </ul>
   </section>
-  <section class="panel panel--narrow" aria-labelledby="publication-title">
-    <h2 id="publication-title">{% translate "Publication and collection" %}</h2>
-    <p>{% translate "Pyracast checks for tomorrow's first official daily generation plan from 16:00 Türkiye time. Delayed or incomplete publication is retried." %}</p>
+  {% if latest_archive %}
+  <section class="panel panel--narrow" aria-labelledby="latest-plan-title">
+    <h2 id="latest-plan-title">{% translate "Latest saved plan" %}</h2>
     <dl class="facts">
-      <div><dt>{% translate "Tomorrow's plan" %} ({{ schedules.next_date|date:"j M Y" }})</dt>
-        <dd>
-          {% if schedules.next_snapshot %}{% translate "Saved" %}
-          {% elif schedules.next_job.last_error == "partial_data" %}{% translate "Incomplete publication" %}
-          {% elif schedules.next_job.status == "awaiting_publication" %}{% translate "Unpublished" %}
-          {% elif schedules.next_job.status == "failed" %}{% translate "Collection failed" %}
-          {% elif schedules.next_job.last_error %}{{ schedules.next_job.get_last_error_display }}
-          {% elif schedules.next_job %}{% translate "Awaiting collection or publication" %}
-          {% elif schedules.next_mapped %}{% translate "Waiting for the publication window" %}
-          {% else %}{% translate "No verified mapping for this date" %}
-          {% endif %}
-        </dd>
+      <div>
+        <dt>{% translate "Plan date" %}</dt>
+        <dd>{{ latest_archive.target_date|date:"j M Y" }}</dd>
       </div>
-      <div><dt>{% translate "Latest archived plan" %}</dt>
-        <dd>{% if schedules.latest_archive %}{{ schedules.latest_archive.target_date|date:"j M Y" }} · <time datetime="{{ schedules.latest_archive.retrieved_at|date:'c' }}">{{ schedules.latest_archive.retrieved_at|timezone:"Europe/Istanbul"|date:"j M Y, H:i T" }}</time>{% else %}{% translate "None saved yet" %}{% endif %}</dd>
+      <div>
+        <dt>{% translate "Saved at" %}</dt>
+        <dd><time datetime="{{ latest_archive.retrieved_at|date:'c' }}">{{ latest_archive.retrieved_at|timezone:"Europe/Istanbul"|date:"j M Y, H:i T" }}</time></dd>
       </div>
     </dl>
   </section>
+  {% endif %}
   {% if collection.history_available or backfill_form.errors %}
     <section class="panel panel--narrow" aria-labelledby="history-range-title">
       <h2 id="history-range-title">{% translate "Past plans" %}</h2>
@@ -231,7 +224,7 @@
       {% endif %}
     </section>
   {% endif %}
-  {% if schedules.latest_archive or recheck_form.errors or recheck_job %}
+  {% if latest_archive or recheck_form.errors or recheck_job %}
   <section class="panel panel--narrow" aria-labelledby="recheck-title">
     <h2 id="recheck-title" tabindex="-1">{% translate "Verify a saved day again" %}</h2>
     <p>{% translate "Request a fresh market check for one archived day. A verified correction is saved as a new revision." %}</p>

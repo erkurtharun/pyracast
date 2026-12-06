@@ -20,7 +20,7 @@ from django.views.decorators.debug import sensitive_variables
 from pyracast.accounts.account_mail import ACCOUNT_ZONE, mail_time
 from pyracast.accounts.addresses import plain_address
 from pyracast.accounts.audit import SecurityEvent, record_security_event, refusal_throttle
-from pyracast.accounts.authorization import authorize_workspace_admin
+from pyracast.accounts.authorization import authorize_workspace_admin, platform_accounts
 from pyracast.accounts.language import user_language
 from pyracast.accounts.mail_intents import enqueue_mail
 from pyracast.accounts.models import (
@@ -344,6 +344,9 @@ def accept_workspace_invitation(actor: User, token: str) -> Membership:
         return _accepted_before(actor, invitation)
     if (state := invitation.state_at(timezone.now())) != InvitationState.PENDING:
         _refuse_acceptance(actor, invitation, state)
+    if platform_accounts().filter(pk=actor.pk).exists():
+        _record_refused_acceptance(actor, invitation, "platform_account")
+        raise DomainError(ErrorCode.PLATFORM_ACCOUNT_CANNOT_JOIN)
     admin_role = invitation.role == WorkspaceRole.ADMIN
     if admin_role and has_workspace_admin(tenant_id):
         _refuse_acceptance(actor, invitation, "administrator_exists")

@@ -14,6 +14,7 @@ from pyracast.forecasts.history import HISTORY_SELECTION_POLICY
 from pyracast.forecasts.models import SnapshotSourceKind
 from pyracast.plants.automation_state import AutomationCause, set_automation_state
 from pyracast.plants.calibration_runs import current_activation
+from pyracast.plants.capacity import latest_capacity
 from pyracast.plants.events import record_plant_event
 from pyracast.plants.incident_policy import exclusions_changed
 from pyracast.plants.measurements import production_identity_current
@@ -87,6 +88,10 @@ def activation_blocker(
     current = current_activation(plant, configuration)
     if current is not None and current.calibration_id == run.pk:
         return None
+    # An active factor outlives capacity edits and the cutover; only a switch needs the list.
+    capacity = latest_capacity(plant.pk)
+    if capacity is None or capacity.pk != run.capacity_id:
+        return ActivationBlocker.CONFIGURATION_CHANGED
     if exclusions_changed(run, now):
         return ActivationBlocker.OUTAGE_HISTORY_CHANGED
     if (current.pk if current else None) != run.comparison_activation_id:

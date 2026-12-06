@@ -313,6 +313,7 @@ resource "google_monitoring_alert_policy" "security" {
     invitation_limits      = { signal = "invitation_limited", threshold = 10, description = "Invitation budgets refused more than 10 invitations within ten minutes. Inspect the pyracast.security lines for the senders and workspaces involved." }
     proxy_headers          = { signal = "invalid_proxy_headers", threshold = 0, description = "A request reached the API with proxy headers it does not trust. Inspect the gateway configuration and the peer address in the pyracast.security line." }
     admin_factor           = { signal = "admin_mfa_provisioned", threshold = 0, description = "An operator provisioned a platform administrator's second factor. Confirm the change was planned." }
+    support_entries        = { signal = "support_entered", threshold = 0, description = "The platform administrator opened one or more customer workspaces. Confirm they were planned; the console's Support visits lists each visit and its reason." }
   }
   display_name          = "${var.name} security ${each.key}"
   combiner              = "OR"

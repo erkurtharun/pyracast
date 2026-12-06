@@ -65,6 +65,7 @@ const ERROR_CODES: Record<ErrorCode, true> = {
     bad_request: true,
     session_ended: true,
     session_changed: true,
+    support_ended: true,
     not_authenticated: true,
     csrf_failed: true,
     permission_denied: true,
@@ -111,6 +112,7 @@ const ERROR_CODES: Record<ErrorCode, true> = {
     incident_ends_in_future: true,
     incident_capacity_exceeded: true,
     invitation_unavailable: true,
+    platform_account_cannot_join: true,
     invitation_member_exists: true,
     workspace_admin_not_removable: true,
     member_unavailable: true,
@@ -145,6 +147,7 @@ const ERROR_CODES: Record<ErrorCode, true> = {
     calibration_not_activatable: true,
     review_reason_required: true,
     plant_parameters_changed: true,
+    capacity_entry_changed: true,
     plant_edit_blocked: true,
 };
 

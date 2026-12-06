@@ -1,13 +1,17 @@
+from dataclasses import replace
 from datetime import date, timedelta
 from typing import Any, cast
 
 import pytest
-from django.contrib.auth.models import User
 from django.core.exceptions import PermissionDenied, ValidationError
 
+from pyracast.accounts.authorization import Member
+from pyracast.accounts.models import Membership
 from pyracast.forecasts.faults import CalculationOutOfRangeError, DamagedStoredDataError
+from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.plants import forecasting
 from pyracast.plants.activation import activate_calibration
+from pyracast.plants.capacity import Correct, capacity_rows
 from pyracast.plants.forecasting import power_intervals, power_limit
 from pyracast.plants.history import plant_outlook
 from pyracast.plants.models import (
@@ -19,8 +23,9 @@ from pyracast.plants.models import (
 from pyracast.plants.numerics import MODEL_VERSION
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
-from tests.support.domain import NOW
+from tests.support.domain import NOW, declared_start
 from tests.support.invariants import stored_again
+from tests.support.method_issues import capacity_of, rows_at
 from tests.support.plant_operations import make_plant, publish_snapshot, ready_run, snapshot_for
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -55,8 +60,9 @@ def test_native_clipping_zero_missingness_and_immutable_issuance(
 
 def test_absent_configuration_and_source_are_explicit(monkeypatch: pytest.MonkeyPatch) -> None:
     system, plant = make_plant(monkeypatch)
+    access = Member(Membership.objects.get(user=system.member, tenant=system.tenant))
     result = plant_outlook(
-        system.member,
+        access,
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -68,7 +74,7 @@ def test_absent_configuration_and_source_are_explicit(monkeypatch: pytest.Monkey
     assert result["result"] is None
     PlantConfiguration.objects.update(created_at=NOW)
     result = plant_outlook(
-        system.member,
+        access,
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -94,18 +100,19 @@ def test_forecast_input_bounds(monkeypatch: pytest.MonkeyPatch, arguments: dict[
     system, plant = make_plant(monkeypatch)
     values: dict[str, Any] = {"target_date": DAY, "resolution_minutes": 60}
     values.update(arguments)
+    membership = Membership.objects.get(user=system.member, tenant=system.tenant)
     with pytest.raises(ValidationError):
         plant_outlook(
-            system.member,
+            Member(membership),
             system.tenant.pk,
             system.region.pk,
             plant.pk,
             **values,
         )
-    stranger = User.objects.create(username="stranger")
+    membership.delete()
     with pytest.raises(PermissionDenied):
         plant_outlook(
-            stranger,
+            Member(membership),
             system.tenant.pk,
             system.region.pk,
             plant.pk,
@@ -153,7 +160,12 @@ def test_historical_issuance_survives_revision_at_both_resolutions(
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="New", dc_capacity_mw=140),
+        PlantParameters(
+            production_start=declared_start(plant),
+            mounting_type="fixed",
+            name="New",
+            inverter_capacity_mw=140,
+        ),
     )
     stored.refresh_from_db()
     assert stored.configuration_id == configuration_id
@@ -167,11 +179,11 @@ def test_measurement_basis_determines_limits(monkeypatch: pytest.MonkeyPatch) ->
     assert plant.current_configuration_id is not None
     configuration = PlantConfiguration.objects.get(pk=plant.current_configuration_id)
     configuration.inverter_capacity_mw = 110
-    assert power_limit(configuration) == 100
+    assert power_limit(configuration, 100) == 100
     configuration.measurement_basis = "ac_generation"
-    assert power_limit(configuration) == 110
+    assert power_limit(configuration, 100) == 110
     configuration.inverter_capacity_mw = None
-    assert power_limit(configuration) is None
+    assert power_limit(configuration, 100) is None
     configuration.save()
     snapshot = publish_snapshot(snapshot_for(system, DAY))
     stored = ForecastIssuance.objects.get(plant=plant, snapshot=snapshot)
@@ -188,7 +200,12 @@ def test_corrupt_source_power_is_rejected(monkeypatch: pytest.MonkeyPatch, value
         pk=plant.current_configuration_id
     )
     with pytest.raises(DamagedStoredDataError) as damage:
-        power_intervals(source, configuration, model_version=MODEL_VERSION)
+        power_intervals(
+            source,
+            configuration,
+            model_version=MODEL_VERSION,
+            rows=rows_at(plant.pk, source.collected_at),
+        )
     assert (damage.value.kind, damage.value.fault) == ("forecast_snapshot", "ValueError")
 
 
@@ -201,18 +218,19 @@ def test_corrupt_source_metadata_and_changed_timezone(monkeypatch: pytest.Monkey
     )
     binding = configuration.binding
     assert binding is not None
+    rows = rows_at(plant.pk, source.collected_at)
     binding.capacity_kw = float("inf")
     with pytest.raises(ValueError, match="Invalid reference capacity"):
-        power_intervals(source, configuration, model_version=MODEL_VERSION)
+        power_intervals(source, configuration, model_version=MODEL_VERSION, rows=rows)
     binding.capacity_kw = 1
     source.normalized_intervals[0]["start"] = 1
     with pytest.raises(DamagedStoredDataError) as damage:
-        power_intervals(source, configuration, model_version=MODEL_VERSION)
+        power_intervals(source, configuration, model_version=MODEL_VERSION, rows=rows)
     assert (damage.value.kind, damage.value.fault) == ("forecast_snapshot", "ValueError")
     system.region.timezone = "UTC"
     system.region.save()
     replay = plant_outlook(
-        system.member,
+        Member(Membership.objects.get(user=system.member, tenant=system.tenant)),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -224,7 +242,7 @@ def test_corrupt_source_metadata_and_changed_timezone(monkeypatch: pytest.Monkey
 
 
 @pytest.mark.parametrize("power_kw", [0.4, 2.0])
-def test_an_extreme_configuration_cannot_compute_a_new_reference_figure(
+def test_an_extreme_capacity_cannot_compute_a_new_reference_figure(
     monkeypatch: pytest.MonkeyPatch, power_kw: float
 ) -> None:
     system, plant = make_plant(monkeypatch)
@@ -232,22 +250,34 @@ def test_an_extreme_configuration_cannot_compute_a_new_reference_figure(
     source = publish_snapshot(snapshot_for(system, day, power_kw=power_kw, collected_at=NOW))
     stored = ForecastIssuance.objects.get(plant=plant, snapshot=source)
     frozen = stored.payloads
-    revised = revise_plant(
+    configuration_id = plant.current_configuration_id
+    listed = capacity_of(plant)
+    (row,) = capacity_rows(listed)
+    save_capacity(
         system.member,
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="Large finite capacity", dc_capacity_mw=1e308),
+        listed.revision,
+        Correct(replace(row, export_limit_mw=1e308, dc_capacity_mw=1e308)),
     )
-    configuration = revised.current_configuration
-    assert configuration is not None
+    plant.refresh_from_db()
+    assert configuration_id is not None
+    assert plant.current_configuration_id == configuration_id
+    configuration = PlantConfiguration.objects.select_related("binding").get(pk=configuration_id)
     with pytest.raises(CalculationOutOfRangeError, match="must be finite"):
         forecasting.forecast_payload(
-            configuration, source, None, day, 60, model_version=MODEL_VERSION
+            configuration,
+            source,
+            None,
+            day,
+            60,
+            model_version=MODEL_VERSION,
+            rows=capacity_rows(capacity_of(plant)),
         )
     stored.refresh_from_db()
     assert stored.payloads == frozen
-    assert stored.configuration_id != configuration.pk
+    assert stored.configuration_id == configuration.pk
     assert ForecastIssuance.objects.count() == 1
 
 
@@ -259,7 +289,13 @@ def test_pure_projection_claims_archive_selection_only_after_publication(
     assert configuration is not None
     source = snapshot_for(system, DAY)
     projected = forecasting.forecast_payload(
-        configuration, source, None, DAY, 60, model_version=MODEL_VERSION
+        configuration,
+        source,
+        None,
+        DAY,
+        60,
+        model_version=MODEL_VERSION,
+        rows=rows_at(plant.pk, source.collected_at),
     )
     provenance = cast(dict[str, Any], projected["provenance"])
     assert provenance["selection_policy"] == "single-snapshot-forecast-projection-v1"

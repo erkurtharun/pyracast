@@ -1,5 +1,8 @@
 # Install and run the app: manifest, worker and releases
 
+The worker receives no figures or workspace records from a [support visit](support-visit.md).
+The visit document hides its figures on `pagehide`, before any restored document can display them.
+
 A person installs Pyracast from any page of the web application, or uses it in a browser tab. Every page advertises
 the same application, whose identity, start address and scope are `/app/`. Inside that scope a service worker passes
 every page load on to the server and answers only a load the server did not answer, with a notice or a page of figures
@@ -70,7 +73,9 @@ sequenceDiagram
 | Worker registration | W | Scope `/app/`, script `/app/sw.js`, made by `WorkerRegistration`; the browser checks the script at every document load under `/app/` and at every `register()` call |
 | `pyracast-saved` (IndexedDB) | R, W | The application (`web/src/lib/saved/store.ts`) sets the holder's `confirmedAt` to the moment of every signed-in session it adopts, also on focus or a visibility change (`AppRoot`), and clears the figures of a copy that had expired. The switch "Keep figures on this device" and its offer create the copy, and the refresh writes its plants and days (flow `saved-figures`). The worker reads it only after a navigation failed and writes it in two cases, each one transaction: a copy whose `confirmedAt` is more than 90 days old or more than a day ahead of the clock loses `plants` and `days` and keeps its holder unchanged; `/app/?saved=remove&token=<removal>` with the stored token empties `plants` and `days` and sets the holder's `active` false (`web/public/app/sw.js`) |
 
-No database table, Cache Storage entry, stored document, script or API answer is involved.
+Adopting a platform account's signed-in session removes the holder and figures, preserves the device marks and
+keeps saving inactive for that account. The worker then has no copy to show. No database table, Cache Storage
+entry, stored document, script or API answer is involved.
 
 ## Authorization
 

@@ -31,8 +31,8 @@ export type CsvColumn =
     | "export_limit_mw"
     | "meter_point"
     | "mounting"
-    | "tilt"
-    | "azimuth";
+    | "production_start"
+    | "eic";
 
 export type CsvWord =
     | "mixed"
@@ -42,8 +42,7 @@ export type CsvWord =
     | "net_export"
     | "ac_generation"
     | "fixed"
-    | "tracking"
-    | "unknown";
+    | "tracking";
 
 type Group = keyof Vocabulary;
 type Label = { [G in Group]: { group: G; value: Vocabulary[G] } }[Group];

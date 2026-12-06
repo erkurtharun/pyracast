@@ -14,6 +14,7 @@ import { api } from "@/lib/api/client";
 import { ApiError, DisplayError, answerLost } from "@/lib/api/errors";
 import { ActionForm, CheckboxField, useErrorMessage } from "@/ui/form";
 import { Notice } from "@/ui/ui";
+import { useCanManageWorkspace } from "@/ui/workspace-access";
 import {
     bodyOf,
     controlsOf,
@@ -27,6 +28,7 @@ import {
     edited,
     type Addresses,
     type Answer,
+    type Base,
     type Body,
     type Choice,
     type Desk,
@@ -151,6 +153,7 @@ function SavedView({
     addresses: Addresses;
 }) {
     const t = useTranslations("Reminders");
+    const manage = useCanManageWorkspace();
     const count = answer.recipient_count;
     const visible = !answer.hide_recipients && count > 0;
     const shown = groupsOf(answer);
@@ -168,13 +171,7 @@ function SavedView({
                 </Notice>
             )}
             {answer.hide_recipients && (
-                <p>
-                    {t(
-                        answer.hidden_by_departure
-                            ? "hiddenByDeparture"
-                            : "hiddenToday",
-                    )}
-                </p>
+                <p>{t(manage ? "hiddenToday" : "allHiddenWarning")}</p>
             )}
             {visible && (
                 <>
@@ -334,7 +331,14 @@ function RecipientSection({
     update: (change: (draft: Draft) => Draft) => void;
 }) {
     const t = useTranslations("Reminders");
+    const manage = useCanManageWorkspace();
     const visible = !form.hide;
+    const placementLabel = (role: Choice, placement: Role) => {
+        const effective = t(`roles.${placement}`);
+        if (role === placement) return effective;
+        const stored = role ? t(`roles.${role}`) : t("defaultRole");
+        return `${stored} · ${effective}`;
+    };
     const { prefix, focusRow } = useRowFocus(form.rows);
     const added = new Map(
         addresses.added.map((item) => [identity(item.address), item]),
@@ -366,7 +370,7 @@ function RecipientSection({
                 checked={form.hide}
                 onChange={(hide) => update((now) => ({ ...now, hide }))}
             />
-            {visible && <p className="fine">{t("addressingRule")}</p>}
+            {visible && manage && <p className="fine">{t("addressingRule")}</p>}
             <CheckboxField
                 label={t("includeWorkspaceMembers")}
                 name="include_workspace_members"
@@ -395,7 +399,15 @@ function RecipientSection({
                                                 {t(`kinds.${member.kind}`)}
                                             </span>
                                         </span>
-                                        {control?.target.kind === "member" ? (
+                                        {!manage ? (
+                                            <span className={styles.state}>
+                                                {placementLabel(
+                                                    member.role,
+                                                    member.placement,
+                                                )}
+                                            </span>
+                                        ) : control?.target.kind ===
+                                          "member" ? (
                                             <RoleControl
                                                 name={`${prefix}-m-${id}`}
                                                 address={member.address}
@@ -443,92 +455,117 @@ function RecipientSection({
                 </details>
             )}
             <p className="recipient-label">{t("otherAddresses")}</p>
-            {form.rows.map((row, index) => {
-                const key = typedIdentity(row.text);
-                const item = added.get(key);
-                const member = members.get(key);
-                const control = controls.get(key);
-                const pending = visible && !!key && !item;
-                return (
-                    <div className={styles.entry} key={row.id}>
-                        <div className="recipient-row">
-                            <label
-                                className="field"
-                                htmlFor={`${prefix}-${row.id}`}
-                            >
-                                {t("emailAddress", { index: index + 1 })}
-                                <input
-                                    id={`${prefix}-${row.id}`}
-                                    name="recipients"
-                                    type="email"
-                                    autoCapitalize="none"
-                                    autoCorrect="off"
-                                    value={row.text}
-                                    aria-describedby={
-                                        pending
-                                            ? `${prefix}-${row.id}-role`
-                                            : undefined
-                                    }
-                                    onChange={(event) => {
-                                        const text = event.target.value;
-                                        setRows((rows) =>
-                                            rows.map((other) =>
-                                                other.id === row.id
-                                                    ? { ...other, text }
-                                                    : other,
-                                            ),
-                                        );
-                                    }}
-                                />
-                            </label>
-                            {form.rows.length > 1 && (
-                                <button
-                                    className="button secondary"
-                                    type="button"
-                                    aria-label={t("removeEmailAddress", {
-                                        index: index + 1,
-                                    })}
-                                    onClick={() => {
-                                        const neighbour =
-                                            form.rows[index + 1] ??
-                                            form.rows[index - 1];
-                                        if (neighbour) focusRow(neighbour.id);
-                                        setRows((rows) =>
-                                            rows.filter(
-                                                (other) => other.id !== row.id,
-                                            ),
-                                        );
-                                    }}
+            {!manage && (
+                <ul className={styles.members}>
+                    {addresses.added.map((item) => (
+                        <li key={item.address} className={styles.member}>
+                            <span className={styles.identity}>
+                                {item.address}
+                            </span>
+                            {visible && item.eligible && (
+                                <span className={styles.state}>
+                                    {placementLabel(item.role, item.placement)}
+                                </span>
+                            )}
+                        </li>
+                    ))}
+                </ul>
+            )}
+            {manage &&
+                form.rows.map((row, index) => {
+                    const key = typedIdentity(row.text);
+                    const item = added.get(key);
+                    const member = members.get(key);
+                    const control = controls.get(key);
+                    const pending = visible && !!key && !item;
+                    return (
+                        <div className={styles.entry} key={row.id}>
+                            <div className="recipient-row">
+                                <label
+                                    className="field"
+                                    htmlFor={`${prefix}-${row.id}`}
                                 >
-                                    <span aria-hidden="true">&times;</span>
-                                </button>
+                                    {t("emailAddress", { index: index + 1 })}
+                                    <input
+                                        id={`${prefix}-${row.id}`}
+                                        name="recipients"
+                                        type="email"
+                                        autoCapitalize="none"
+                                        autoCorrect="off"
+                                        value={row.text}
+                                        aria-describedby={
+                                            pending
+                                                ? `${prefix}-${row.id}-role`
+                                                : undefined
+                                        }
+                                        onChange={(event) => {
+                                            const text = event.target.value;
+                                            setRows((rows) =>
+                                                rows.map((other) =>
+                                                    other.id === row.id
+                                                        ? { ...other, text }
+                                                        : other,
+                                                ),
+                                            );
+                                        }}
+                                    />
+                                </label>
+                                {form.rows.length > 1 && (
+                                    <button
+                                        className="button secondary"
+                                        type="button"
+                                        aria-label={t("removeEmailAddress", {
+                                            index: index + 1,
+                                        })}
+                                        onClick={() => {
+                                            const neighbour =
+                                                form.rows[index + 1] ??
+                                                form.rows[index - 1];
+                                            if (neighbour)
+                                                focusRow(neighbour.id);
+                                            setRows((rows) =>
+                                                rows.filter(
+                                                    (other) =>
+                                                        other.id !== row.id,
+                                                ),
+                                            );
+                                        }}
+                                    >
+                                        <span aria-hidden="true">&times;</span>
+                                    </button>
+                                )}
+                            </div>
+                            {visible &&
+                                item &&
+                                control?.target.kind === "typed" && (
+                                    <div className={styles.placement}>
+                                        <RoleControl
+                                            name={`${prefix}-t-${row.id}`}
+                                            address={item.address}
+                                            checked={choiceOf(
+                                                control,
+                                                item.role,
+                                            )}
+                                            choose={choose(control)}
+                                        />
+                                        {member && (
+                                            <span className="field-hint">
+                                                {t(`kinds.${member.kind}`)}
+                                            </span>
+                                        )}
+                                    </div>
+                                )}
+                            {pending && (
+                                <p
+                                    className="fine"
+                                    id={`${prefix}-${row.id}-role`}
+                                >
+                                    {t("roleOnceSaved")}
+                                </p>
                             )}
                         </div>
-                        {visible &&
-                            item &&
-                            control?.target.kind === "typed" && (
-                                <div className={styles.placement}>
-                                    <RoleControl
-                                        name={`${prefix}-t-${row.id}`}
-                                        address={item.address}
-                                        checked={choiceOf(control, item.role)}
-                                        choose={choose(control)}
-                                    />
-                                    {member && (
-                                        <span className="field-hint">
-                                            {t(`kinds.${member.kind}`)}
-                                        </span>
-                                    )}
-                                </div>
-                            )}
-                        {pending && (
-                            <p className="fine" id={`${prefix}-${row.id}-role`}>
-                                {t("roleOnceSaved")}
-                            </p>
-                        )}
-                    </div>
-                );
-            })}
+                    );
+                })}
             <button
                 className="button secondary"
                 type="button"
@@ -587,6 +624,10 @@ export function ReminderEditor({
     const wrapper = useRef<HTMLDivElement>(null);
     const { draft } = desk.panel;
     const form = formOf(answer, draft);
+    const opened: Base = {
+        revision: answer.revision,
+        member_set: answer.member_set,
+    };
     const update = (change: (draft: Draft) => Draft) =>
         desk.change((now) => {
             const started = edited(now.draft);
@@ -595,23 +636,10 @@ export function ReminderEditor({
                 outcome: started ? now.outcome : "none",
                 draft: {
                     ...change(now.draft),
-                    base: started
-                        ? (now.draft.base ?? answer.revision)
-                        : answer.revision,
+                    base: started ? (now.draft.base ?? opened) : opened,
                 },
             };
         });
-    const rebase = useEffectEvent(() =>
-        desk.change((now) =>
-            now.draft.base === undefined && edited(now.draft)
-                ? { ...now, draft: { ...now.draft, base: answer.revision } }
-                : now,
-        ),
-    );
-    useEffect(() => {
-        rebase();
-    }, []);
-
     const controls = controlsOf(addresses, form);
     const offered = new Set(
         [...controls.values()].map((control) => control.key),

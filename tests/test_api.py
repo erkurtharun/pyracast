@@ -25,6 +25,7 @@ from pyracast.forecasts.models import ForecastResult
 from pyracast.forecasts.quota import QuotaExceededError
 from pyracast.forecasts.validation import validate_binding
 from pyracast.plants.approval import ReviewDecision, approve_region, decide_review
+from pyracast.plants.capacity import Values
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.platform_admin.records import ReadOnlyAdmin
@@ -35,7 +36,7 @@ from pyracast.regions.operations import configure_binding, submit_region
 from tests.support.account_sessions import totp_clock
 from tests.support.api import verified_admin
 from tests.support.auth_lifecycle import totp_code
-from tests.support.domain import seed_binding
+from tests.support.domain import plant_today, seed_binding
 from tests.support.jobs import collect
 
 pytestmark = pytest.mark.django_db
@@ -52,7 +53,7 @@ def customer() -> tuple[Client, User, Tenant]:
 
 
 def region_input() -> dict[str, Any]:
-    return {"name": "Reference", "latitude": 39.9, "longitude": 32.8, "timezone": "Europe/Istanbul"}
+    return {"name": "Reference", "latitude": 39.9, "longitude": 32.8}
 
 
 def setup_binding(operator: User, region_id: int) -> SiteBinding:
@@ -107,7 +108,11 @@ def test_fixture_workflow_and_freshness(customer: tuple[Client, User, Tenant]) -
     region = submit_region(user, tenant.pk, **region_input())
     admin_client, operator = verified_admin()
     plant = create_plant(
-        user, tenant.pk, region.pk, PlantParameters(name="Plant", dc_capacity_mw=130)
+        user,
+        tenant.pk,
+        region.pk,
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
+        Values(130, 130),
     )
     binding = setup_binding(operator, region.pk)
     with pytest.raises(ValidationError):
@@ -139,11 +144,10 @@ def test_fixture_workflow_and_freshness(customer: tuple[Client, User, Tenant]) -
     assert admin_client.get("/admin/regions/region/").status_code == 200
 
 
-def test_mfa_and_admin_read_only_boundaries(customer: tuple[Client, User, Tenant]) -> None:
-    client, user, _ = customer
-    user.is_staff = True
-    user.is_superuser = True
-    user.save()
+def test_mfa_and_admin_read_only_boundaries() -> None:
+    user = User.objects.create_user(username="unverified", is_staff=True, is_superuser=True)
+    client = Client()
+    client.force_login(user)
     assert client.get("/admin/").status_code == 302
     _, admin_user = verified_admin()
     request = RequestFactory().post("/admin/")

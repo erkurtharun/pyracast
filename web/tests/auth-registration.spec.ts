@@ -1027,20 +1027,30 @@ test("an administrator opens administration by default", async ({ page }) => {
     ).toBeVisible();
 });
 
-test("an administrator can choose the customer workspace and return", async ({
+test("a platform administrator can return to the console from account settings", async ({
     page,
 }) => {
     await mockApi(page, { admin: true });
-    await page.goto("/app/w/");
-    await expect(page.getByRole("heading", { name: "Plants" })).toBeVisible();
-    await expect(
-        page.getByRole("link", { name: "Pyracast console" }),
-    ).toHaveAttribute("href", "/admin/");
+    await page.route("**/admin/", (route) =>
+        route.fulfill({
+            contentType: "text/html",
+            body: "<h1>Administration</h1>",
+        }),
+    );
     await page.goto("/app/account/");
     await expect(
         page.getByRole("heading", { name: "Account", exact: true }),
     ).toBeVisible();
-    expect(new URL(page.url()).pathname).toBe("/app/account/");
+    await expect(
+        page.getByRole("combobox", { name: "Workspace", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+        page.getByRole("button", { name: "Plants", exact: true }),
+    ).toHaveCount(0);
+    await page.getByRole("link", { name: "Pyracast console" }).click();
+    await expect(
+        page.getByRole("heading", { name: "Administration" }),
+    ).toBeVisible();
 });
 
 test("a customer cannot enter administration through a return parameter", async ({

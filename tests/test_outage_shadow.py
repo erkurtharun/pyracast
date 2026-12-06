@@ -37,7 +37,7 @@ from pyracast.plants.outage_signals import OutageSignal
 from tests.support.domain import System
 from tests.support.invariants import stored_again
 from tests.support.metering import connect
-from tests.support.method_issues import LIVE_SLOT, enroll, neutral_plant
+from tests.support.method_issues import LIVE_SLOT, capacity_of, enroll, neutral_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -103,7 +103,13 @@ def archived(monkeypatch: pytest.MonkeyPatch) -> Archived:
 
     monkeypatch.setattr(issue, "forecast", model)
     monkeypatch.setattr(timezone, "now", lambda: LIVE_SLOT)
-    site = WeatherSite(plant_facts(plant.region, facts), facts, LIVE_SLOT, Mode.PAID)
+    site = WeatherSite(
+        plant_facts(plant.region, facts, capacity_of(facts.plant)),
+        facts,
+        capacity_of(facts.plant),
+        LIVE_SLOT,
+        Mode.PAID,
+    )
     prepared = prepare(site, LIVE_SLOT, {}, target_days=(TARGET,))
     assert tuple(hour.start for hour in prepared.inputs.meter) == training
     [row] = issue.compute_rows(site, configuration, prepared, lambda: 0.0)

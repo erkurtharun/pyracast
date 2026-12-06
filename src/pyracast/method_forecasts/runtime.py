@@ -20,12 +20,14 @@ from pyracast.forecast_method.contract import Member, PlantFacts, Site
 from pyracast.forecasts.timing import update_start
 from pyracast.openmeteo.access import Mode, configured_access
 from pyracast.openmeteo.client import OpenMeteoError
+from pyracast.plants.capacity import latest_capacity
 from pyracast.plants.models import (
     MethodIssue,
     MethodIssueOrigin,
     MethodIssueStatus,
     MountingType,
     Plant,
+    PlantCapacity,
     PlantConfiguration,
     PlantMethodFacts,
 )
@@ -49,7 +51,7 @@ from .checking import (
     next_check,
 )
 from .fetching import COMPUTE_START_LIMIT, KEY_REFUSED, Fetches, RunCheck, RunOutcome, RunRecord
-from .inputs import WeatherSite, dated_facts, prepare
+from .inputs import WeatherSite, dated_facts, prepare, recorded_in_cell
 from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
 from .scheduler import WAITING
 
@@ -68,22 +70,25 @@ def lock_plant(
     return plant
 
 
-def plant_facts(region: Region, facts: PlantMethodFacts) -> PlantFacts:
+def plant_facts(region: Region, facts: PlantMethodFacts, capacity: PlantCapacity) -> PlantFacts:
     return PlantFacts(
         Site(region.latitude, region.longitude, facts.altitude_m),
         region.timezone,
-        dated_facts(facts),
+        dated_facts(capacity),
     )
 
 
 def refusal(
-    configuration: PlantConfiguration | None, facts: PlantMethodFacts
+    configuration: PlantConfiguration | None,
+    capacity: PlantCapacity | None,
+    facts: PlantMethodFacts,
+    region: Region,
 ) -> MethodIssueStatus | None:
     if configuration is None:
         return MethodIssueStatus.NO_CONFIGURATION
     if configuration.mounting_type != MountingType.TRACKING:
         return MethodIssueStatus.UNSUPPORTED_MOUNTING
-    if not facts.facts or dated_facts(facts)[0].first_day > facts.history_from:
+    if capacity is None or not recorded_in_cell(facts, region.latitude, region.longitude):
         return MethodIssueStatus.FACTS_INCOMPLETE
     return None
 
@@ -109,6 +114,7 @@ class Lease:
     scope: Scope
     job: MethodSlotJob
     facts: PlantMethodFacts
+    capacity: PlantCapacity
     configuration: PlantConfiguration | None
     token: UUID
     region_revision: int
@@ -284,6 +290,10 @@ def _claim(scope: Scope) -> Lease | None:
         )
         if facts is None or (check := _select_check(job, now)) is None:
             return None
+        capacity = latest_capacity(job.plant_id, as_of=job.slot_at)
+        if capacity is None:
+            _end(job, SlotStatus.FAILED, now, MethodIssueStatus.FACTS_INCOMPLETE)
+            return None
         facts.plant = job.plant
         recovery = METHOD_ISSUE.exhausted(job.attempts)
         token = take(job, SlotStatus.RUNNING, now, LEASE)
@@ -291,7 +301,16 @@ def _claim(scope: Scope) -> Lease | None:
             job.attempts -= 1
         job.save(update_fields=("status", "attempts", "lease_token", "lease_expires_at"))
         return Lease(
-            scope, job, facts, configuration, token, region.revision, now, *check, recovery
+            scope,
+            job,
+            facts,
+            capacity,
+            configuration,
+            token,
+            region.revision,
+            now,
+            *check,
+            recovery,
         )
 
 
@@ -496,8 +515,8 @@ def _fail(
 
 def _deliver(lease: Lease, elapsed: Callable[[], float]) -> None:
     progress = Progress(_held_issues(lease.job))
-    plant = plant_facts(lease.job.plant.region, lease.facts)
-    site = WeatherSite(plant, lease.facts, lease.job.slot_at, Mode.PAID)
+    plant = plant_facts(lease.job.plant.region, lease.facts, lease.capacity)
+    site = WeatherSite(plant, lease.facts, lease.capacity, lease.job.slot_at, Mode.PAID)
     errors = {"access": KEY_REFUSED} if lease.job.key_refused else {}
     if lease.recovery:
         _fail(
@@ -509,7 +528,8 @@ def _deliver(lease: Lease, elapsed: Callable[[], float]) -> None:
             error="attempts_exhausted",
         )
         return
-    if (refused := refusal(lease.configuration, lease.facts)) is not None:
+    refused = refusal(lease.configuration, lease.capacity, lease.facts, lease.job.plant.region)
+    if refused is not None:
         _fail(lease, site, progress, refused, errors, error=refused)
         return
     try:
@@ -525,7 +545,7 @@ def _deliver(lease: Lease, elapsed: Callable[[], float]) -> None:
             retry=True,
         )
         return
-    site = WeatherSite(plant, lease.facts, lease.job.slot_at, access.mode)
+    site = WeatherSite(plant, lease.facts, lease.capacity, lease.job.slot_at, access.mode)
     fetches = Fetches(
         access,
         site,

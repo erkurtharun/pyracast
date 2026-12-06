@@ -17,7 +17,7 @@ from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts
 from pyracast.regions.models import Region
 from pyracast.trash import RETENTION, trash_region
 from tests.support.domain import NOW
-from tests.support.method_issues import VERSION, enroll, pending_slot
+from tests.support.method_issues import VERSION, capacity_of, enroll, pending_slot
 from tests.support.notification_groups import group, member
 from tests.support.notifications import SLOT, chosen
 from tests.support.plant_operations import make_plant, snapshot_for
@@ -87,6 +87,7 @@ FOREIGN_KEYS = {
     ("method_forecasts.MethodCheck", "job"): ORDERED,
     ("method_forecasts.MethodSlotJob", "plant"): ORDERED,
     ("method_forecasts.OutageShadowSample", "plant"): ORDERED,
+    ("method_forecasts.RetrospectiveRequest", "capacity"): ORDERED,
     ("method_forecasts.RetrospectiveRequest", "facts"): ORDERED,
     ("method_forecasts.RetrospectiveRequest", "plant"): ORDERED,
     ("method_forecasts.RetrospectiveUnit", "request"): ORDERED,
@@ -105,16 +106,20 @@ FOREIGN_KEYS = {
     ("plants.CalibrationRun", "binding"): ORDERED,
     ("plants.CalibrationRun", "comparison_activation"): CLEARED,
     ("plants.CalibrationRun", "configuration"): ORDERED,
+    ("plants.CalibrationRun", "capacity"): ORDERED,
     ("plants.CalibrationRun", "plant"): ORDERED,
     ("plants.ForecastIssuance", "calibration"): ORDERED,
     ("plants.ForecastIssuance", "configuration"): ORDERED,
     ("plants.ForecastIssuance", "plant"): ORDERED,
     ("plants.ForecastIssuance", "snapshot"): ORDERED,
     ("plants.MethodIssue", "configuration"): ORDERED,
+    ("plants.MethodIssue", "capacity"): ORDERED,
     ("plants.MethodIssue", "facts"): ORDERED,
     ("plants.MethodIssue", "plant"): ORDERED,
     ("plants.Plant", "current_configuration"): CLEARED,
     ("plants.Plant", "region"): ORDERED,
+    ("plants.PlantCapacity", "plant"): ORDERED,
+    ("plants.PlantCapacityRow", "capacity"): ORDERED,
     ("plants.PlantConfiguration", "binding"): ORDERED,
     ("plants.PlantConfiguration", "plant"): ORDERED,
     ("plants.PlantConfiguration", "region"): ORDERED,
@@ -239,6 +244,7 @@ def test_every_purge_statement_keeps_the_stated_references_consistent(
     previous = NOW - timedelta(days=1)
     retrospective = RetrospectiveRequest.objects.create(
         plant=plant,
+        capacity=capacity_of(plant),
         facts=facts,
         actor=system.admin,
         first_day=NOW.date(),
@@ -260,6 +266,7 @@ def test_every_purge_statement_keeps_the_stated_references_consistent(
     )
     issue = MethodIssue.objects.create(
         plant=plant,
+        capacity=capacity_of(plant),
         configuration_id=plant.current_configuration_id,
         facts=facts,
         version=VERSION,

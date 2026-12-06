@@ -10,10 +10,12 @@ from pyracast.method_forecasts.outage_sources import (
     satellite_request,
     solcast_hours,
 )
+from pyracast.plants.capacity import capacity_rows
 from pyracast.plants.measurements import Measurement
 from pyracast.plants.models import PlantConfiguration
 from tests.support.domain import NOW
 from tests.support.historical_reference_import import allow_import
+from tests.support.method_issues import capacity_of
 from tests.support.plant_operations import half_hours, make_plant, snapshot_for
 
 HOUR = timedelta(hours=1)
@@ -52,7 +54,9 @@ def test_solcast_prefers_newer_native_intervals_and_drops_unrepresentable_plant_
         snapshot.job.status = "succeeded"
         snapshot.job.save(update_fields=("endpoint", "status"))
 
-    hours = solcast_hours(configuration, START, START + 2 * HOUR, NOW)
+    hours = solcast_hours(
+        configuration, START, START + 2 * HOUR, NOW, capacity_rows(capacity_of(configuration.plant))
+    )
 
     assert set(hours) == {START}
     assert [part.snapshot_id for part in hours[START]] == [snapshots[1].pk] * 2
@@ -104,15 +108,13 @@ def test_satellite_request_respects_local_day_grid_geometry_and_archive_scope() 
         longitude=51.4,
         timezone="Asia/Tehran",
         mounting_type="fixed",
-        surface_tilt_degrees=30,
-        surface_azimuth_degrees=225,
     )
     day = date(2026, 5, 1)
     request = satellite_request(plant, *local_day_bounds(day, plant.timezone))
     assert request is not None
     assert request.start == datetime(2026, 4, 30, 21, tzinfo=UTC)
     assert request.end == datetime(2026, 5, 1, 20, tzinfo=UTC)
-    assert (request.tilt, request.azimuth) == ("30", "45")
+    assert (request.tilt, request.azimuth) == ("0", "0")
 
     plant.mounting_type = "tracking"
     request = satellite_request(plant, *local_day_bounds(day, plant.timezone))
@@ -122,3 +124,15 @@ def test_satellite_request_respects_local_day_grid_geometry_and_archive_scope() 
 
     plant.latitude = 70
     assert satellite_request(plant, *local_day_bounds(day, plant.timezone)) is None
+
+
+def test_fixed_panels_use_horizontal_satellite_geometry(monkeypatch: pytest.MonkeyPatch) -> None:
+    configuration = PlantConfiguration(latitude=39, longitude=35, mounting_type="fixed")
+    monkeypatch.setattr(configuration, "surface_tilt_degrees", 30.0, raising=False)
+    monkeypatch.setattr(configuration, "surface_azimuth_degrees", 225.0, raising=False)
+    request = satellite_request(
+        configuration, *local_day_bounds(date(2026, 5, 1), "Europe/Istanbul")
+    )
+
+    assert request is not None
+    assert (request.tilt, request.azimuth) == ("0", "0")

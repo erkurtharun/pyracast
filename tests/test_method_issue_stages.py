@@ -27,7 +27,7 @@ from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.plants.models import PlantConfiguration
-from tests.support.method_issues import pending_slot, sample_stages
+from tests.support.method_issues import capacity_of, pending_slot, sample_stages
 from tests.support.morning import (
     DAYS,
     MINUTE,
@@ -99,6 +99,7 @@ def test_a_failed_issue_cannot_store_a_stage_record(morning: Morning) -> None:
             plant=morning.plant,
             configuration_id=morning.plant.current_configuration_id,
             facts=morning.facts,
+            capacity=capacity_of(morning.plant),
             version="open-blend-v2",
             slot_at=REFERENCE,
             reference_at=REFERENCE,

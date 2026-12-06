@@ -63,6 +63,7 @@ from pyracast.forecasts.models import RequestAttempt
 from pyracast.forecasts.revalidation import RevalidationOutcome, revalidate_account
 from pyracast.forecasts.validation import validate_binding
 from pyracast.incidents.models import IncidentRevision, OutageCandidate, PlantIncident
+from pyracast.incidents.operations import capacity_at_start
 from pyracast.notifications import outbox
 from pyracast.notifications.models import (
     DeliveryRecipient,
@@ -102,8 +103,8 @@ from tests.support.concurrency import (
     row_locked_elsewhere,
     short_lock_timeout,
 )
-from tests.support.domain import NOW, FakeAdapter, System, make_system, provider_key
-from tests.support.notifications import SLOT, saved
+from tests.support.domain import NOW, FakeAdapter, System, make_system, plant_today, provider_key
+from tests.support.notifications import SLOT, member_set, saved
 from tests.support.plant_operations import make_plant
 from tests.support.social_accounts import PROVIDERS, begin, complete, serve_provider_profile
 from tests.support.workspaces import administered_workspace, signed_in
@@ -147,6 +148,7 @@ KEPT = {
     "accounts.WorkspaceAdminChange.actor": HISTORY,
     "accounts.WorkspaceAdminChange.administrator": HISTORY,
     "accounts.WorkspaceAdminChange.previous_administrator": HISTORY,
+    "accounts.SupportVisit.user": HISTORY,
     "accounts.WorkspaceMemberRemoval.actor": HISTORY,
     "accounts.WorkspaceMemberRemoval.user": HISTORY,
     "regions.RegionLocationChangeRequest.requested_by": HISTORY,
@@ -165,6 +167,7 @@ KEPT = {
     "plants.CalibrationRun.requested_by": HISTORY,
     "plants.CalibrationActivation.actor": HISTORY,
     "plants.PlantEvent.actor": HISTORY,
+    "plants.PlantCapacity.actor": HISTORY,
     "plants.PlantMethodFacts.actor": HISTORY,
     "plants.PublishedSeries.actor": HISTORY,
     "incidents.PlantIncident.created_by": HISTORY,
@@ -326,6 +329,7 @@ def seeded(monkeypatch: pytest.MonkeyPatch) -> Seeded:
         person,
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         language="en",
         enabled=True,
         recipients=[PRIMARY, COLLEAGUE],
@@ -365,10 +369,16 @@ def seeded(monkeypatch: pytest.MonkeyPatch) -> Seeded:
         longitude=29,
         timezone="Europe/Istanbul",
     )
-    PlantSubmission.objects.create(plant=plant, dc_capacity_mw=130, submitted_by=person)
+    PlantSubmission.objects.create(
+        production_start=plant_today(), mounting_type="fixed", plant=plant, submitted_by=person
+    )
+    assert plant.current_configuration is not None
+    declared = capacity_at_start(plant.current_configuration, NOW - timedelta(hours=2))
+    assert declared is not None
     incident = PlantIncident.objects.create(
         plant=plant,
         declared_configuration_id=plant.current_configuration_id,
+        declared_dc_mw=declared.dc_capacity_mw,
         kind="inverter",
         title="Inverter maintenance",
         starts_at=NOW - timedelta(hours=2),
@@ -388,6 +398,7 @@ def seeded(monkeypatch: pytest.MonkeyPatch) -> Seeded:
             "available_inverter_mw": None,
             "available_export_mw": None,
             "declared_configuration_id": plant.current_configuration_id,
+            "declared_dc_mw": declared.dc_capacity_mw,
             "cancelled_at": None,
         },
         actor=person,
@@ -505,11 +516,12 @@ def test_erasure_leaves_no_personal_data_and_keeps_the_history_that_points_at_th
     seed = seeded(monkeypatch)
     person = seed.person
     PlantMethodFacts.objects.create(
+        latitude=Plant.objects.get(region=seed.system.region).region.latitude,
+        longitude=Plant.objects.get(region=seed.system.region).region.longitude,
         plant=Plant.objects.get(region=seed.system.region),
         revision=1,
         altitude_m=1000,
         history_from=NOW.date(),
-        facts=[{"first_day": NOW.date().isoformat(), "dc_mw": 92, "export_limit_mw": 70}],
         recorded_at=NOW,
         actor=person,
         reason="Dated capacity",
@@ -608,6 +620,7 @@ def test_erasure_leaves_no_personal_data_and_keeps_the_history_that_points_at_th
         "incidents.PlantIncident.created_by",
         "incidents.PlantIncident.updated_by",
         "notifications.ReminderSchedule.configured_by",
+        "plants.PlantCapacity.actor",
         "plants.PlantConfiguration.created_by",
         "plants.PlantEvent.actor",
         "plants.PlantMethodFacts.actor",
@@ -1533,6 +1546,7 @@ def test_a_reminder_change_to_a_region_erasure_is_clearing_waits_for_it(
             system.member,
             system.tenant.pk,
             system.region.pk,
+            expected_member_set=member_set(system.tenant.pk),
             enabled=False,
             recipients=recipients,
             times=["10:00"],

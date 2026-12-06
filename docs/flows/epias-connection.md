@@ -20,6 +20,7 @@ sequenceDiagram
     participant DB as PostgreSQL
     A->>V: "POST epias_connect with plant ID and EIC"
     V->>V: "verified admin, recent confirmation, CSRF, field validation"
+    V->>V: "trim the EIC and convert it to uppercase"
     V->>O: "connect_epias"
     O->>DB: "require_platform_admin, plant in an active region, configuration current"
     O->>E: "TGT login, powerplant-list, settlement plant list"
@@ -57,7 +58,7 @@ sequenceDiagram
 ## Authorization
 
 - Console: the console gate (`admin-console-access`): an active staff superuser with MFA evidence for a live authenticator, a proof by the authenticator within the last hour for every request and a recent confirmation for every unsafe one; others are redirected (302). CSRF is enforced (403). A stale POST answers 403 with the confirmation form and stores nothing.
-- REST GET: the route policy requires an active membership, so every role, viewers included, may read; a platform admin without membership gets 403 `membership_required`. `get_epias_status` checks membership again through `member_plant`.
+- REST GET: the route policy admits active members and bound support visits. `get_epias_status` uses `confirm_access` to recheck access to the plant's workspace. A platform administrator outside a visit receives 403 `membership_required`.
 - Operations: `connect_epias` and `disconnect_epias` call `require_platform_admin` (active staff superuser, no MFA check) before any lookup or provider call and again on the locked user row. No tenant membership is needed: the plant is resolved by ID. Database: only the `OneToOne` plant key and check constraints; no unique constraint on provider plant ID or EIC.
 
 ## Failure paths

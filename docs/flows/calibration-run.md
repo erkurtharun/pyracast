@@ -75,11 +75,11 @@ sequenceDiagram
 
 | Table | R/W | What |
 | --- | --- | --- |
-| `plants_calibrationrun` | R/W | Pending row pins window, `cutoff_at`, `observation_id_cutoff`, production and reference snapshot ids, `incident_revision_ids`, `input_sha256`, `comparison_activation` and `available_at` (when it starts waiting); worker writes lease, `attempts`, `status`, `assessment`, `factor`, `result`, `dataset_manifest`, `dataset_sha256`, `last_error`, `completed_at`, and `available_at` again at each requeue. Rows older than `plants.0008_calibration_run_available_at` keep a null `available_at`, read as their creation, except a requeued pending run, which waits from that migration |
+| `plants_calibrationrun` | R/W | Pending row pins the capacity revision, window, `cutoff_at`, `observation_id_cutoff`, production and reference snapshot ids, `incident_revision_ids`, `input_sha256`, `comparison_activation` and `available_at` (when it starts waiting); worker writes lease, `attempts`, `status`, `assessment`, `factor`, `result`, `dataset_manifest`, `dataset_sha256`, `last_error`, `completed_at`, and `available_at` again at each requeue. Rows older than `plants.0008_calibration_run_available_at` keep a null `available_at`, read as their creation, except a requeued pending run, which waits from that migration |
 | `plants_plant` | R/W | `calibration_preparation_due_at` (the durable request); the due check of `calibration-automation` writes `next_calibration_check_at` in the same phase |
 | `accounts_tenant`, `regions_region` | R | Row locks; `binding_is_current` reads region status, revision and approved binding |
 | `auth_user` | R | Platform role for manual requests and `requested_by` provenance |
-| `plants_plantconfiguration`, `connections_sitebinding`, `connections_provideraccount` | R | Current configuration, timezone, capacities, account state; account row locked at publication |
+| `plants_plantconfiguration`, `plants_plantcapacity`, `plants_plantcapacityrow`, `connections_sitebinding`, `connections_provideraccount` | R | Current configuration, time zone, the pinned capacity row and account state; account row locked at publication |
 | `plants_productionobservation` | R | Manual heads up to the watermark and cutoff |
 | `metering_epiasconnection`, `metering_epiassnapshot`, `metering_epiascollectionjob` | R | Provider production and its identity |
 | `forecasts_forecastsnapshot`, `forecasts_collectionjob`, `forecasts_historicalreferenceimport`, `forecasts_referencecapacitynormalization` | R | Archived estimated actuals pinned per day and their provenance |
@@ -123,6 +123,7 @@ sequenceDiagram
 - Lease 5 minutes, at most 3 attempts counted at claim, including leases lost without an error. The dispatcher marks nothing as sent: pending and lease-expired runs of active plants stay eligible (`pending_calibration_ids`); duplicate deliveries end at claim.
 - Dataset build and fitting run outside any transaction and call no provider. Each finished fit logs `calibration_fit_completed run=<id> seconds=<n>`. Publication adds elapsed lock wait to `now` and rechecks lease token, expiry, configuration, binding, source identity and excluded outage periods.
 - Each terminal transition made by the worker (`_claim`, `_publish`, `_fail` on the last attempt) calls `_follow_up` in the same transaction: automatic promotion in a savepoint, then a preparation request that is attempted after commit.
+- Calibration uses the current row in the pinned list for its normalization and output limit. The window starts on or after that row's first day. Automatic scheduling needs at least seven days after clipping. A capacity save supersedes open runs and makes fits from earlier revisions ineligible for activation.
 - Configuration revisions (`_save_configuration`) and trashing (`_cancel_calibrations` in `src/pyracast/trash.py`) supersede open runs in bulk without follow-up. An outage period change supersedes open runs whose excluded periods changed and requests preparation. A fit compares against the calibration in use when its production identity and transfer model match the fit. Fitting policy is in `docs/IRRADIANCE.md`.
 
 ## Tests

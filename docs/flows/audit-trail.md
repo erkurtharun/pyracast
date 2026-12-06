@@ -1,5 +1,11 @@
 # Audit trail: region, plant, security and administration events
 
+The [support visit](support-visit.md) keeps entry and closure in `accounts_supportvisit` and
+deduplicated screen reads in `accounts_supportread`. The security log carries `support_entered`,
+`support_read` and `support_closed` with IDs. An HTTP closure also carries the client address.
+The entry line alerts the operator. Production, Outages, Location change requests and Forecast email
+are recorded per site. Inbox, Members and Recycle bin are recorded per workspace.
+
 Most mutating operations append their own record in the same transaction as their effect. Region and provider-account actions go to `AuditEvent`, plant activity (including worker decisions) to `PlantEvent`, workspace role changes to two ledgers, console workspace changes and the recipient-limit setting to Django's `LogEntry`, and authentication and refusal events only to a log line. Platform administrators read region and provider-account events in the operations console. An automatic promotion rule reads `PlantEvent` as data.
 
 ## Entry points
@@ -62,7 +68,7 @@ flowchart LR
 
 - Events are not an independent log: they exist only when the effect committed. Operations that check a workspace role take the tenant lock, then region, then plant or provider account, before inserting them; platform operations on one record (review decisions, approval, bindings, provider accounts) lock that record directly.
 - The automatic promotion decision reads the candidate's events. Three `promotion_failed` skips end its retries. An activation or another skip reason also settles the candidate.
-- `reminder_schedule_updated` carries `schedule_revision`, `visible_recipients` (addresses the saved schedule places in To or Cc; 0 when hidden) and `visible_outside` (those of them that are no active member's verified primary address), all integers counted after the save's decision (`notifications.operations._audit_details`); a departure that hides a schedule writes none (flows `member-removal`, `account-erasure`).
+- `reminder_schedule_updated` carries `schedule_revision`, `visible_recipients` (addresses the saved schedule places in To or Cc; 0 when hidden) and `visible_outside` (those of them that are no active member's verified primary address), all integers counted after the save's decision (`notifications.operations._audit_details`). A departure is recorded through the member removal or account erasure event (flows `member-removal`, `account-erasure`).
 - Console visibility is narrower than storage: only events of non-trashed regions and, on the Overview, of provider accounts are shown, so a region's `region_trashed` row appears only after restore. The ledgers, `LogEntry` rows and all `PlantEvent` rows are never shown outside the admin record browser. Each action shows its enumeration label once.
 - Purge deletes a region's `AuditEvent` rows and a plant's `PlantEvent` rows with chunked raw deletes and writes no tombstone. Provider-account events survive.
 - Account erasure (flow `account-erasure`) deletes no event, ledger or `LogEntry` row: they keep pointing at the anonymized account. `erase_account --execute` writes one `account_erased` line naming only `target_id` when the erasure commits; a dry run writes none.

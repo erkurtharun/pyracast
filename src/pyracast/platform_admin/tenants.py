@@ -1,14 +1,15 @@
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
+from allauth.account.models import EmailAddress
 from django import forms
 from django.contrib import messages
 from django.contrib.admin.models import ADDITION, CHANGE, LogEntry
 from django.contrib.auth.models import User
 from django.contrib.contenttypes.models import ContentType
+from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Count, Exists, OuterRef, Q, QuerySet, Subquery
-from django.db.models.functions import Coalesce
 from django.http import HttpRequest, QueryDict
 from django.utils import timezone
 from django.utils.translation import gettext as _
@@ -29,6 +30,7 @@ from pyracast.accounts.operations import (
     reassign_workspace_admin,
 )
 from pyracast.errors import ConflictError, ErrorCode
+from pyracast.plants.capacity import in_force, local_day, plant_capacity, with_latest_capacity
 from pyracast.plants.models import Plant
 from pyracast.platform_admin.read_models import summarize_plant, workspace_regions
 from pyracast.regions.models import active_region
@@ -116,6 +118,14 @@ class WorkspaceNameForm(TenantForm):
         labels: ClassVar = {"name": gettext_lazy("Workspace name")}
 
 
+def _refuse_own_address(actor: User, email: str, field: str) -> None:
+    if email and (
+        email.casefold() == actor.email.casefold()
+        or EmailAddress.objects.filter(user=actor, email__iexact=email, verified=True).exists()
+    ):
+        raise ValidationError({field: _("Enter the email of the person you are inviting.")})
+
+
 class WorkspaceForm(WorkspaceNameForm):
     administrator_email = forms.EmailField(
         max_length=254,
@@ -133,6 +143,7 @@ class WorkspaceForm(WorkspaceNameForm):
     def apply(self, actor: User) -> tuple[Tenant, WorkspaceInvitation | None]:
         require_platform_admin(actor)
         email = self.cleaned_data["administrator_email"]
+        _refuse_own_address(actor, email, "administrator_email")
         with transaction.atomic():
             self.instance.save()
             _log(actor, self.instance, ADDITION, "Created.")
@@ -197,10 +208,12 @@ class InvitationForm(forms.Form):
     )
 
     def apply(self, actor: User, tenant: Tenant) -> WorkspaceInvitation:
+        email: str = self.cleaned_data["email"]
+        _refuse_own_address(actor, email, "email")
         return invite_workspace_member(
             actor,
             tenant.pk,
-            self.cleaned_data["email"],
+            email,
             role=self.cleaned_data["role"] or WorkspaceRole.VIEWER,
             language=self.cleaned_data["language"],
             platform=True,
@@ -270,13 +283,15 @@ def workspace_context(tenant: Tenant) -> dict[str, Any]:
         (member.user for member in members if member.role == WorkspaceRole.ADMIN), None
     )
     invitations = list(pending_invitations(tenant.pk).order_by("-created_at", "-pk"))
-    capacities = dict(
-        Plant.objects.filter(region__tenant=tenant)
-        .annotate(
-            capacity=Coalesce("current_configuration__dc_capacity_mw", "submission__dc_capacity_mw")
-        )
-        .values_list("region_id", "capacity")
-    )
+    capacities: dict[int, float] = {}
+    now = timezone.now()
+    plants = with_latest_capacity(
+        Plant.objects.filter(active_region("region__"), region__tenant=tenant)
+    ).select_related("region")
+    for plant in plants:
+        _revision, rows = plant_capacity(plant)
+        if (current := in_force(rows, local_day(now, plant.region.timezone))) is not None:
+            capacities[plant.region_id] = current.dc_capacity_mw
     return {
         "tenant": tenant,
         "administrator": member_label(administrator) if administrator else "",

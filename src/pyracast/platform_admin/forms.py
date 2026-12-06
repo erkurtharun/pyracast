@@ -8,7 +8,7 @@ from django.core.exceptions import ValidationError
 from django.http import HttpRequest, HttpResponse, QueryDict
 from django.template.response import TemplateResponse
 from django.utils.translation import gettext as _
-from django.utils.translation import gettext_lazy
+from django.utils.translation import gettext_lazy, pgettext_lazy
 from django.views.decorators.debug import sensitive_variables
 
 from pyracast.accounts.inputs import SecondFactorReauthenticateInput
@@ -22,6 +22,7 @@ from pyracast.connections.models import (
     SiteBinding,
 )
 from pyracast.connections.setup import BindingSpec, ExistingAccount, NewAccount
+from pyracast.eic import EIC_PATTERN
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.notifications.models import MAX_RECIPIENT_LIMIT
 from pyracast.plants.approval import ReviewSnapshot
@@ -155,13 +156,17 @@ def form_page(
 class EpiasConnectionForm(forms.Form):
     provider_plant_id = forms.IntegerField(min_value=1, label=gettext_lazy("EPİAŞ plant ID"))
     expected_eic = forms.RegexField(
-        r"^[A-Za-z0-9-]{16}$",
+        rf"^(?ai:{EIC_PATTERN})$",
         min_length=16,
         max_length=16,
+        strip=True,
         label="EIC",
         help_text=gettext_lazy("Enter the plant's 16-character EIC to confirm its identity."),
         error_messages={"invalid": gettext_lazy("Use exactly 16 letters, digits or hyphens.")},
     )
+
+    def clean_expected_eic(self) -> str:
+        return str(self.cleaned_data["expected_eic"]).upper()
 
 
 BINDING_FIELDS = tuple(field.name for field in fields(BindingSpec))
@@ -344,6 +349,10 @@ class ConfirmationForm(SecondFactorReauthenticateInput):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.fields["code"].label = gettext_lazy("Authenticator or recovery code")
+
+
+class SupportEntryForm(forms.Form):
+    reason = forms.CharField(max_length=200, label=pgettext_lazy("support entry", "Reason"))
 
 
 class WorkspaceSettingsForm(forms.Form):

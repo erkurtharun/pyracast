@@ -8,6 +8,7 @@ from pyracast.accounts.adapters import AccountAdapter
 from pyracast.accounts.models import (
     OutboundMail,
     OutboundMailKind,
+    SupportVisit,
     WorkspaceAdminChange,
     WorkspaceInvitation,
     WorkspaceMemberRemoval,
@@ -35,7 +36,7 @@ from tests.support.domain import NOW, System
 from tests.support.invariants import stored_again
 from tests.support.method_email import TOMORROW, issue
 from tests.support.method_issues import enroll
-from tests.support.notifications import SLOT
+from tests.support.notifications import SLOT, member_set
 from tests.support.plant_operations import publish_snapshot, ready_run, snapshot_for
 
 MARKER_FORECAST = 913.5827
@@ -139,6 +140,15 @@ def console_records(monkeypatch: pytest.MonkeyPatch) -> ConsoleRecords:
     WorkspaceMemberRemoval.objects.create(
         tenant=system.tenant, actor=system.member, user=system.admin
     )
+    SupportVisit.objects.create(
+        user=system.admin,
+        tenant_id=system.tenant.pk,
+        workspace=system.tenant.name,
+        reason="Review a forecast",
+        session_digest="a" * 64,
+        started_at=NOW,
+        ends_at=NOW + timedelta(minutes=30),
+    )
     RegionLocationChangeRequest.objects.create(
         region=system.region,
         requested_by=system.member,
@@ -151,6 +161,7 @@ def console_records(monkeypatch: pytest.MonkeyPatch) -> ConsoleRecords:
         system.member,
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         language="en",
         enabled=True,
         recipients=[MARKER_RECIPIENT],

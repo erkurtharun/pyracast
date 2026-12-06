@@ -60,7 +60,6 @@ def another_plant(system: System, name: str, *, approved: bool) -> SiteBinding:
         name=name,
         latitude=41,
         longitude=30,
-        timezone="Europe/Istanbul",
     )
     binding = seed_binding(
         system.admin,

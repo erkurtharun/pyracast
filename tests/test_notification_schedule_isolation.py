@@ -26,7 +26,15 @@ from pyracast.regions.models import Region
 from pyracast.regions.operations import submit_region
 from tests.support.domain import NOW, FakeAdapter, System, seed_binding
 from tests.support.notification_recipient_validation import recipient
-from tests.support.notifications import SLOT, candidates, configured, schedule_addresses, store
+from tests.support.notifications import (
+    SLOT,
+    candidates,
+    configured,
+    member_bound,
+    member_set,
+    schedule_addresses,
+    store,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -36,7 +44,11 @@ def another_tenant_schedule(system: System) -> ReminderSchedule:
     tenant = Tenant.objects.create(name="Healthy tenant")
     Membership.objects.create(user=user, tenant=tenant, role=WorkspaceRole.ADMIN)
     region = submit_region(
-        user, tenant.pk, name="Healthy site", latitude=41, longitude=30, timezone="Europe/Istanbul"
+        user,
+        tenant.pk,
+        name="Healthy site",
+        latitude=41,
+        longitude=30,
     )
     binding = seed_binding(
         system.admin,
@@ -52,6 +64,7 @@ def another_tenant_schedule(system: System) -> ReminderSchedule:
         user,
         tenant.pk,
         region.pk,
+        expected_member_set=member_set(tenant.pk),
         language="en",
         enabled=True,
         recipients=[user.email],
@@ -68,6 +81,7 @@ def test_request_and_application_reject_oversized_recipients_without_changing_sc
             system.member,
             system.tenant.pk,
             system.region.pk,
+            expected_member_set=member_set(system.tenant.pk),
             language="en",
             enabled=True,
             recipients=[address],
@@ -76,16 +90,21 @@ def test_request_and_application_reject_oversized_recipients_without_changing_sc
         )
     client = APIClient()
     client.force_authenticate(system.member)
+    url = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/reminders/"
     response = client.put(
-        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/reminders/",
-        {
-            "enabled": True,
-            "include_workspace_members": False,
-            "recipients": [address],
-            "times": ["10:00"],
-            "language": "en",
-            "expected_revision": 1,
-        },
+        url,
+        member_bound(
+            client,
+            url,
+            {
+                "enabled": True,
+                "include_workspace_members": False,
+                "recipients": [address],
+                "times": ["10:00"],
+                "language": "en",
+                "expected_revision": 1,
+            },
+        ),
         format="json",
     )
     assert response.status_code == 400
@@ -129,6 +148,7 @@ def test_slot_database_failure_rolls_back_its_recipients_before_another_tenant_c
         system.member,
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         language="en",
         enabled=True,
         recipients=["first@example.com", "second@example.com"],

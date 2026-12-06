@@ -29,6 +29,7 @@ from pyracast.notifications.recipients import (
     disclosure_digest,
     effective,
     explicit_recipients,
+    member_set_digest,
     placements,
     reads_people,
     recipient_key,
@@ -110,7 +111,6 @@ class ReminderOverview:
     revision: int
     include_workspace_members: bool
     hide_recipients: bool
-    hidden_by_departure: bool | None
     language: str
     times: list[str]
     morning_update: str | None
@@ -120,6 +120,7 @@ class ReminderOverview:
     recipient_limit_exceeded: bool
     daily_reminder_limit: int
     addresses: ReminderAddresses | None
+    member_set: str | None
     deliveries: list[ReminderDelivery]
     disclosure: str | None = None
 
@@ -308,7 +309,6 @@ def reminder_overview(
         revision=schedule.revision,
         include_workspace_members=schedule.include_workspace_members,
         hide_recipients=schedule.hide_recipients and schedule.pk is not None,
-        hidden_by_departure=schedule.hidden_by_departure if administrator else None,
         language=schedule.language,
         times=list(schedule.times),
         morning_update=_morning_update(schedule.region, now),
@@ -318,6 +318,7 @@ def reminder_overview(
         recipient_limit_exceeded=len(assessment.recipients) > limit,
         daily_reminder_limit=MAX_REMINDER_TIMES,
         addresses=addresses,
+        member_set=member_set_digest(members) if administrator else None,
         deliveries=[
             _delivery(delivery, now, administrator=administrator) for delivery in deliveries
         ],

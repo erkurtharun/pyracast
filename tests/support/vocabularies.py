@@ -17,6 +17,8 @@ from pyracast.accounts.language import save_user_language
 from pyracast.accounts.models import (
     Membership,
     OutboundMail,
+    SupportRead,
+    SupportVisit,
     Tenant,
     UserLanguagePreference,
     WorkspaceInvitation,
@@ -66,11 +68,14 @@ from pyracast.notifications.models import (
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.serializers import ReminderInput
 from pyracast.plants.approval import decide_review
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import (
     CalibrationRun,
     MeasurementBasis,
     MethodIssue,
     MethodIssueStatus,
+    Plant,
+    PlantCapacity,
     PlantConfiguration,
     PlantEvent,
     PlantProductionPlan,
@@ -95,12 +100,12 @@ from tests.support.change_request_boundaries import (
     make_request_case,
     production_request,
 )
-from tests.support.domain import NOW, make_system, provider_key
+from tests.support.domain import NOW, make_system, plant_today, provider_key
 from tests.support.epias_api import archive_source
 from tests.support.incident_calibration import incident
 from tests.support.metering import connected
-from tests.support.method_issues import SLOT, VERSION, enroll
-from tests.support.notifications import chosen, configured, ready
+from tests.support.method_issues import SLOT, VERSION, capacity_of, enroll
+from tests.support.notifications import chosen, configured, member_set, ready
 from tests.support.plant_operations import make_plant, saved_actuals, snapshot_for
 
 OUTSIDE = "xx"
@@ -192,6 +197,25 @@ def assert_database_rejects(row: models.Model, values: dict[str, object]) -> Non
     with pytest.raises(IntegrityError) as raised, transaction.atomic():
         type(row)._default_manager.filter(pk=row.pk).update(**values)
     assert isinstance(raised.value.__cause__, CheckViolation)
+
+
+def _support_visit(_monkeypatch: pytest.MonkeyPatch) -> SupportVisit:
+    user = User.objects.create(username="support")
+    return SupportVisit.objects.create(
+        user=user,
+        tenant_id=1,
+        workspace="Workspace",
+        reason="Review",
+        session_digest="a" * 64,
+        started_at=NOW,
+        ends_at=NOW + timedelta(minutes=30),
+    )
+
+
+def _support_read(monkeypatch: pytest.MonkeyPatch) -> SupportRead:
+    return SupportRead.objects.create(
+        visit=_support_visit(monkeypatch), screen="portfolio", read_at=NOW
+    )
 
 
 def assert_serializer_rejects(case: InputVocabulary, value: str) -> None:
@@ -322,7 +346,8 @@ def _plant_submission(monkeypatch: pytest.MonkeyPatch) -> models.Model:
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Plant", dc_capacity_mw=1),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
+        Values(1, 1),
     )
     return PlantSubmission.objects.get(plant=plant)
 
@@ -410,10 +435,15 @@ def _plant_event(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     return PlantEvent.objects.filter(plant=make_plant(monkeypatch)[1]).earliest("pk")
 
 
+def _plant_capacity(monkeypatch: pytest.MonkeyPatch) -> models.Model:
+    return capacity_of(make_plant(monkeypatch)[1])
+
+
 def _method_issue(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     system, plant = make_plant(monkeypatch)
     return MethodIssue.objects.create(
         plant=plant,
+        capacity=capacity_of(plant),
         facts=enroll(system, plant, monkeypatch),
         version=VERSION,
         slot_at=SLOT,
@@ -527,6 +557,8 @@ def _outage_reference_decision(monkeypatch: pytest.MonkeyPatch) -> models.Model:
 
 
 STORED_VOCABULARIES = (
+    StoredVocabulary(SupportVisit, "closing", _support_visit, published=False),
+    StoredVocabulary(SupportRead, "screen", _support_read, published=False),
     StoredVocabulary(Membership, "role", _membership),
     StoredVocabulary(WorkspaceInvitation, "role", _invitation),
     StoredVocabulary(WorkspaceInvitation, "delivery_status", _invitation, retired=("accepted",)),
@@ -567,6 +599,7 @@ STORED_VOCABULARIES = (
     StoredVocabulary(EpiasSnapshot, "source_kind", _epias_snapshot),
     StoredVocabulary(OfficialScheduleJob, "status", _official_schedule_job),
     StoredVocabulary(OfficialScheduleJob, "last_error", _official_schedule_job),
+    StoredVocabulary(OfficialScheduleJob, "last_call", _official_schedule_job, published=False),
     StoredVocabulary(ScheduleDiscoveryJob, "status", _official_schedule_discovery_job),
     StoredVocabulary(
         ScheduleDiscoveryJob,
@@ -592,6 +625,7 @@ STORED_VOCABULARIES = (
     ),
     StoredVocabulary(CalibrationRun, "assessment", _calibration_run, published=False),
     StoredVocabulary(PlantEvent, "action", _plant_event),
+    StoredVocabulary(PlantCapacity, "origin", _plant_capacity, published=False),
     StoredVocabulary(MethodIssue, "version", _method_issue, published=False),
     StoredVocabulary(MethodIssue, "mode", _method_issue, published=False),
     StoredVocabulary(MethodIssue, "origin", _method_issue, published=False),
@@ -714,12 +748,22 @@ def _submit_incident_kind(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], ob
 
 def _create_plant(monkeypatch: pytest.MonkeyPatch) -> Callable[..., object]:
     system = make_system()
-    return lambda **values: create_plant(
-        system.member,
-        system.tenant.pk,
-        system.region.pk,
-        PlantParameters(name="Plant", dc_capacity_mw=1, **values),
-    )
+
+    def create(*, mounting_type: str = "fixed", measurement_basis: str = "net_export") -> Plant:
+        return create_plant(
+            system.member,
+            system.tenant.pk,
+            system.region.pk,
+            PlantParameters(
+                name="Plant",
+                production_start=plant_today(),
+                mounting_type=mounting_type,
+                measurement_basis=measurement_basis,
+            ),
+            Values(1, 1),
+        )
+
+    return create
 
 
 def _measurement_basis(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], object]:
@@ -766,6 +810,7 @@ def _configure_reminders(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], obj
         system.member,
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         enabled=True,
         recipients=["ops@example.test"],
         times=["10:00"],
@@ -779,7 +824,13 @@ def _reserve_request(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], object]
     return lambda purpose: reserve_account_request(account, NOW, purpose=cast(Any, purpose))
 
 
-PLANT_DATA: dict[str, object] = {"name": "Plant", "dc_capacity_mw": 1}
+PLANT_DATA: dict[str, object] = {
+    "name": "Plant",
+    "dc_capacity_mw": 1,
+    "export_limit_mw": 1,
+    "mounting_type": "fixed",
+    "production_start": "2025-10-23",
+}
 OBSERVATION_DATA: dict[str, object] = {
     "starts_at": "2026-11-09T12:00:00Z",
     "ends_at": "2026-11-09T13:00:00Z",
@@ -897,7 +948,7 @@ INPUT_VOCABULARIES = (
         "mounting_type",
         _mounting_type,
         accepted="tracking",
-        error="Choose a mounting.",
+        error="Choose the panel mounting.",
     ),
     InputVocabulary(
         "observation_quality",
@@ -950,6 +1001,9 @@ FREE_TEXT = frozenset(
         ("accounts.Tenant", "name"),
         ("accounts.WorkspaceInvitation", "email"),
         ("accounts.WorkspaceInvitation", "token_hash"),
+        ("accounts.SupportVisit", "workspace"),
+        ("accounts.SupportVisit", "reason"),
+        ("accounts.SupportVisit", "session_digest"),
         ("accounts.AuthenticationCacheEntry", "cache_key"),
         ("regions.Region", "name"),
         ("regions.Region", "timezone"),
@@ -978,12 +1032,15 @@ FREE_TEXT = frozenset(
         ("metering.EpiasSnapshot", "endpoint"),
         ("metering.EpiasSnapshot", "normalization_policy"),
         ("metering.EpiasSnapshot", "content_sha256"),
+        ("metering.OfficialScheduleJob", "last_call_status"),
         ("metering.OfficialScheduleMapping", "plant_eic"),
         ("metering.OfficialScheduleSnapshot", "content_sha256"),
         ("metering.OfficialScheduleUnit", "uevcb_eic"),
         ("metering.OfficialScheduleUnit", "name"),
         ("plants.Plant", "name"),
+        ("plants.PlantConfiguration", "eic"),
         ("plants.PlantConfiguration", "timezone"),
+        ("plants.PlantSubmission", "eic"),
         ("plants.PlantProductionPlan", "source_version"),
         ("plants.PlantProductionPlanHour", "currency"),
         ("plants.ProductionObservation", "source"),

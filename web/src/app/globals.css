@@ -66,12 +66,68 @@ summary:focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible,
-.table-scroll:focus-visible {
+.table-scroll:focus-visible,
+.capacity-row:focus {
     outline: 3px solid var(--amber-684);
     outline-offset: 3px;
 }
 .shell {
     min-height: 100dvh;
+}
+.support-shell {
+    min-height: 100dvh;
+}
+.support-shell > .topbar {
+    display: flex;
+    min-height: 44px;
+}
+.support-navigation {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    padding-inline: var(--space-2);
+    border-bottom: 1px solid var(--line);
+}
+.support-navigation > button {
+    min-width: 44px;
+    min-height: 44px;
+    max-width: 100%;
+    padding-inline: var(--space-2);
+    border: 0;
+    background: transparent;
+    color: inherit;
+    overflow-wrap: anywhere;
+}
+.support-navigation > button[aria-current="page"] {
+    font-weight: 700;
+    text-decoration: underline;
+    text-underline-offset: 0.25em;
+}
+.support-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    column-gap: var(--space-2);
+    padding-inline: var(--space-2);
+    background: var(--forest);
+    color: var(--cream);
+}
+.support-strip > button {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 var(--space-2);
+    border: 0;
+    background: transparent;
+    color: inherit;
+    text-decoration: underline;
+}
+.support-strip > button:focus-visible {
+    outline-color: var(--amber);
+    outline-offset: -3px;
+}
+.support-shell .text-button {
+    min-width: 44px;
 }
 .sidebar {
     width: 248px;
@@ -735,6 +791,9 @@ details + .toolbar {
 .field-hint {
     color: var(--muted);
 }
+.field-warning {
+    color: var(--amber-755);
+}
 .field-error {
     color: var(--red-616);
 }
@@ -796,8 +855,7 @@ details + .toolbar {
     padding-left: var(--space-5);
     font-size: 13px;
 }
-.reminder-members li,
-.delivery-recipients {
+.reminder-members li {
     overflow-wrap: anywhere;
 }
 .recipient-label {
@@ -840,6 +898,66 @@ fieldset {
     width: 18px;
     height: 18px;
     accent-color: var(--teal-753);
+}
+.mounting-field {
+    grid-column: 1 / -1;
+    margin-bottom: var(--space-3);
+}
+.mounting-field legend {
+    font-size: 14px;
+    font-weight: 600;
+}
+.mounting-options,
+.capacity-period {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-4);
+}
+.mounting-options .check-field {
+    margin: 0;
+}
+.capacity-receipt:not(:empty) {
+    margin-bottom: var(--space-3);
+}
+.capacity-rows {
+    margin-top: var(--space-3);
+}
+.capacity-row {
+    display: grid;
+    gap: var(--space-1);
+    width: 100%;
+    min-height: 44px;
+    padding: var(--space-3);
+    border: 0;
+    border-bottom: 1px solid var(--neutral-133);
+    background: var(--white);
+    color: var(--ink);
+    text-align: start;
+    overflow-wrap: anywhere;
+}
+button.capacity-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+}
+button.capacity-row:hover {
+    background: var(--neutral-45);
+}
+.capacity-chevron {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    align-self: center;
+    width: 0.6em;
+    height: 0.6em;
+    margin-inline: var(--space-2);
+    border: solid var(--muted);
+    border-width: 0 2px 2px 0;
+    transform: rotate(-45deg);
+}
+.capacity-day > .button {
+    margin-bottom: var(--space-5);
+}
+.capacity-editor {
+    padding: var(--space-3) 0;
 }
 .notice {
     padding: var(--space-3-5) var(--space-4-5);
@@ -1312,6 +1430,14 @@ td {
     border-bottom: 1px solid var(--line);
     white-space: nowrap;
 }
+td.delivery-recipients,
+.delivery-recipients > div {
+    max-inline-size: min(16rem, 60vw);
+}
+td.delivery-recipients {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
 thead th {
     background: var(--surface);
     color: var(--muted);
@@ -1608,6 +1734,13 @@ details details {
 .comparison-values .comparison-interval {
     white-space: nowrap;
 }
+.comparison-range-totals,
+.comparison-range-totals th {
+    font-size: inherit;
+}
+.comparison-range-totals td {
+    white-space: nowrap;
+}
 @media (width < 600px) {
     .comparison-values :is(th, td) {
         padding-inline: var(--space-1);
@@ -1702,6 +1835,9 @@ details details {
 .onboarding {
     max-width: 900px;
     margin-inline: auto;
+}
+.onboarding-name {
+    grid-column: 1 / -1;
 }
 .onboarding-steps {
     display: flex;
@@ -2410,6 +2546,40 @@ details details {
 .readonly-form button {
     display: none;
 }
+.readonly-form input:is([type="checkbox"], [type="radio"]):disabled {
+    appearance: none;
+    display: inline-grid;
+    place-content: center;
+    flex: none;
+    width: 18px;
+    height: 18px;
+    vertical-align: middle;
+    border: 1px solid var(--teal-753);
+    background: var(--white);
+    opacity: 1;
+}
+.readonly-form input[type="checkbox"]:disabled {
+    border-radius: 4px;
+}
+.readonly-form input[type="radio"]:disabled {
+    border-radius: 50%;
+}
+.readonly-form input:is([type="checkbox"], [type="radio"]):disabled:checked {
+    background: var(--teal-753);
+}
+.readonly-form input[type="checkbox"]:disabled:checked::before {
+    content: "";
+    width: 8px;
+    height: 4px;
+    border: solid var(--white);
+    border-width: 0 0 2px 2px;
+    transform: translateY(-1px) rotate(-45deg);
+}
+.readonly-form input[type="radio"]:disabled:checked::before {
+    content: "";
+    border: 3px solid var(--white);
+    border-radius: 50%;
+}
 .member-list {
     list-style: none;
     padding: 0;
@@ -2730,18 +2900,28 @@ details details {
     margin-top: var(--space-5);
     padding-top: var(--space-5);
 }
+.inbox-detail-title {
+    font-size: 16px;
+}
 .proposal-comparison {
     margin: var(--space-5) 0;
     padding: var(--space-4);
     border: 1px solid var(--line);
     border-radius: 10px;
 }
+.proposal-comparison > :is(h3, h4) {
+    margin-block: var(--space-5);
+    font-size: 1em;
+    font-weight: bold;
+    line-height: inherit;
+    letter-spacing: inherit;
+}
 .proposal-values {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--space-4);
 }
-.proposal-values h5 {
+.proposal-values :is(h4, h5) {
     margin: var(--space-3) 0 0;
     font-size: 14px;
 }

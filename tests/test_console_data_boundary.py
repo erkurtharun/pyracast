@@ -1,6 +1,7 @@
 """The console data boundary is a release condition."""
 
 import re
+from dataclasses import replace
 from decimal import Decimal
 from html import escape
 from urllib.parse import unquote_plus
@@ -18,6 +19,7 @@ from django.urls import URLPattern, reverse
 from pyracast.accounts.models import (
     Membership,
     OutboundMail,
+    SupportVisit,
     Tenant,
     WorkspaceAdminChange,
     WorkspaceMemberRemoval,
@@ -50,6 +52,7 @@ from pyracast.plants.models import (
 from pyracast.platform_admin.site import site
 from pyracast.regions.models import AuditEvent, Region, RegionLocationChangeRequest
 from pyracast.regions.operations import submit_region
+from tests.support.admin_setup import submitted_plant
 from tests.support.api import verified_admin
 from tests.support.console_records import (
     CALIBRATION_REASON,
@@ -88,6 +91,7 @@ MARKERS = (
 
 RECORD_MODELS: tuple[type[Model], ...] = (
     Tenant,
+    SupportVisit,
     WorkspaceAdminChange,
     WorkspaceMemberRemoval,
     SiteBinding,
@@ -113,7 +117,7 @@ PAGES = (
     ("workspace_operations", (), 200),
     ("workspace_settings", (), 200),
     ("workspace_plant", ("region_id",), 200),
-    ("workspace_plant_details", ("region_id",), 200),
+    ("workspace_plant_details", ("pending_region_id",), 200),
     ("workspace_historical_import", ("region_id",), 200),
     ("workspace_official_schedules", ("region_id",), 200),
     ("workspace_retrospective", ("region_id",), 200),
@@ -138,6 +142,7 @@ POST_ONLY = {
     "workspace_language",
     "logout",
     "workspace_decision",
+    "workspace_support_open",
     "workspace_invitation_reissue",
     "workspace_invitation_revocation",
     "workspace_provider_account_key",
@@ -162,12 +167,14 @@ def record_url(model: type[Model], view: str, *args: int | str) -> str:
     return reverse(f"admin:{model._meta.label_lower.replace('.', '_')}_{view}", args=args)
 
 
-def console_pages(records: ConsoleRecords) -> list[tuple[str, int]]:
+def console_pages(records: ConsoleRecords, pending_region_id: int) -> list[tuple[str, int]]:
+    system = records.system
     arguments = {
-        "region_id": records.system.region.pk,
-        "tenant_id": records.system.tenant.pk,
-        "user_id": records.system.member.pk,
-        "account_id": records.system.account.pk,
+        "region_id": system.region.pk,
+        "pending_region_id": pending_region_id,
+        "tenant_id": system.tenant.pk,
+        "user_id": system.member.pk,
+        "account_id": system.account.pk,
     }
     pages = [
         (reverse(f"admin:{name}", args=[arguments[arg] for arg in args]), status)
@@ -215,10 +222,15 @@ def test_the_console_keeps_customer_values_out_of_pages_and_records(
     console_records: ConsoleRecords,
     language: str,
 ) -> None:
+    system = console_records.system
+    pending = submit_region(
+        system.member, system.tenant.pk, name="Plant in review", latitude=39.91, longitude=32.8
+    )
+    submitted_plant(replace(system, region=pending))
     client, _ = verified_admin()
     client.defaults["HTTP_ACCEPT_LANGUAGE"] = language
     leaks = []
-    for url, status in console_pages(console_records) + record_pages():
+    for url, status in console_pages(console_records, pending.pk) + record_pages():
         response = client.get(url)
         assert response.status_code == status, url
         assert response.headers["Content-Language"] == language, url
@@ -243,7 +255,6 @@ def test_the_console_keeps_customer_values_out_of_pages_and_records(
             assert response.status_code == 200, (url, query)
             assert response.context["page_obj"].paginator.count == 0, (url, query)
 
-    system = console_records.system
     for name, args in (("workspace_plant", (system.region.pk,)), ("workspace_operations", ())):
         assert (
             console_records.plant.name.encode()
@@ -269,7 +280,6 @@ def test_first_kgup_console_keeps_provider_values_scoped_to_the_selected_plant(
         name="Unrelated region",
         latitude=41,
         longitude=30,
-        timezone="Europe/Istanbul",
     )
     other_plant = Plant.objects.create(region=other_region, name=other_region.name)
     for plant, name, eic in (
@@ -456,7 +466,11 @@ def test_the_plant_page_links_to_its_forecast_email_records(
 ) -> None:
     system = console_records.system
     other = submit_region(
-        system.member, system.tenant.pk, name="Other", latitude=41, longitude=30, timezone="UTC"
+        system.member,
+        system.tenant.pk,
+        name="Other",
+        latitude=41,
+        longitude=30,
     )
     other_binding = seed_binding(
         system.admin,

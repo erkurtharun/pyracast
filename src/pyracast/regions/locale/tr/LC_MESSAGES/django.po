@@ -50,9 +50,6 @@ msgstr "İncelemedeki tüm santraller"
 msgid "All operations"
 msgstr "Tüm işlemler"
 
-msgid "Choose a time zone."
-msgstr "Bir saat dilimi seçin."
-
 msgid "A location change request is already in review by Pyracast."
 msgstr "Pyracast'in incelediği bir konum değişikliği talebi zaten var."
 
@@ -204,9 +201,6 @@ msgstr "Güncel sınır"
 msgid "Current location:"
 msgstr "Güncel konum:"
 
-msgid "Pyracast app"
-msgstr "Pyracast uygulaması"
-
 msgid "Panel capacity (MWp)"
 msgstr "Panel kurulu gücü (MWp)"
 
@@ -318,9 +312,6 @@ msgstr "Bir santral bulun ve açın."
 
 msgid "Fixed"
 msgstr "Sabit"
-
-msgid "Panel tilt / azimuth"
-msgstr "Panel eğimi / azimutu"
 
 msgid "Forecast"
 msgstr "Tahmin"
@@ -544,9 +535,6 @@ msgstr "Yok"
 msgid "No forecast yet."
 msgstr "Henüz tahmin yok."
 
-msgid "None saved yet"
-msgstr "Henüz kaydedilmedi"
-
 msgid "Not configured"
 msgstr "Yapılandırılmadı"
 
@@ -592,9 +580,6 @@ msgid ""
 msgstr ""
 "Yalnızca hesaplanmış ve test günlerinde denenmiş bir kalibrasyon "
 "kullanılabilir."
-
-msgid "Enter panel angles only for fixed mounting."
-msgstr "Panel açılarını yalnızca sabit montaj için girin."
 
 msgid "Open"
 msgstr "Aç"
@@ -856,9 +841,6 @@ msgstr "Talep eden"
 msgid "Requested location"
 msgstr "Talep edilen konum"
 
-msgid "Requested time zone"
-msgstr "Talep edilen saat dilimi"
-
 msgid "Requests wait until"
 msgstr "İstekler şu zamana kadar bekler:"
 
@@ -1005,12 +987,6 @@ msgstr "Başvuran"
 
 msgid "Succeeded"
 msgstr "Başarılı"
-
-msgid "Enter a panel tilt from 0 to 90°."
-msgstr "0 ile 90° arasında bir panel eğimi girin."
-
-msgid "Enter a panel azimuth of at least 0° and less than 360°."
-msgstr "0° veya daha büyük, 360°'den küçük bir panel azimutu girin."
 
 msgid "Suspend plant"
 msgstr "Santrali askıya al"
@@ -1187,9 +1163,6 @@ msgstr ""
 msgid "To do"
 msgstr "Yapılacak"
 
-msgid "Tracking"
-msgstr "Takip sistemli"
-
 msgid "Uncertain"
 msgstr "Belirsiz"
 
@@ -1201,9 +1174,6 @@ msgstr "Yayımlanmamış veri"
 
 msgid "Choose a meter point."
 msgstr "Bir ölçüm noktası seçin."
-
-msgid "Choose a mounting."
-msgstr "Bir montaj seçin."
 
 msgid "Update the private API key before validating this connection again."
 msgstr ""
@@ -1837,9 +1807,6 @@ msgstr "Yeniden giriş yapın."
 msgid "Enter a number greater than %(limit)s."
 msgstr "%(limit)s değerinden büyük bir sayı girin."
 
-msgid "Enter a number less than %(limit)s."
-msgstr "%(limit)s değerinden küçük bir sayı girin."
-
 msgid "Provider account created"
 msgstr "Sağlayıcı hesabı oluşturuldu"
 
@@ -1921,29 +1888,11 @@ msgstr "Talebi incele"
 msgid "Technical details"
 msgstr "Teknik bilgiler"
 
-msgid "Fixed mounting"
-msgstr "Sabit montaj"
-
 msgid "The plant starts in review."
 msgstr "Santral incelemede başlar."
 
 msgid "Add plant"
 msgstr "Santral ekle"
-
-msgid "Before saving"
-msgstr "Kaydetmeden önce"
-
-msgid ""
-"Saving a changed location starts a new review: the plant needs approval again."
-msgstr ""
-"Değişen konumu kaydetmek yeni bir inceleme başlatır: santralin yeniden "
-"onaylanması gerekir."
-
-msgid ""
-"Changed technical details of an approved plant are saved as a new revision."
-msgstr ""
-"Onaylı bir santralin değişen teknik bilgileri yeni bir revizyon olarak "
-"kaydedilir."
 
 msgid ""
 "Create a workspace for each customer, then add its plants and invite its "
@@ -2120,23 +2069,17 @@ msgstr "Enlem (°)"
 msgid "Longitude (°)"
 msgstr "Boylam (°)"
 
-msgid "IANA name, for example Europe/Istanbul."
-msgstr "IANA adı, örneğin Europe/Istanbul."
-
 msgid "Inverter capacity (MW AC, optional)"
 msgstr "İnverter gücü (MW AC, isteğe bağlı)"
 
-msgid "Grid export limit (MW, optional)"
-msgstr "Şebekeye veriş sınırı (MW, isteğe bağlı)"
+msgid "Capacity"
+msgstr "Kurulu güç"
 
-msgid "Panel tilt (°, optional)"
-msgstr "Panel eğimi (°, isteğe bağlı)"
+msgid "Applies from"
+msgstr "Geçerli olduğu gün"
 
-msgid "Panel azimuth (°, optional)"
-msgstr "Panel azimutu (°, isteğe bağlı)"
-
-msgid "Clockwise from north; south is 180."
-msgstr "Kuzeyden saat yönünde; güney 180'dir."
+msgid "Planned"
+msgstr "Planlandı"
 
 msgid "Reason for a location correction (optional)"
 msgstr "Konum düzeltmesinin nedeni (isteğe bağlı)"
@@ -2167,8 +2110,8 @@ msgid_plural "%(counter)s members"
 msgstr[0] "%(counter)s üye"
 msgstr[1] "%(counter)s üye"
 
-msgid "You cannot remove your own membership from this console."
-msgstr "Bu konsoldan kendi üyeliğinizi kaldıramazsınız."
+msgid "Enter the email of the person you are inviting."
+msgstr "Davet ettiğiniz kişinin e-posta adresini girin."
 
 msgid "Confirm with your authenticator"
 msgstr "Doğrulama uygulamanızla onaylayın"
@@ -3079,6 +3022,9 @@ msgstr ""
 "Pyracast bu santrali askıya aldı; bu nedenle teknik bilgileri "
 "değiştirilemez."
 
+msgid "Pyracast suspended this plant, so its location cannot be changed."
+msgstr "Pyracast bu santrali askıya aldı; bu nedenle konumu değiştirilemez."
+
 msgid "Distance of the move"
 msgstr "Taşıma mesafesi"
 
@@ -3145,12 +3091,6 @@ msgstr "Yeniden denenecek"
 
 msgid "technical details"
 msgstr "teknik bilgiler"
-
-msgid "Panel tilt (°)"
-msgstr "Panel eğimi (°)"
-
-msgid "Panel azimuth (°)"
-msgstr "Panel azimutu (°)"
 
 msgid "Technical details revision created"
 msgstr "Teknik bilgilerin yeni revizyonu oluşturuldu"
@@ -3419,15 +3359,6 @@ msgstr "Hava verisi anahtarı son güncellemede reddedildi."
 msgid "Previous day, %(time)s plant time"
 msgstr "Önceki gün, santral saatiyle %(time)s"
 
-msgid "The time zone changes from %(old)s to %(new)s: plant days and forecast email send times follow the new time zone."
-msgstr "Saat dilimi %(old)s yerine %(new)s olur: santral günleri ve tahmin e-postası gönderim saatleri yeni saat dilimine göre işler."
-
-msgid "If you approve, forecasts are not updated in time zone %(zone)s, even after the plant is approved again."
-msgstr "Onaylarsanız santral yeniden onaylansa bile %(zone)s saat diliminde tahminler güncellenmez."
-
-msgid "Forecasts are not updated in time zone %(zone)s."
-msgstr "%(zone)s saat diliminde tahminler güncellenmez."
-
 msgid "Missing forecasts"
 msgstr "Eksik tahminler"
 
@@ -3613,32 +3544,14 @@ msgstr "Arşivlenmiş gün için doğrulama sıraya alındı."
 msgid "Verification is already queued or was requested recently."
 msgstr "Doğrulama zaten sırada veya yakın zamanda istendi."
 
-msgid "Publication and collection"
-msgstr "Yayın ve veri toplama"
+msgid "Latest saved plan"
+msgstr "Son kaydedilen plan"
 
-msgid "Pyracast checks for tomorrow's first official daily generation plan from 16:00 Türkiye time. Delayed or incomplete publication is retried."
-msgstr "Pyracast, yarının ilk resmî günlük üretim programını Türkiye saatiyle 16.00'dan itibaren kontrol eder. Yayın gecikir veya eksik olursa tekrar dener."
+msgid "Plan date"
+msgstr "Plan tarihi"
 
-msgid "Tomorrow's plan"
-msgstr "Yarının programı"
-
-msgid "Incomplete publication"
-msgstr "Eksik yayın"
-
-msgid "Collection failed"
-msgstr "Veri toplama başarısız"
-
-msgid "Awaiting collection or publication"
-msgstr "Veri toplama veya yayın bekleniyor"
-
-msgid "Waiting for the publication window"
-msgstr "Yayın saati bekleniyor"
-
-msgid "No verified mapping for this date"
-msgstr "Bu tarih için doğrulanmış eşleme yok"
-
-msgid "Latest archived plan"
-msgstr "Arşivdeki son plan"
+msgid "Saved at"
+msgstr "Kayıt zamanı"
 
 msgid "Verified market unit mappings"
 msgstr "Doğrulanmış piyasa birimi eşlemeleri"
@@ -3744,9 +3657,6 @@ msgstr "Bu kuruluş ve tarih için eşleşen doğrulanabilir birim bulunamadı."
 
 msgid "Confirm the market unit and dates"
 msgstr "Piyasa birimini ve tarihleri onaylayın"
-
-msgid "Unpublished"
-msgstr "Yayımlanmadı"
 
 msgid "No verified market unit matched"
 msgstr "Doğrulanmış piyasa birimi eşleşmedi"
@@ -3903,3 +3813,152 @@ msgstr[0] ""
 msgstr[1] ""
 "Ölçüm esası %(day)s tarihinden itibaren kayıtlı %(count)s plan günü için "
 "doğrulandı."
+
+msgid "Altitude (m)"
+msgstr "Rakım (m)"
+
+msgid "Choose %(date)s or a later day, no later than today."
+msgstr "%(date)s veya sonraki, en geç bugün olan bir gün seçin."
+
+msgid "Choose %(date)s or an earlier day."
+msgstr "%(date)s veya daha önceki bir günü seçin."
+
+msgid "Choose the panel mounting."
+msgstr "Panel montajını seçin."
+
+msgid "Choose the production start date."
+msgstr "Üretime başlama tarihini seçin."
+
+msgid "Choose the production start date or a later day."
+msgstr "Üretime başlama tarihini veya daha sonraki bir günü seçin."
+
+msgid "EIC code (optional)"
+msgstr "EIC kodu (isteğe bağlı)"
+
+msgid "EIC code"
+msgstr "EIC kodu"
+
+msgid "Edit forecast details"
+msgstr "Tahmin bilgilerini düzenle"
+
+msgid "Enter 16 characters."
+msgstr "16 karakter girin."
+
+msgid "Enter a reason for this revision."
+msgstr "Bu değişiklik için bir gerekçe girin."
+
+msgid "Enter the altitude in metres."
+msgstr "Rakımı metre olarak girin."
+
+msgid "Forecast details saved."
+msgstr "Tahmin bilgileri kaydedildi."
+
+msgid "Forecast details"
+msgstr "Tahmin bilgileri"
+
+msgid "Forecasts are not yet available for fixed panels."
+msgstr "Sabit paneller için henüz tahmin yapılmıyor."
+
+msgid "Forecasts are not yet available for plants at this location."
+msgstr "Bu konumdaki santraller için henüz tahmin yapılmıyor."
+
+msgid "Production start date"
+msgstr "Üretime başlama tarihi"
+
+msgid "Single-axis tracking"
+msgstr "Tek eksenli takip"
+
+msgid "The plant is no longer active."
+msgstr "Santral artık etkin değil."
+
+msgid "These values apply from (optional)"
+msgstr "Bu değerler şu günden beri geçerli (isteğe bağlı)"
+
+msgid "These values apply from"
+msgstr "Bu değerler şu günden beri geçerli"
+
+msgid "Use data from"
+msgstr "Verilerin kullanılacağı ilk gün"
+
+msgid "Use only letters A-Z, digits or hyphens."
+msgstr "Yalnızca A-Z harfleri, rakam veya kısa çizgi kullanın."
+
+msgid "Support visit"
+msgstr "Destek ziyareti"
+
+msgid "Support visits"
+msgstr "Destek ziyaretleri"
+
+msgid "Start support visit"
+msgstr "Destek ziyareti başlat"
+
+msgid "Return to visit"
+msgstr "Ziyarete dön"
+
+msgid "Start"
+msgstr "Başlangıç"
+
+msgid "Administrator"
+msgstr "Yönetici"
+
+msgid "End"
+msgstr "Bitiş"
+
+msgid "Left"
+msgstr "Ayrıldı"
+
+msgid "Expired"
+msgstr "Süresi doldu"
+
+msgid "Replaced"
+msgstr "Yenisi açıldı"
+
+msgid "Signed out"
+msgstr "Oturum kapatıldı"
+
+msgid "Rights lost"
+msgstr "Yetki kalktı"
+
+msgid "Platform administrator accounts cannot join a workspace."
+msgstr "Platform yöneticisi hesapları bir çalışma alanına katılamaz."
+
+msgid "Data accessed"
+msgstr "Erişilen veriler"
+
+msgid "Plants and settings"
+msgstr "Santraller ve ayarlar"
+
+msgid "Production"
+msgstr "Üretim"
+
+msgid "Outages"
+msgstr "Kesintiler"
+
+msgid "Inbox"
+msgstr "Gelen kutusu"
+
+msgid "Recycle bin"
+msgstr "Geri dönüşüm kutusu"
+
+msgid "Comparison"
+msgstr "Karşılaştırma"
+
+msgid "Support visit ended."
+msgstr "Destek ziyareti sona erdi."
+
+msgctxt "support entry"
+msgid "Reason"
+msgstr "Neden"
+
+msgctxt "support ending"
+msgid "Open"
+msgstr "Açık"
+
+msgctxt "support visit count"
+msgid "None"
+msgstr "Yok"
+
+msgid "%(counter)s visit"
+msgid_plural "%(counter)s visits"
+msgstr[0] "%(counter)s ziyaret"
+msgstr[1] "%(counter)s ziyaret"

@@ -5,8 +5,6 @@ import type { Site } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import { ApiError, displayMessage } from "@/lib/api/errors";
 import { useApiList, useRefresh } from "@/lib/api/query";
-import { MISSING } from "@/lib/format/number";
-import { deviceZone } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import {
     submission,
@@ -16,6 +14,7 @@ import {
 } from "@/lib/leave-guard";
 import type { components } from "@/lib/schema";
 import {
+    CheckboxField,
     Field,
     FieldErrors,
     formText,
@@ -30,25 +29,26 @@ import {
     unplacedFields,
 } from "./onboarding-steps";
 import {
-    PlantConfigurationFields,
-    configurationInput,
+    EicField,
+    MountingField,
+    mountingInput,
 } from "./plant-configuration-fields";
-import { CoordinateField } from "./coordinate-field";
 import {
-    binnedAt,
-    coordinateValue,
-    type CoordinateAxis,
-} from "./site-location";
-import { TimezoneField } from "./timezone-field";
+    CapacityValueFields,
+    decimalValue,
+    type CapacityValues,
+} from "./capacity-value-fields";
+import { CoordinateField } from "./coordinate-field";
+import { binnedAt, coordinateValue } from "./site-location";
 
-type Trashed = components["schemas"]["TrashedRegionOutput"];
-type LocationRefusal = components["schemas"]["LocationRefusal"];
+type Schemas = components["schemas"];
+type Trashed = Schemas["TrashedRegionOutput"];
 type Status =
-    | { kind: "idle" }
+    | { kind: "idle" | "checking" | "saved" }
     | { kind: "saving"; submission: Submission }
-    | { kind: "saved" }
     | {
           kind: "error";
+          stage: "check" | "save";
           error: unknown;
           fields: Record<string, string>;
           holder: number | null;
@@ -60,13 +60,6 @@ type Offer =
     | ({ kind: "restoring"; submission: Submission } & Found)
     | ({ kind: "failed"; message: string } & Found);
 
-const stepLabels = {
-    location: "location",
-    technical: "technicalDetails",
-    review: "review",
-} as const;
-
-// The id of the workspace's plant that already holds the refused location.
 function holderOf(error: unknown): number | null {
     if (
         !(error instanceof ApiError) ||
@@ -75,26 +68,42 @@ function holderOf(error: unknown): number | null {
         typeof error.body !== "object"
     )
         return null;
-    const { region_id } = error.body as Partial<LocationRefusal>;
+    const { region_id } = error.body as Partial<Schemas["LocationRefusal"]>;
     return typeof region_id === "number" ? region_id : null;
 }
 
+function coordinates(data: FormData): Schemas["LocationInput"] {
+    return {
+        latitude: coordinateValue("latitude", formText(data, "latitude")),
+        longitude: coordinateValue("longitude", formText(data, "longitude")),
+    };
+}
+
+function declarationInput(data: FormData): Schemas["PlantInput"] {
+    const eic = formText(data, "eic");
+    const capacitiesFrom = formText(data, "capacities_from");
+    // Blank required figures go to server validation as omitted fields.
+    return {
+        name: formText(data, "name"),
+        mounting_type: mountingInput(data),
+        dc_capacity_mw: decimalValue(
+            formText(data, "dc_capacity_mw"),
+        ) as number,
+        export_limit_mw: decimalValue(
+            formText(data, "export_limit_mw"),
+        ) as number,
+        production_start: formText(data, "production_start"),
+        ...(eic && { eic }),
+        ...(capacitiesFrom && { capacities_from: capacitiesFrom }),
+    };
+}
+
 export function PlantOnboarding({
-    tenant,
     existing,
-    onCreated,
-    onCancel,
-    onOpen,
-}: {
-    tenant: number;
-    existing?: Site;
-    onCreated: (site: Site) => void;
-    onCancel: () => void;
-    onOpen: (site: number) => void;
-}) {
-    const props = { tenant, onCreated, onCancel, onOpen };
+    ...props
+}: WizardProps & { existing?: Site }) {
     return existing ? (
-        <Wizard {...props} existing={existing} trashed={[]} />
+        <Wizard {...props} existing={existing} />
     ) : (
         <NewPlant {...props} />
     );
@@ -107,22 +116,26 @@ type WizardProps = {
     onOpen: (site: number) => void;
 };
 
-// Only a new plant can land on a location that waits in the recycle bin.
 function NewPlant(props: WizardProps) {
     const trash = useApiList("/api/tenants/{tenant_id}/trash/regions/", {
         path: { tenant_id: props.tenant },
     });
-    return <Wizard {...props} trashed={trash.data?.results ?? []} />;
+    return (
+        <Wizard
+            {...props}
+            readTrash={async () => (await trash.reload()).results}
+        />
+    );
 }
 
 function Wizard({
     tenant,
     existing,
-    trashed,
+    readTrash,
     onCreated,
     onCancel,
     onOpen,
-}: WizardProps & { existing?: Site; trashed: readonly Trashed[] }) {
+}: WizardProps & { existing?: Site; readTrash?: () => Promise<Trashed[]> }) {
     const t = useTranslations("PlantOnboarding");
     const decision = useTranslations("PlantWorkspace");
     const common = useTranslations("Common");
@@ -130,26 +143,12 @@ function Wizard({
     const format = useFormat();
     const refresh = useRefresh();
     const forget = useForgetDeletion();
-    const reviewNumber = (value: unknown) =>
-        value == null || value === "" ? "" : format.recorded(Number(value));
-    const reviewAngle = (value: unknown) => {
-        const shown = reviewNumber(value);
-        return shown ? `${shown}°` : MISSING;
-    };
-    const refused = existing?.status === "rejected";
+    const rejected = existing?.status === "rejected";
+    const savesDetails = !!existing && existing.status !== "pending";
     const steps = onboardingSteps(!!existing);
-    const last = steps.length - 1;
     const [step, setStep] = useState(0);
-    const [review, setReview] = useState<Record<string, string>>({});
-    const reviewCoordinate = (axis: CoordinateAxis) => {
-        const typed = review[axis];
-        return reviewNumber(
-            typed ? coordinateValue(axis, typed) : existing?.[axis],
-        );
-    };
     const [status, setStatus] = useState<Status>({ kind: "idle" });
     const [offer, setOffer] = useState<Offer>({ kind: "none" });
-    // React disables the form only once it commits; these refs act before that and after an unmount.
     const running = useRef(false);
     const open = useRef(true);
     useEffect(() => {
@@ -159,25 +158,25 @@ function Wizard({
         };
     }, []);
     const title = useRef<HTMLHeadingElement>(null);
+    const Heading = existing ? "h1" : "h2";
     const form = useRef<HTMLFormElement>(null);
     const restoreButton = useRef<HTMLButtonElement>(null);
+    const existingButton = useRef<HTMLButtonElement>(null);
     const errorAlert = useRef<HTMLDivElement>(null);
-    // A disabled control loses focus: the restore button while it restores, the submit button
-    // while it saves.
     useEffect(() => {
         if (offer.kind === "offered" || offer.kind === "failed")
             restoreButton.current?.focus();
     }, [offer.kind]);
     useEffect(() => {
-        if (
-            status.kind === "error" &&
-            !refusalTarget(Object.keys(status.fields), !!existing)
-        )
+        if (status.kind !== "error") return;
+        if (status.holder !== null) existingButton.current?.focus();
+        else if (!refusalTarget(Object.keys(status.fields), !!existing))
             errorAlert.current?.focus();
     }, [status, existing]);
+    const checking = status.kind === "checking";
     const saving = status.kind === "saving";
-    const saved = status.kind === "saved";
-    const busy = saving || saved || offer.kind === "restoring";
+    const busy =
+        saving || status.kind === "saved" || offer.kind === "restoring";
     const [entered, setEntered] = useState(false);
     useSubmissionGuard(
         status.kind === "saving"
@@ -191,12 +190,16 @@ function Wizard({
     const holder = status.kind === "error" ? status.holder : null;
     const failure =
         status.kind === "error"
-            ? writeErrorMessage(status.error, {
-                  fallback: t("unableToSaveThisPlant"),
-              })
+            ? status.stage === "check"
+                ? Object.keys(fields).length && holder === null
+                    ? ""
+                    : holder === null
+                      ? t("unableToCheck")
+                      : displayMessage(status.error, t("unableToCheck"))
+                : writeErrorMessage(status.error, {
+                      fallback: t("unableToSaveThisPlant"),
+                  })
             : "";
-    const at = (name: (typeof steps)[number]) => steps.indexOf(name);
-    // Focus only after the commit that shows the step and re-enables its fields.
     const [focusRequest, setFocusRequest] = useState<{ field?: string }>();
     useEffect(() => {
         if (!focusRequest) return;
@@ -210,30 +213,54 @@ function Wizard({
         setStep(next);
         setFocusRequest({ field: focus });
     };
-    const advance = () => {
-        if (!form.current) return;
-        const data = new FormData(form.current);
-        setReview(
-            Object.fromEntries(
-                [...data.keys()].map((key) => [key, formText(data, key)]),
-            ),
-        );
+    const onLocation = steps[step] === "location";
+
+    function refuse(error: unknown, stage: "check" | "save") {
+        const refused = error instanceof ApiError ? error.fields : {};
+        const holder = holderOf(error);
+        setStatus({ kind: "error", stage, error, fields: refused, holder });
+        const target = refusalTarget(Object.keys(refused), !!existing);
+        if (holder !== null && !existing) setStep(0);
+        else if (target) move(target.step, target.field);
+    }
+
+    async function checkLocation(data: FormData, declineRestore = false) {
+        const place = coordinates(data);
+        const stillHere = () => {
+            if (!open.current || !form.current) return false;
+            const current = coordinates(new FormData(form.current));
+            return (
+                current.latitude === place.latitude &&
+                current.longitude === place.longitude
+            );
+        };
+        running.current = true;
+        setStatus({ kind: "checking" });
         setOffer({ kind: "none" });
-        move(step + 1);
-    };
-    const binned = (data: FormData) =>
-        step === at("location")
-            ? binnedAt(trashed, {
-                  latitude: coordinateValue(
-                      "latitude",
-                      formText(data, "latitude"),
-                  ),
-                  longitude: coordinateValue(
-                      "longitude",
-                      formText(data, "longitude"),
-                  ),
-              })
-            : null;
+        try {
+            if (!declineRestore && readTrash) {
+                const binned = binnedAt(await readTrash(), place);
+                if (!stillHere()) return;
+                if (binned) {
+                    setOffer({ kind: "offered", ...binned });
+                    return;
+                }
+            }
+            await api.post("/api/tenants/{tenant_id}/sites/location-check/", {
+                path: { tenant_id: tenant },
+                body: place,
+            });
+            if (stillHere()) move(1);
+        } catch (error) {
+            if (stillHere()) refuse(error, "check");
+        } finally {
+            running.current = false;
+            setStatus((current) =>
+                current.kind === "checking" ? { kind: "idle" } : current,
+            );
+        }
+    }
+
     async function restore(found: Found) {
         if (running.current) return;
         running.current = true;
@@ -260,13 +287,13 @@ function Wizard({
         running.current = false;
         if (open.current) onOpen(found.row.id);
     }
+
     async function submit(data: FormData) {
-        if (running.current) return;
         running.current = true;
         const own = submission();
         setStatus({ kind: "saving", submission: own });
         try {
-            const body = configurationInput(data);
+            const body = declarationInput(data);
             const site = existing
                 ? {
                       ...existing,
@@ -284,46 +311,28 @@ function Wizard({
                   }
                 : await api.post("/api/tenants/{tenant_id}/sites/", {
                       path: { tenant_id: tenant },
-                      body: {
-                          ...body,
-                          latitude: coordinateValue(
-                              "latitude",
-                              formText(data, "latitude"),
-                          ),
-                          longitude: coordinateValue(
-                              "longitude",
-                              formText(data, "longitude"),
-                          ),
-                          timezone: formText(data, "timezone"),
-                      },
+                      body: { ...body, ...coordinates(data) },
                   });
             own.confirm();
-            running.current = false;
             setStatus({ kind: "saved" });
             if (open.current) onCreated(site);
         } catch (error) {
+            refuse(error, "save");
+        } finally {
             running.current = false;
-            const refused = error instanceof ApiError ? error.fields : {};
-            setStatus({
-                kind: "error",
-                error,
-                fields: refused,
-                holder: holderOf(error),
-            });
-            const target = refusalTarget(Object.keys(refused), !!existing);
-            if (target) move(target.step, target.field);
         }
     }
+
     return (
         <section className="panel onboarding">
             <div className="section-heading">
                 <div>
-                    <h2 ref={title} tabIndex={-1}>
+                    <Heading ref={title} tabIndex={-1}>
                         {existing
                             ? t("completePlantSetup")
                             : t("addASolarPlant")}
-                    </h2>
-                    {existing && refused ? (
+                    </Heading>
+                    {rejected && (
                         <>
                             <p>{decision("rejectedNotice")}</p>
                             {existing.review_reason && (
@@ -331,15 +340,12 @@ function Wizard({
                             )}
                             <p>{decision("resubmitHelp")}</p>
                         </>
-                    ) : (
-                        <p>{t("description")}</p>
                     )}
                     {existing && (
                         <p className="fine">
                             {t("keptLocation", {
                                 latitude: format.recorded(existing.latitude),
                                 longitude: format.recorded(existing.longitude),
-                                timezone: existing.timezone,
                             })}
                         </p>
                     )}
@@ -352,64 +358,70 @@ function Wizard({
                     {t("cancel")}
                 </button>
             </div>
-            <ol
-                className="onboarding-steps"
-                aria-label={t("plantSetupProgress")}
-            >
-                {steps.map((name, index) => (
-                    <li
-                        key={name}
-                        aria-current={step === index ? "step" : undefined}
-                    >
-                        {t(stepLabels[name])}
-                    </li>
-                ))}
-            </ol>
+            {!existing && (
+                <ol
+                    className="onboarding-steps"
+                    aria-label={t("plantSetupProgress")}
+                >
+                    {steps.map((name, index) => (
+                        <li
+                            key={name}
+                            aria-current={step === index ? "step" : undefined}
+                        >
+                            {t(name)}
+                        </li>
+                    ))}
+                </ol>
+            )}
             <form
                 ref={form}
                 noValidate
-                onChange={() => setEntered(true)}
+                onChange={(event) => {
+                    setEntered(true);
+                    const field = event.target;
+                    if (
+                        field instanceof HTMLInputElement &&
+                        (field.name === "latitude" ||
+                            field.name === "longitude")
+                    ) {
+                        setOffer({ kind: "none" });
+                        if (
+                            status.kind === "error" &&
+                            (status.stage === "check" || status.holder !== null)
+                        )
+                            setStatus({ kind: "idle" });
+                    }
+                }}
                 onSubmit={(event) => {
                     event.preventDefault();
-                    if (running.current) return;
-                    const section = event.currentTarget.querySelector(
-                        `[data-step="${step}"]`,
-                    );
+                    if (running.current || busy) return;
                     const invalid = Array.from(
-                        section?.querySelectorAll<
-                            HTMLInputElement | HTMLSelectElement
-                        >("input, select") ?? [],
+                        event.currentTarget.querySelectorAll<HTMLInputElement>(
+                            "[data-step]:not([hidden]) input",
+                        ),
                     ).find((field) => !field.checkValidity());
                     if (invalid) {
                         invalid.reportValidity();
                         return;
                     }
                     const data = new FormData(event.currentTarget);
-                    const found = binned(data);
-                    if (found) setOffer({ kind: "offered", ...found });
-                    else if (step < last) advance();
+                    if (onLocation) void checkLocation(data);
                     else void submit(data);
                 }}
             >
                 <FieldErrors value={fields}>
                     <fieldset disabled={busy}>
                         {!existing && (
-                            <div
-                                data-step={at("location")}
-                                hidden={step !== at("location")}
-                            >
+                            <div data-step hidden={!onLocation}>
                                 <div className="form-grid">
-                                    <Field
-                                        label={t("plantName")}
-                                        name="name"
-                                        placeholder={t("examplePlantName")}
-                                        maxLength={200}
-                                        required
-                                    />
-                                    <TimezoneField
-                                        label={t("timezone")}
-                                        defaultValue={deviceZone()}
-                                    />
+                                    <div className="onboarding-name">
+                                        <Field
+                                            label={t("plantName")}
+                                            name="name"
+                                            maxLength={200}
+                                            required
+                                        />
+                                    </div>
                                     <CoordinateField
                                         axis="latitude"
                                         label={t("latitude")}
@@ -448,9 +460,6 @@ function Wizard({
                                                 ref={restoreButton}
                                                 className="button"
                                                 type="button"
-                                                disabled={
-                                                    offer.kind === "restoring"
-                                                }
                                                 onClick={() =>
                                                     void restore(offer)
                                                 }
@@ -465,10 +474,18 @@ function Wizard({
                                             <button
                                                 className="button secondary"
                                                 type="button"
-                                                disabled={
-                                                    offer.kind === "restoring"
-                                                }
-                                                onClick={advance}
+                                                onClick={() => {
+                                                    if (
+                                                        form.current &&
+                                                        !running.current
+                                                    )
+                                                        void checkLocation(
+                                                            new FormData(
+                                                                form.current,
+                                                            ),
+                                                            true,
+                                                        );
+                                                }}
                                             >
                                                 {t("addNewPlant")}
                                             </button>
@@ -477,142 +494,55 @@ function Wizard({
                                 )}
                             </div>
                         )}
-                        <div
-                            data-step={at("technical")}
-                            hidden={step !== at("technical")}
-                        >
-                            <PlantConfigurationFields
-                                includeName={!!existing}
-                                name={existing?.name}
-                            />
-                        </div>
-                        <div
-                            data-step={at("review")}
-                            hidden={step !== at("review")}
-                        >
-                            <h3>{t("checkYourPlantDetails")}</h3>
-                            <dl className="review-grid">
-                                <div>
-                                    <dt>{t("plant")}</dt>
-                                    <dd>
-                                        {review.name ?? existing?.name ?? ""}
-                                    </dd>
-                                </div>
-                                <div>
-                                    <dt>{t("location")}</dt>
-                                    <dd>
-                                        {t("coordinates", {
-                                            latitude:
-                                                reviewCoordinate("latitude"),
-                                            longitude:
-                                                reviewCoordinate("longitude"),
-                                        })}
-                                    </dd>
-                                </div>
-                                <div>
-                                    <dt>{t("timezone")}</dt>
-                                    <dd>
-                                        {review.timezone ??
-                                            existing?.timezone ??
-                                            ""}
-                                    </dd>
-                                </div>
-                                <div>
-                                    <dt>{t("dcNameplate")}</dt>
-                                    <dd>
-                                        {reviewNumber(review.dc_capacity_mw)}
-                                    </dd>
-                                </div>
-                                <div>
-                                    <dt>{t("inverterACCapacity")}</dt>
-                                    <dd>
-                                        {review.inverter_capacity_mw
-                                            ? reviewNumber(
-                                                  review.inverter_capacity_mw,
-                                              )
-                                            : t("unknown")}
-                                    </dd>
-                                </div>
-                                <div>
-                                    <dt>{t("gridExportLimit")}</dt>
-                                    <dd>
-                                        {review.export_limit_mw
-                                            ? reviewNumber(
-                                                  review.export_limit_mw,
-                                              )
-                                            : t("unknown")}
-                                    </dd>
-                                </div>
-                                <div>
-                                    <dt>{t("measurementPoint")}</dt>
-                                    <dd>
-                                        {review.measurement_basis ===
-                                        "ac_generation"
-                                            ? t("acGeneration")
-                                            : t("netExport")}
-                                    </dd>
-                                </div>
-                                <div>
-                                    <dt>{t("mounting")}</dt>
-                                    <dd>
-                                        {review.mounting_type === "fixed"
-                                            ? t("mountingFixed")
-                                            : review.mounting_type ===
-                                                "tracking"
-                                              ? t("mountingTracking")
-                                              : t("mountingUnknown")}
-                                        {review.mounting_type === "fixed"
-                                            ? t("geometry", {
-                                                  tilt: reviewAngle(
-                                                      review.surface_tilt_degrees,
-                                                  ),
-                                                  azimuth: reviewAngle(
-                                                      review.surface_azimuth_degrees,
-                                                  ),
-                                              })
-                                            : ""}
-                                    </dd>
-                                </div>
-                            </dl>
-                            <Notice>
-                                {refused
-                                    ? t("resubmitAfterSave")
-                                    : t("approvalNotice")}
-                            </Notice>
+                        <div data-step hidden={onLocation}>
+                            <DeclarationFields name={existing?.name} />
                         </div>
                         <div className="form-footer onboarding-actions">
-                            {step > 0 && (
+                            {!onLocation && !existing && (
                                 <button
                                     className="button secondary"
                                     type="button"
-                                    onClick={() => move(step - 1)}
+                                    onClick={() => move(0)}
                                 >
                                     {t("back")}
                                 </button>
                             )}
-                            <button className="button" type="submit">
-                                {step < last
-                                    ? t("continue")
-                                    : refused
-                                      ? saving
-                                          ? common("saving")
-                                          : decision("saveConfiguration")
-                                      : saving
-                                        ? t("submitting")
-                                        : t("submitPlantForApproval")}
-                            </button>
+                            {offer.kind === "none" && (
+                                <button
+                                    className="button"
+                                    type="submit"
+                                    disabled={checking}
+                                >
+                                    {onLocation
+                                        ? checking
+                                            ? t("checkingLocation")
+                                            : t("continue")
+                                        : savesDetails
+                                          ? saving
+                                              ? common("saving")
+                                              : decision("saveConfiguration")
+                                          : saving
+                                            ? t("submitting")
+                                            : t("submitPlantForApproval")}
+                                </button>
+                            )}
                         </div>
+                        {rejected && (
+                            <p className="fine">{t("resubmitAfterSave")}</p>
+                        )}
                     </fieldset>
                 </FieldErrors>
-                {status.kind === "error" && (
+                {status.kind === "error" && (failure || holder !== null) && (
                     <div
                         className="notice error"
                         role="alert"
                         tabIndex={-1}
                         ref={errorAlert}
                     >
-                        <UnconfirmedTitle error={status.error} />
-                        <p>{failure}</p>
+                        {status.stage === "save" && (
+                            <UnconfirmedTitle error={status.error} />
+                        )}
+                        {failure && <p>{failure}</p>}
                         {unplacedFields(fields, !!existing, failure).map(
                             ([field, message]) => (
                                 <p key={field}>{message}</p>
@@ -620,6 +550,7 @@ function Wizard({
                         )}
                         {holder !== null && (
                             <button
+                                ref={existingButton}
                                 className="button secondary"
                                 type="button"
                                 onClick={() => onOpen(holder)}
@@ -631,5 +562,60 @@ function Wizard({
                 )}
             </form>
         </section>
+    );
+}
+
+function DeclarationFields({ name }: { name?: string }) {
+    const t = useTranslations("PlantConfiguration");
+    const [values, setValues] = useState<CapacityValues>({
+        dc_capacity_mw: "",
+        export_limit_mw: "",
+    });
+    const [dates, setDates] = useState({ start: "", changed: false });
+    return (
+        <div className="form-grid">
+            {name !== undefined && (
+                <Field
+                    label={t("plantName")}
+                    name="name"
+                    defaultValue={name}
+                    maxLength={200}
+                    required
+                />
+            )}
+            <MountingField />
+            <CapacityValueFields
+                values={values}
+                onChange={(field, value) =>
+                    setValues({ ...values, [field]: value })
+                }
+            />
+            <Field
+                label={t("productionStart")}
+                name="production_start"
+                type="date"
+                required
+                onChange={(event) =>
+                    setDates({ ...dates, start: event.currentTarget.value })
+                }
+            />
+            <div>
+                <CheckboxField
+                    label={t("capacityChanged")}
+                    checked={dates.changed}
+                    onChange={(changed) => setDates({ ...dates, changed })}
+                />
+                {dates.changed && (
+                    <Field
+                        label={t("capacityFrom")}
+                        name="capacities_from"
+                        type="date"
+                        min={dates.start || undefined}
+                        required
+                    />
+                )}
+            </div>
+            <EicField />
+        </div>
     );
 }

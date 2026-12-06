@@ -1,6 +1,7 @@
 "use client";
 import { useTranslations } from "next-intl";
 import type { Tenant } from "@/lib/api";
+import { useCanManageWorkspace } from "@/ui/workspace-access";
 import { usePageTitle } from "@/ui/page-title";
 import { InviteMember } from "./members/invite-member";
 import { MemberList } from "./members/member-list";
@@ -10,10 +11,11 @@ export function WorkspaceMembers({
     tenant,
     userId,
 }: {
-    tenant: Tenant;
+    tenant: Pick<Tenant, "id" | "name">;
     userId: number;
 }) {
     const t = useTranslations("WorkspaceMembers");
+    const manage = useCanManageWorkspace();
     usePageTitle(`${t("title")} · ${tenant.name}`);
     return (
         <>
@@ -23,8 +25,8 @@ export function WorkspaceMembers({
                     <h1>{t("title")}</h1>
                 </div>
             </div>
-            <InviteMember tenantId={tenant.id} />
-            <MemberList tenant={tenant} userId={userId} />
+            {manage && <InviteMember tenantId={tenant.id} />}
+            <MemberList tenantId={tenant.id} userId={userId} />
             <PendingInvitations tenantId={tenant.id} />
         </>
     );

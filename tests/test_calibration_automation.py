@@ -44,7 +44,7 @@ from tests.support.calibration_automation import (
     import_fit_history,
     promote,
 )
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, System, declared_start
 from tests.support.plant_operations import make_plant, ready_run, request_run
 from tests.support.plant_training import actual_snapshot_for
 
@@ -250,7 +250,14 @@ def test_a_revision_keeps_the_calibration_schedule_and_supersedes_the_open_run(
     pending = request_run(system, plant)
 
     revised = revise_plant(
-        system.member, *scope[1:], PlantParameters(name="Plant", dc_capacity_mw=140)
+        system.member,
+        *scope[1:],
+        PlantParameters(
+            production_start=declared_start(plant),
+            mounting_type="fixed",
+            name="Plant",
+            inverter_capacity_mw=140,
+        ),
     )
 
     assert revised.current_configuration_id != pending.configuration_id
@@ -637,7 +644,16 @@ def test_auto_promotion_rejects_stale_incumbent_and_configuration(
     set_calibration_automation(*scope, enabled=True)
     assert not promote(plant.pk, candidate)
     assert "changed" in PlantEvent.objects.latest("pk").details["reason"]
-    revise_plant(system.member, *scope[1:], PlantParameters(name="Changed", dc_capacity_mw=140))
+    revise_plant(
+        system.member,
+        *scope[1:],
+        PlantParameters(
+            production_start=declared_start(plant),
+            mounting_type="fixed",
+            name="Changed",
+            inverter_capacity_mw=140,
+        ),
+    )
     set_calibration_automation(*scope, enabled=True)
     assert not promote(plant.pk, candidate)
     assert PlantEvent.objects.latest("pk").details["reason"] == "configuration_changed"

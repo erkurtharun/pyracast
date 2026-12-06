@@ -19,6 +19,7 @@ from pyracast.notifications.models import (
     NotificationDeliveryStatus,
     NotificationSettings,
 )
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import MeasurementBasis, PlantEventAction
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.sites import submit_site
@@ -27,7 +28,7 @@ from pyracast.regions.models import AuditAction, LocationChangeStatus, Region, R
 from pyracast.regions.operations import request_location_change
 from tests.support.admin_setup import admin_system, setup_url, submitted_plant
 from tests.support.api import verified_admin
-from tests.support.domain import make_system
+from tests.support.domain import make_system, plant_today
 from tests.support.plant_operations import make_plant
 from tests.support.workspaces import verified_account
 
@@ -77,7 +78,6 @@ def test_the_console_calls_itself_the_pyracast_console(
                 ">Withdraw<",
                 ">Panel capacity (MWp)</th>",
                 '<td data-label="Panel capacity (MWp)">1.5</td>',
-                ">Pyracast app</a>",
             ),
         ),
         (
@@ -89,7 +89,6 @@ def test_the_console_calls_itself_the_pyracast_console(
                 ">Geri çek<",
                 ">Panel kurulu gücü (MWp)</th>",
                 '<td data-label="Panel kurulu gücü (MWp)">1,5</td>',
-                ">Pyracast uygulamas\u0131</a>",
             ),
         ),
     ],
@@ -105,16 +104,17 @@ def test_the_workspace_page_names_the_roles_and_their_actions(
     submit_site(
         owner,
         tenant.pk,
-        PlantParameters(name="Console site", dc_capacity_mw=1.5),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Console site"),
+        Values(1.5, 1.5),
         latitude=41,
         longitude=29,
-        timezone="Europe/Istanbul",
     )
     client, operator = verified_admin()
     invite_workspace_member(operator, tenant.pk, "guest@example.com", platform=True)
     html = page(reverse("admin:workspace_tenant", args=(tenant.pk,)), language, client)
     for text in expected:
         assert text in html
+    assert 'href="/app/w/"' not in html
 
 
 @pytest.mark.parametrize(
@@ -126,9 +126,9 @@ def test_the_workspace_page_names_the_roles_and_their_actions(
                 "<dt>Workspace</dt>",
                 "<dt>Location</dt>",
                 "<dt>Time zone</dt>",
-                "<dt>Panel capacity (MWp)</dt><dd>4.2</dd>",
+                '<td data-label="Panel capacity (MWp)">4.2</td>',
                 "<dt>Inverter capacity (MW AC)</dt><dd>4.0</dd>",
-                "<dt>Grid export limit (MW)</dt><dd>3.8</dd>",
+                '<td data-label="Grid export limit (MW)">3.8</td>',
                 "<dt>Meter point</dt><dd>Energy delivered to the grid</dd>",
                 '<h2 id="details-title">Plant</h2>',
                 ">Edit plant</a>",
@@ -151,9 +151,9 @@ def test_the_workspace_page_names_the_roles_and_their_actions(
                 "<dt>Çal\u0131şma alan\u0131</dt>",
                 "<dt>Konum</dt>",
                 "<dt>Saat dilimi</dt>",
-                "<dt>Panel kurulu gücü (MWp)</dt><dd>4,2</dd>",
+                '<td data-label="Panel kurulu gücü (MWp)">4,2</td>',
                 "<dt>İnverter gücü (MW AC)</dt><dd>4,0</dd>",
-                "<dt>Şebekeye veriş s\u0131n\u0131r\u0131 (MW)</dt><dd>3,8</dd>",
+                '<td data-label="Şebekeye veriş s\u0131n\u0131r\u0131 (MW)">3,8</td>',
                 "<dt>Ölçüm noktas\u0131</dt><dd>Şebekeye verilen enerji</dd>",
                 '<h2 id="details-title">Santral</h2>',
                 ">Santrali düzenle</a>",
@@ -280,19 +280,11 @@ def test_an_approved_plant_review_names_its_technical_details_revision(
 @pytest.mark.parametrize(
     ("language", "warning"),
     [
-        (
-            "en",
-            "The time zone changes from Europe/Istanbul to UTC: plant days "
-            "and forecast email send times follow the new time zone.",
-        ),
-        (
-            "tr",
-            "Saat dilimi Europe/Istanbul yerine UTC olur: santral günleri "
-            "ve tahmin e-postas\u0131 gönderim saatleri yeni saat dilimine göre işler.",
-        ),
+        ("en", "The plant will need approval again at its new location."),
+        ("tr", "Santralin yeni konumunda yeniden onaylanmas\u0131 gerekir."),
     ],
 )
-def test_a_location_review_warns_that_the_time_zone_changes(language: str, warning: str) -> None:
+def test_a_location_review_names_the_new_approval(language: str, warning: str) -> None:
     system = make_system()
     request_location_change(
         system.member,
@@ -301,7 +293,6 @@ def test_a_location_review_warns_that_the_time_zone_changes(language: str, warni
         expected_revision=system.region.revision,
         latitude=41,
         longitude=30,
-        timezone="UTC",
     )
     html = page(setup_url(system), language)
     paragraph = f"<p>{warning}</p>"
@@ -311,58 +302,70 @@ def test_a_location_review_warns_that_the_time_zone_changes(language: str, warni
 
 
 @pytest.mark.parametrize(
-    ("language", "expected", "gone"),
+    ("language", "expected"),
     [
-        ("en", ("<h1>Edit plant</h1>", "<legend>Technical details</legend>"), "Capacity"),
-        ("tr", ("<h1>Santrali düzenle</h1>", "<legend>Teknik bilgiler</legend>"), "Kapasite"),
+        (
+            "en",
+            ("<h1>Edit plant</h1>", "<legend>Technical details</legend>", "Production start date"),
+        ),
+        (
+            "tr",
+            (
+                "<h1>Santrali düzenle</h1>",
+                "<legend>Teknik bilgiler</legend>",
+                "Üretime başlama tarihi",
+            ),
+        ),
     ],
 )
 def test_the_plant_edit_page_names_the_plant_and_its_technical_details(
-    monkeypatch: pytest.MonkeyPatch, language: str, expected: tuple[str, ...], gone: str
+    language: str, expected: tuple[str, ...]
 ) -> None:
-    system, _plant = make_plant(monkeypatch)
+    system = make_system()
+    submitted_plant(system)
     html = page(reverse("admin:workspace_plant_details", args=(system.region.pk,)), language)
     for text in expected:
         assert text in html
-    assert html.count("<legend>") == 3
-    assert gone not in html
+    assert html.count("<legend") == 4
 
 
 @pytest.mark.parametrize(
-    ("language", "labels", "breadcrumb"),
+    ("language", "labels", "capacity_labels", "breadcrumb"),
     [
         (
             "en",
             (
                 "Technical details revision",
-                "Panel capacity (MWp)",
                 "Inverter capacity (MW AC)",
-                "Grid export limit (MW)",
                 "Mounting",
-                "Panel tilt (°)",
-                "Panel azimuth (°)",
+                "Production start date",
+                "EIC code",
                 "Meter point",
             ),
+            ("Panel capacity (MWp)", "Grid export limit (MW)"),
             "Technical details",
         ),
         (
             "tr",
             (
                 "Teknik bilgilerin revizyonu",
-                "Panel kurulu gücü (MWp)",
                 "İnverter gücü (MW AC)",
-                "Şebekeye veriş s\u0131n\u0131r\u0131 (MW)",
                 "Montaj",
-                "Panel eğimi (°)",
-                "Panel azimutu (°)",
+                "Üretime başlama tarihi",
+                "EIC kodu",
                 "Ölçüm noktas\u0131",
             ),
+            ("Panel kurulu gücü (MWp)", "Şebekeye veriş s\u0131n\u0131r\u0131 (MW)"),
             "Teknik bilgiler",
         ),
     ],
 )
 def test_the_record_browser_names_the_technical_details(
-    monkeypatch: pytest.MonkeyPatch, language: str, labels: tuple[str, ...], breadcrumb: str
+    monkeypatch: pytest.MonkeyPatch,
+    language: str,
+    labels: tuple[str, ...],
+    capacity_labels: tuple[str, ...],
+    breadcrumb: str,
 ) -> None:
     _system, plant = make_plant(monkeypatch)
     html = page(
@@ -371,6 +374,8 @@ def test_the_record_browser_names_the_technical_details(
     )
     for label in labels:
         assert f"<label>{label}:</label>" in html
+    for label in capacity_labels:
+        assert f"<label>{label}:</label>" not in html
     assert f'<a href="/admin/plants/plantconfiguration/">{breadcrumb}</a>' in html
 
 
@@ -458,7 +463,6 @@ def test_the_record_browser_shows_a_waiting_location_change_in_review(
         expected_revision=system.region.revision,
         latitude=41,
         longitude=30,
-        timezone="UTC",
     )
     html = page(reverse("admin:regions_regionlocationchangerequest_changelist"), language)
     assert f'<td class="field-status">{state}</td>' in html

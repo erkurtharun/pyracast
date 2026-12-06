@@ -54,7 +54,6 @@
         {% if user.is_authenticated %}<p class="rail-user">{% translate "Signed in as" %} <strong>{{ user.get_username }}</strong></p>{% endif %}
         <ul>
           <li><a href="/app/account/">{% translate "Account security" %}</a></li>
-          <li><a href="/app/w/">{% translate "Pyracast app" %}</a></li>
         </ul>
 
         <form method="post" action="{% url 'admin:logout' %}">
@@ -80,7 +79,6 @@
             {% if user.is_authenticated %}<p class="rail-user">{% translate "Signed in as" %} <strong>{{ user.get_username }}</strong></p>{% endif %}
             <ul>
               <li><a href="/app/account/">{% translate "Account security" %}</a></li>
-              <li><a href="/app/w/">{% translate "Pyracast app" %}</a></li>
             </ul>
 
             <form method="post" action="{% url 'admin:logout' %}">
@@ -107,7 +105,7 @@
         </div>
       {% endif %}
       {% if confirmation_needed and workspace_section != "confirm" %}
-        <p class="notice notice--warning" role="status">{% translate "Changes need a recent confirmation with your authenticator." %} <a href="{% url 'admin:workspace_confirm' %}?next={{ request.get_full_path|urlencode:'' }}" data-console-confirm>{% translate "Confirm with your authenticator" %}</a></p>
+        <p class="notice notice--warning" role="status">{% translate "Changes need a recent confirmation with your authenticator." %} <a href="{% url 'admin:workspace_confirm' %}?next={{ confirmation_next|default:request.get_full_path|urlencode:'' }}" data-console-confirm>{% translate "Confirm with your authenticator" %}</a></p>
       {% endif %}
       {% block content %}{% endblock %}
     </main>

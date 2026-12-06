@@ -68,19 +68,30 @@ export const plant = {
         id: 31,
         revision: 1,
         created_at: "2026-01-01T00:00:00Z",
-        dc_capacity_mw: 5,
         inverter_capacity_mw: 4,
-        export_limit_mw: null,
         measurement_basis: "net_export",
+        mounting_type: "tracking",
+        production_start: "2026-01-01",
+        eic: "",
     },
     parameters: {
-        dc_capacity_mw: 5,
         inverter_capacity_mw: 4,
-        export_limit_mw: null,
         measurement_basis: "net_export",
-        mounting_type: "unknown",
-        surface_tilt_degrees: null,
-        surface_azimuth_degrees: null,
+        mounting_type: "tracking",
+        production_start: "2026-01-01",
+        eic: "",
+    },
+    capacity: {
+        revision: 1,
+        rows: [
+            {
+                entry: 1,
+                first_day: "2026-01-01",
+                state: "current",
+                dc_capacity_mw: 5,
+                export_limit_mw: 4,
+            },
+        ],
     },
     parameters_revision: 1,
 } satisfies Mock<Schemas["PlantOutput"]>;
@@ -88,6 +99,7 @@ export const user = {
     id: 1,
     username: "solar.user",
     email: "solar@example.test",
+    is_platform_account: false,
     can_admin: false,
     mfa_required: false,
     has_usable_password: true,
@@ -122,7 +134,12 @@ export type AccountUser = Mock<Schemas["SessionUserOutput"]> &
 export type Account = { user: AccountUser; tag: string } | null;
 export type AccountState = { current: Account };
 export const firstAccount: NonNullable<Account> = { user, tag: "tag-a" };
-export const adminUser = { ...user, can_admin: true, mfa_required: true };
+export const adminUser = {
+    ...user,
+    is_platform_account: true,
+    can_admin: true,
+    mfa_required: true,
+};
 export const accountWith = (
     fields: Partial<AccountUser>,
 ): NonNullable<Account> => ({ ...firstAccount, user: { ...user, ...fields } });
@@ -222,16 +239,23 @@ export async function mockApi(
         } else if (path === "/api/tenants/")
             data = answer(
                 "PaginatedTenantOutputList",
-                paged([
-                    tenantRow({
-                        id: 1,
-                        name: "Sunfield Energy",
-                        role: "admin",
-                    }),
-                ]),
+                paged(
+                    account.current?.user.is_platform_account
+                        ? []
+                        : [
+                              tenantRow({
+                                  id: 1,
+                                  name: "Sunfield Energy",
+                                  role: "admin",
+                              }),
+                          ],
+                ),
             );
         else if (/\/api\/tenants\/\d+\/change-requests\/$/.test(path)) {
             data = answer("PaginatedChangeRequestSummaryOutputList", paged([]));
+        } else if (path === "/api/tenants/1/sites/location-check/") {
+            await route.fulfill({ status: 204 });
+            return;
         } else if (
             path === "/api/tenants/1/regions/" ||
             path === "/api/tenants/1/sites/"
@@ -247,21 +271,46 @@ export async function mockApi(
                 return;
             }
             if (method === "POST") {
+                const body = route
+                    .request()
+                    .postDataJSON() as Schemas["SiteInput"];
+                const { name, latitude, longitude } = body;
                 const created = {
                     ...region,
-                    ...route.request().postDataJSON(),
+                    name,
+                    latitude,
+                    longitude,
                     status: "pending",
                     reminder: null,
                     plant: {
                         ...plant,
-                        ...route.request().postDataJSON(),
+                        name,
                         current_configuration: null,
                         parameters: {
-                            ...plant.parameters,
-                            ...route.request().postDataJSON(),
+                            inverter_capacity_mw:
+                                body.inverter_capacity_mw ?? null,
+                            measurement_basis:
+                                body.measurement_basis ?? "net_export",
+                            mounting_type: body.mounting_type,
+                            production_start: body.production_start,
+                            eic: body.eic ?? "",
+                        },
+                        capacity: {
+                            revision: 1,
+                            rows: [
+                                {
+                                    entry: 1,
+                                    state: "current",
+                                    first_day:
+                                        body.capacities_from ??
+                                        body.production_start,
+                                    dc_capacity_mw: body.dc_capacity_mw,
+                                    export_limit_mw: body.export_limit_mw,
+                                },
+                            ],
                         },
                     },
-                };
+                } satisfies Mock<Schemas["SiteOutput"]>;
                 submittedSite = created;
                 submittedPlant = created.plant;
                 data = answer("SiteOutput", created);
@@ -403,7 +452,6 @@ type ReminderStore = {
     language: Schemas["LanguageEnum"];
     include: boolean;
     hide: boolean;
-    departed: boolean;
     choices: Map<number, Role>;
     revision: number;
 };
@@ -422,7 +470,6 @@ export type ReminderOptions = {
     includeMembers?: boolean;
     viewer?: (method: string) => boolean;
     hidden?: boolean;
-    hiddenByDeparture?: boolean;
     typed?: Record<string, Role | (TypedChoice & { ties?: number[] })>;
     state?: Schemas["ReminderStateEnum"];
 };
@@ -657,9 +704,21 @@ function disclosureOf(store: ReminderStore, found: People) {
     const listed = (role: Role) =>
         sent.filter((_, index) => placed[index] === role).map(identity);
     return createHash("sha256")
-        .update(JSON.stringify([store.hide, listed("to"), listed("cc")]))
+        .update(
+            JSON.stringify([
+                store.hide,
+                listed("to"),
+                listed("cc"),
+                sorted(found.active),
+            ]),
+        )
         .digest("hex");
 }
+
+const memberSetOf = (found: People) =>
+    createHash("sha256")
+        .update(JSON.stringify(sorted(found.active)))
+        .digest("hex");
 
 const BASE_DELIVERY: Delivery = {
     id: 0,
@@ -720,7 +779,6 @@ function reminderAnswer(
         language: store.saved ? store.language : requested,
         include_workspace_members: store.include,
         hide_recipients: store.hide && store.saved,
-        hidden_by_departure: administrator ? store.departed : null,
         addresses: administrator
             ? {
                   recipients: store.rows.map((row) => row.address),
@@ -743,6 +801,7 @@ function reminderAnswer(
                   })),
               }
             : null,
+        member_set: administrator ? memberSetOf(found) : null,
         recipient_limit: limit,
         recipient_count: sent.length,
         workspace_member_count: found.members.length,
@@ -780,7 +839,6 @@ function storeOf(
             language: "en",
             include: false,
             hide: false,
-            departed: false,
             choices: new Map(),
             revision: 0,
         };
@@ -808,8 +866,7 @@ function storeOf(
         times: options.times ?? ["08:00"],
         language: "en",
         include: options.includeMembers ?? false,
-        hide: options.hidden ?? options.hiddenByDeparture ?? true,
-        departed: options.hiddenByDeparture ?? false,
+        hide: options.hidden ?? true,
         choices: new Map(
             persons.flatMap((person) =>
                 person.choice ? [[person.membership, person.choice]] : [],
@@ -981,7 +1038,10 @@ function refused(
         )
     )
         return invalid("address_roles");
-    if (submitted.expected_revision !== store.revision)
+    if (
+        submitted.expected_revision !== store.revision ||
+        submitted.expected_member_set !== memberSetOf(read(persons))
+    )
         return { status: 409, code: "reminder_schedule_changed" };
     if (repeated(recipients.map(identity)))
         return {
@@ -1121,7 +1181,6 @@ function stored(
         language: payload.language,
         include: payload.include_workspace_members,
         hide: payload.hide_recipients ?? true,
-        departed: false,
         choices,
         revision: before.revision,
     };
@@ -1136,7 +1195,6 @@ const signature = (store: ReminderStore) =>
         store.language,
         store.include,
         store.hide,
-        store.departed,
         [...store.choices].sort(([a], [b]) => a - b),
     ]);
 
@@ -1281,30 +1339,30 @@ export async function reminderApi(page: Page, options: ReminderOptions = {}) {
         },
         failNext,
         depart: (membership: number) => {
-            const person = persons.find(
+            const index = persons.findIndex(
                 (found) => found.membership === membership,
-            )!;
-            person.active = false;
+            );
+            const person = persons[index];
+            if (!person) return;
+            persons.splice(index, 1);
             if (!store.saved) return;
             const keys = new Set(
                 [person.primary, ...verifiedOf(person)].map(identity),
             );
-            for (const row of store.rows)
-                if (row.ties.includes(membership))
-                    keys.add(identity(row.address));
-            const rows = store.rows.filter(
-                (row) =>
-                    !row.ties.includes(membership) &&
-                    !(!row.ties.length && keys.has(identity(row.address))),
-            );
-            if (!store.hide || rows.length !== store.rows.length)
-                store = {
-                    ...store,
-                    rows,
-                    hide: true,
-                    departed: store.departed || !store.hide,
-                    revision: store.revision + 1,
-                };
+            const held = new Set(persons.flatMap(verifiedOf).map(identity));
+            const rows = store.rows.flatMap((row) => {
+                const key = identity(row.address);
+                if (keys.has(key) && !held.has(key)) return [];
+                if (!row.ties.includes(membership)) return [row];
+                const ties = row.ties.filter((id) => id !== membership);
+                return ties.length ? [{ ...row, ties }] : [];
+            });
+            store.choices.delete(membership);
+            if (
+                rows.length !== store.rows.length ||
+                rows.some((row, index) => row !== store.rows[index])
+            )
+                store = { ...store, rows, revision: store.revision + 1 };
         },
     };
 }

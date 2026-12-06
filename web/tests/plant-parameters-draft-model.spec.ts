@@ -8,13 +8,11 @@ import {
 } from "../src/features/plant/workspace/parameters-draft";
 
 const parameters = {
-    dc_capacity_mw: 5,
     inverter_capacity_mw: 4,
-    export_limit_mw: null,
     measurement_basis: "net_export",
     mounting_type: "fixed",
-    surface_tilt_degrees: 20,
-    surface_azimuth_degrees: 180,
+    production_start: "2025-10-01",
+    eic: "",
 } satisfies NonNullable<Plant["parameters"]>;
 
 type Parameters = NonNullable<Plant["parameters"]>;
@@ -45,108 +43,88 @@ const opened = () => loadedDraft(...server(1), 0);
 test("conflicts in a row keep every edit the person made", () => {
     const first = conflictDraft(
         opened(),
-        typed(opened(), { export_limit_mw: 3 }),
-        ...server(2, { dc_capacity_mw: 6 }),
+        typed(opened(), { eic: "48W0000000001234" }),
+        ...server(2, { production_start: "2025-10-02" }),
     );
     expect(first.base).toBe(2);
     expect(first.values).toMatchObject({
-        dc_capacity_mw: 6,
-        export_limit_mw: 3,
+        production_start: "2025-10-02",
+        eic: "48W0000000001234",
     });
 
     const second = conflictDraft(
         first,
         typed(first, {}),
-        ...server(3, { dc_capacity_mw: 8 }),
+        ...server(3, { production_start: "2025-10-04" }),
     );
     expect(second.base).toBe(3);
     expect(second.values).toMatchObject({
-        dc_capacity_mw: 8,
-        export_limit_mw: 3,
+        production_start: "2025-10-04",
+        eic: "48W0000000001234",
     });
 
     const third = conflictDraft(
         second,
         typed(second, { name: "West array" }),
-        ...server(4, { dc_capacity_mw: 8, inverter_capacity_mw: 3 }),
+        ...server(4, {
+            production_start: "2025-10-04",
+            inverter_capacity_mw: 3,
+        }),
     );
     expect(third.key).toBe(3);
     expect(third.values).toMatchObject({
         name: "West array",
-        dc_capacity_mw: 8,
+        production_start: "2025-10-04",
         inverter_capacity_mw: 3,
-        export_limit_mw: 3,
+        eic: "48W0000000001234",
     });
     expect(third.conflict).toMatchObject({
-        changed: ["dc_capacity_mw", "inverter_capacity_mw"],
+        changed: ["production_start", "inverter_capacity_mw"],
         contested: [],
-        dropped: [],
     });
-    expect(third.conflict?.before.dc_capacity_mw).toBe(5);
-    expect(third.conflict?.current.dc_capacity_mw).toBe(8);
+    expect(third.conflict?.before.production_start).toBe("2025-10-01");
+    expect(third.conflict?.current.production_start).toBe("2025-10-04");
 });
 
 test("a field both sides changed keeps the typed value and names the server's", () => {
     const next = conflictDraft(
         opened(),
-        typed(opened(), { dc_capacity_mw: 7 }),
-        ...server(2, { dc_capacity_mw: 6 }),
+        typed(opened(), { production_start: "2025-10-03" }),
+        ...server(2, { production_start: "2025-10-02" }),
     );
-    expect(next.values.dc_capacity_mw).toBe(7);
+    expect(next.values.production_start).toBe("2025-10-03");
     expect(next.conflict).toMatchObject({
-        changed: ["dc_capacity_mw"],
-        contested: ["dc_capacity_mw"],
-        dropped: [],
+        changed: ["production_start"],
+        contested: ["production_start"],
     });
-    expect(next.conflict?.current.dc_capacity_mw).toBe(6);
-    expect(next.conflict?.typed.dc_capacity_mw).toBe(7);
+    expect(next.conflict?.current.production_start).toBe("2025-10-02");
+    expect(next.conflict?.typed.production_start).toBe("2025-10-03");
 
     const again = conflictDraft(
         next,
         typed(next, {}),
-        ...server(3, { dc_capacity_mw: 6, export_limit_mw: 2 }),
-    );
-    expect(again.values).toMatchObject({
-        dc_capacity_mw: 7,
-        export_limit_mw: 2,
-    });
-    expect(again.conflict?.contested).toEqual(["dc_capacity_mw"]);
-});
-
-test("an angle typed for a mounting type the server changed is dropped and named", () => {
-    const next = conflictDraft(
-        opened(),
-        typed(opened(), { surface_tilt_degrees: 25 }),
-        ...server(2, {
-            mounting_type: "tracking",
-            surface_tilt_degrees: null,
-            surface_azimuth_degrees: null,
+        ...server(3, {
+            production_start: "2025-10-02",
+            eic: "48W0000000000002",
         }),
     );
-    expect(next.values).toMatchObject({
-        mounting_type: "tracking",
-        surface_tilt_degrees: null,
-        surface_azimuth_degrees: null,
+    expect(again.values).toMatchObject({
+        production_start: "2025-10-03",
+        eic: "48W0000000000002",
     });
-    expect(next.conflict).toMatchObject({
-        changed: [
-            "mounting_type",
-            "surface_tilt_degrees",
-            "surface_azimuth_degrees",
-        ],
-        contested: [],
-        dropped: ["surface_tilt_degrees"],
-    });
-    expect(next.conflict?.typed.surface_tilt_degrees).toBe(25);
+    expect(again.conflict?.contested).toEqual(["production_start"]);
 });
 
 test("a save or a reload clears the conflict", () => {
     const conflicted = conflictDraft(
         opened(),
-        typed(opened(), { dc_capacity_mw: 7 }),
-        ...server(2, { dc_capacity_mw: 6 }),
+        typed(opened(), { production_start: "2025-10-03" }),
+        ...server(2, { production_start: "2025-10-02" }),
     );
     expect(conflicted.edited).toBe(true);
-    const saved = loadedDraft(...server(3, { dc_capacity_mw: 7 }), 2);
+    const saved = loadedDraft(
+        ...server(3, { production_start: "2025-10-03" }),
+        2,
+    );
     expect(saved).toMatchObject({ base: 3, edited: false, conflict: null });
 });

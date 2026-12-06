@@ -10,6 +10,7 @@ from pyracast.method_forecasts.issue import compute_rows
 from pyracast.method_forecasts.runtime import plant_facts
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.models import ProductionObservation
+from tests.support.method_issues import capacity_of
 from tests.support.morning import (
     AFTER,
     DAY,
@@ -35,7 +36,11 @@ def test_the_same_held_inputs_make_the_same_forecasts_at_either_time(morning: Mo
     configuration = morning.plant.current_configuration
     assert configuration is not None
     site = WeatherSite(
-        plant_facts(morning.system.region, morning.facts), morning.facts, REFERENCE, Mode.PAID
+        plant_facts(morning.system.region, morning.facts, capacity_of(morning.facts.plant)),
+        morning.facts,
+        capacity_of(morning.facts.plant),
+        REFERENCE,
+        Mode.PAID,
     )
     as_of = REFERENCE
     yesterday = as_of.replace(hour=9, minute=0) - DAY

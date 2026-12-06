@@ -4,13 +4,11 @@ from datetime import date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 from django.utils.translation import gettext
 
-from pyracast.accounts.authorization import tenant_membership
-from pyracast.accounts.models import WorkspaceRole
+from pyracast.accounts.authorization import WorkspaceAccess, confirm_access
 from pyracast.db import read_snapshot
 from pyracast.errors import UNKNOWN_FORECAST_TIME
 from pyracast.forecasts.faults import CALCULATION_FAULTS, log_fault, stored_data
@@ -54,7 +52,7 @@ DEFAULT_WINDOW_DAYS = 7
 
 
 def plant_production_comparison(
-    actor: User,
+    access: WorkspaceAccess,
     tenant_id: int,
     region_id: int,
     plant_id: int,
@@ -68,7 +66,7 @@ def plant_production_comparison(
     plan_source: PlanSource | None = None,
 ) -> dict[str, Any]:
     with read_snapshot():
-        membership = tenant_membership(actor, tenant_id)
+        include_costs = confirm_access(access, tenant_id).administrator
         region = Region.objects.active().get(pk=region_id, tenant_id=tenant_id)
         plants = Plant.objects.select_related("current_configuration")
         plant = plants.get(pk=plant_id, region=region)
@@ -83,7 +81,7 @@ def plant_production_comparison(
             forecast_time=forecast_time,
             plan_mode=plan_mode,
             plan_source=plan_source,
-            include_costs=membership.role == WorkspaceRole.ADMIN,
+            include_costs=include_costs,
         )
 
 

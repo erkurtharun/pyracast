@@ -19,13 +19,14 @@ from pyracast.incidents.evidence import select_incidents
 from pyracast.incidents.models import IncidentRevision, OutageCandidate, OutageCandidateEvidence
 from pyracast.incidents.rescan import flag_signals_for_rescan
 from pyracast.metering.models import EpiasConnectionRevision
+from pyracast.plants.capacity import Values
 from pyracast.plants.incident_policy import excluded_periods
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import create_plant
 from pyracast.plants.outage_signals import OutageSignal, SignalStatus
 from pyracast.plants.parameters import PlantParameters
 from pyracast.trash import RETENTION, purge_expired, restore_region, trash_region
-from tests.support.domain import NOW, System, make_system
+from tests.support.domain import NOW, System, make_system, plant_today
 from tests.support.historical_production_identity import record_identity
 from tests.support.incident_calibration import incident
 from tests.support.metering import connect
@@ -88,7 +89,8 @@ def create(system: System) -> Plant:
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Solar", dc_capacity_mw=10),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Solar"),
+        Values(10, 10),
     )
 
 

@@ -2,12 +2,13 @@ import json
 import re
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
+from django.test import Client, override_settings
 from django.urls import URLPattern, URLResolver, get_resolver, path
 from django.utils import timezone
 from rest_framework.request import Request
@@ -15,13 +16,21 @@ from rest_framework.response import Response
 from rest_framework.test import APIRequestFactory
 from rest_framework.views import APIView
 
-from pyracast.accounts.models import Membership, WorkspaceRole
-from pyracast.api.permissions import ROUTE_POLICIES, RoutePolicy
+from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
+from pyracast.api.permissions import ROUTE_POLICIES, Access, Policy, RoutePolicy
 from pyracast.api.session import SessionView
+from pyracast.plants.capacity import Values
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from tests.support.api import verified_admin
-from tests.support.domain import make_system
+from tests.support.domain import make_system, plant_today
+from tests.support.support_visits import (
+    open_path,
+    operator_in_visit,
+    operator_session,
+    support_headers,
+    visits,
+)
 
 OPENAPI = Path(__file__).resolve().parents[1] / "web" / "openapi.json"
 TENANT = "api/tenants/<int:tenant_id>/"
@@ -39,6 +48,7 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     "api/csp-reports/": {"POST": (PUBLIC, None)},
     "api/session/": {"GET": (PUBLIC, None)},
     "api/session/language/": {"POST": (PUBLIC, None)},
+    "api/session/support/end/": {"POST": (ACCOUNT, None)},
     "api/tenants/": {"GET": (ACCOUNT, None)},
     "api/invitations/accept/": {"POST": (ACCOUNT, SUBMISSION)},
     "api/invitations/preview/": {"POST": (PUBLIC, INVITATION)},
@@ -55,7 +65,8 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     TENANT + "members/": {"GET": (ADMIN, None)},
     TENANT + "members/<int:user_id>/": {"DELETE": (ADMIN, None)},
     TENANT + "sites/": {"GET": (MEMBER, None), "POST": (ADMIN, SUBMISSION)},
-    TENANT + "trash/regions/": {"GET": (MEMBER, None)},
+    TENANT + "sites/location-check/": {"POST": (ADMIN, SUBMISSION)},
+    TENANT + "trash/regions/": {"GET": (ADMIN, None)},
     REGION: {"DELETE": (ADMIN, None)},
     REGION + "location-change-requests/": {
         "GET": (MEMBER, None),
@@ -68,6 +79,7 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     REGION + "restore/": {"POST": (ADMIN, SUBMISSION)},
     REGION + "resubmit/": {"POST": (ADMIN, SUBMISSION)},
     PLANT: {"PUT": (ADMIN, None)},
+    PLANT + "capacity/": {"POST": (ADMIN, None)},
     PLANT + "change-requests/incidents/": {"POST": (MEMBER, SUBMISSION)},
     PLANT + "change-requests/production/": {"POST": (MEMBER, IMPORT)},
     PLANT + "days/": {"GET": (MEMBER, DAYS)},
@@ -108,6 +120,7 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     "api/csp-reports/": {"POST": (415, "unsupported_media_type")},
     "api/session/": {"GET": OK},
     "api/session/language/": {"POST": INVALID},
+    "api/session/support/end/": {"POST": NO_CONTENT},
     "api/tenants/": {"GET": OK},
     "api/invitations/accept/": {"POST": INVALID},
     "api/invitations/preview/": {"POST": (400, "invitation_unavailable")},
@@ -124,6 +137,7 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     TENANT + "members/": {"GET": OK},
     TENANT + "members/<int:user_id>/": {"DELETE": NO_CONTENT},
     TENANT + "sites/": {"GET": OK, "POST": INVALID},
+    TENANT + "sites/location-check/": {"POST": INVALID},
     TENANT + "trash/regions/": {"GET": OK},
     REGION: {"DELETE": NO_CONTENT},
     REGION + "location-change-requests/": {"GET": OK, "POST": INVALID},
@@ -134,6 +148,7 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     REGION + "restore/": {"POST": OK},
     REGION + "resubmit/": {"POST": INVALID},
     PLANT: {"PUT": INVALID},
+    PLANT + "capacity/": {"POST": INVALID},
     PLANT + "change-requests/incidents/": {"POST": INVALID},
     PLANT + "change-requests/production/": {"POST": INVALID},
     PLANT + "days/": {"GET": OK},
@@ -157,7 +172,7 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
 
 
 class UnlistedView(APIView):
-    def get(self, request: Request) -> Response:
+    def get(self, request: Request, **_kwargs: Any) -> Response:
         return Response({"served": True})
 
 
@@ -245,7 +260,8 @@ def test_each_role_meets_the_route_policy(route: str, method: str) -> None:
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Plant", dc_capacity_mw=10),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
+        Values(10, 10),
     )
     access = POLICIES[route][method][0]
     present = {"tenant_id": system.tenant.pk, "region_id": system.region.pk, "plant_id": plant.pk}
@@ -323,6 +339,7 @@ def test_operations_document_the_refusals_their_policy_allows() -> None:
     location = {"application/json": {"schema": {"$ref": "#/components/schemas/LocationRefusal"}}}
     located = {
         ("/api/tenants/{tenant_id}/sites/", "post"),
+        ("/api/tenants/{tenant_id}/sites/location-check/", "post"),
         ("/api/tenants/{tenant_id}/regions/{region_id}/location-change-requests/", "post"),
     }
     assert schema["components"]["schemas"]["LocationRefusal"]["allOf"][0] == {
@@ -346,6 +363,13 @@ def test_operations_document_the_refusals_their_policy_allows() -> None:
         "404",
     ]
     assert documented[("/api/tenants/{tenant_id}/sites/", "post")] == [
+        "400",
+        "401",
+        "403",
+        "415",
+        "429",
+    ]
+    assert documented[("/api/tenants/{tenant_id}/sites/location-check/", "post")] == [
         "400",
         "401",
         "403",
@@ -387,3 +411,185 @@ def test_operations_document_the_refusals_their_policy_allows() -> None:
 def test_a_request_that_bypassed_the_url_resolver_is_refused() -> None:
     request = Request(APIRequestFactory().get("/api/session/"))
     assert not RoutePolicy().has_permission(request, APIView())
+
+
+SUPPORT_DECISIONS = {
+    TENANT + "change-requests/": {"GET": "inbox"},
+    TENANT + "change-requests/<int:request_id>/": {"GET": "inbox"},
+    TENANT + "change-requests/<int:request_id>/approve/": {"POST": "closed"},
+    TENANT + "change-requests/<int:request_id>/reject/": {"POST": "closed"},
+    TENANT + "change-requests/<int:request_id>/seen/": {"POST": "closed"},
+    TENANT + "change-requests/seen/": {"POST": "closed"},
+    TENANT + "change-requests/<int:request_id>/withdraw/": {"POST": "closed"},
+    TENANT + "invitations/": {"GET": "members", "POST": "closed"},
+    TENANT + "invitations/<int:invitation_id>/": {"DELETE": "closed"},
+    TENANT + "invitations/<int:invitation_id>/resend/": {"POST": "closed"},
+    TENANT + "members/": {"GET": "members"},
+    TENANT + "members/<int:user_id>/": {"DELETE": "closed"},
+    TENANT + "sites/": {"GET": "portfolio", "POST": "closed"},
+    TENANT + "sites/location-check/": {"POST": "closed"},
+    TENANT + "trash/regions/": {"GET": "trash"},
+    REGION: {"DELETE": "closed"},
+    REGION + "location-change-requests/": {"GET": "location", "POST": "closed"},
+    REGION + "location-change-requests/<int:request_id>/withdraw/": {"POST": "closed"},
+    REGION + "plants/": {"GET": "closed", "POST": "closed"},
+    REGION + "reminders/": {"GET": "email", "PUT": "closed"},
+    REGION + "reminders/preview/": {"POST": "closed"},
+    REGION + "restore/": {"POST": "closed"},
+    REGION + "resubmit/": {"POST": "closed"},
+    PLANT: {"PUT": "closed"},
+    PLANT + "capacity/": {"POST": "closed"},
+    PLANT + "change-requests/incidents/": {"POST": "closed"},
+    PLANT + "change-requests/production/": {"POST": "closed"},
+    PLANT + "days/": {"GET": "closed"},
+    PLANT + "forecast/": {"GET": "forecast"},
+    PLANT + "outage-candidates/": {"GET": "outages"},
+    PLANT + "outage-candidates/<int:candidate_id>/confirm/": {"POST": "closed"},
+    PLANT + "outage-candidates/<int:candidate_id>/link/": {"POST": "closed"},
+    PLANT + "outage-candidates/<int:candidate_id>/reject/": {"POST": "closed"},
+    PLANT + "outages/": {"GET": "outages", "POST": "closed"},
+    PLANT + "outages/<int:incident_id>/": {"PUT": "closed"},
+    PLANT + "outages/<int:incident_id>/cancel/": {"POST": "closed"},
+    PLANT + "outages/<int:incident_id>/resolve/": {"POST": "closed"},
+    PLANT + "performance/": {"GET": "comparison"},
+    PLANT + "performance/export/": {"GET": "closed"},
+    PLANT + "production-plan/": {"POST": "closed"},
+    PLANT + "production-source/": {"GET": "production"},
+    PLANT + "production/": {"GET": "production"},
+    PLANT + "production/changes/": {"POST": "closed"},
+    PLANT + "production/preview/": {"POST": "closed"},
+}
+
+
+def test_every_tenant_method_has_an_explicit_support_decision() -> None:
+    tenant_methods = {
+        route: {
+            method.upper()
+            for method in view.http_method_names
+            if method not in {"head", "options"} and hasattr(view, method)
+        }
+        for route, view in framework_views().items()
+        if route.startswith(TENANT)
+    }
+    assert {route: set(methods) for route, methods in SUPPORT_DECISIONS.items()} == tenant_methods
+    actual = {
+        route: {method: rule.support or "closed" for method, rule in methods.items()}
+        for route, methods in ROUTE_POLICIES.items()
+        if route.startswith(TENANT)
+    }
+    assert actual == SUPPORT_DECISIONS
+    assert {screen for methods in actual.values() for screen in methods.values()} == {
+        "closed",
+        "portfolio",
+        "forecast",
+        "comparison",
+        "production",
+        "outages",
+        "location",
+        "email",
+        "inbox",
+        "members",
+        "trash",
+    }
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_tenant_route_with_no_support_screen_is_closed_by_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system = make_system()
+    client, visit = operator_in_visit(system.tenant)
+    route = TENANT + "future-read/"
+    policies = dict(ROUTE_POLICIES)
+    policies[route] = {"GET": Policy(Access.MEMBER)}
+    monkeypatch.setattr("pyracast.api.permissions.ROUTE_POLICIES", policies)
+    urls = ModuleType("support_default_urlconf")
+    vars(urls)["urlpatterns"] = [path(route, UnlistedView.as_view()), *get_resolver().url_patterns]
+    url = concrete(route, {"tenant_id": system.tenant.pk})
+    member = Client()
+    member.force_login(system.member)
+    with override_settings(ROOT_URLCONF=urls):
+        assert member.get(url).status_code == 200
+        response = client.get(url, headers=support_headers(client, visit))
+        assert (response.status_code, response.json()["code"]) == (403, "permission_denied")
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    ("route", "method"),
+    [(route, method) for route, methods in SUPPORT_DECISIONS.items() for method in methods]
+    + [(PLANT + "performance/export/", "HEAD")],
+)
+def test_support_visit_routes_are_read_only_and_bound_to_their_document(
+    route: str,
+    method: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system = make_system()
+    plant = create_plant(
+        system.member,
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
+        Values(10, 10),
+    )
+    ids = {"tenant_id": system.tenant.pk, "region_id": system.region.pk, "plant_id": plant.pk}
+    ids.update(
+        dict.fromkeys(
+            ("request_id", "invitation_id", "user_id", "incident_id", "candidate_id"),
+            999999,
+        )
+    )
+    url = concrete(route, ids)
+    if route.endswith("/forecast/"):
+        url += f"?date={timezone.localdate(timezone=ZoneInfo(system.region.timezone))}"
+    client, visit = operator_in_visit(system.tenant)
+    headers = support_headers(client, visit)
+
+    def call(actor: Client, current: dict[str, str]) -> tuple[int, str | None]:
+        response = actor.generic(
+            method, url, b"{}", content_type="application/json", headers=current
+        )
+        code = response.json()["code"] if method != "HEAD" and response.status_code >= 400 else None
+        return response.status_code, code
+
+    denied = (403, None if method == "HEAD" else "permission_denied")
+    ended = (403, None if method == "HEAD" else "support_ended")
+    decision = SUPPORT_DECISIONS[route]["GET" if method == "HEAD" else method]
+    assert call(client, headers) == (denied if decision == "closed" else ANSWERS[route][method])
+    second = operator_session(visit.user)
+    assert call(second, support_headers(second, visit)) == ended
+    with monkeypatch.context() as clock:
+        clock.setattr(timezone, "now", lambda: visit.ends_at)
+        assert call(client, headers) == ended
+    assert call(client, headers) == ended
+
+    other = Tenant.objects.create(name="Another workspace")
+    assert client.post(open_path(other), {"reason": "Open another workspace"}).status_code == 303
+    current = visits().objects.get(user=visit.user, closed_at__isnull=True)
+    assert call(client, support_headers(client, current)) == ended
+    assert (
+        client.post(
+            "/api/session/support/end/",
+            {},
+            content_type="application/json",
+            headers=support_headers(client, current),
+        ).status_code
+        == 204
+    )
+    assert client.post(open_path(system.tenant), {"reason": "Reopen workspace"}).status_code == 303
+    current = visits().objects.get(user=visit.user, closed_at__isnull=True)
+    assert (
+        client.post(
+            "/api/session/support/end/",
+            {},
+            content_type="application/json",
+            headers=support_headers(client, current),
+        ).status_code
+        == 204
+    )
+    assert call(client, support_headers(client, current)) == ended
+
+    if method != "HEAD":
+        access = POLICIES[route][method][0]
+        assert call(client, {}) == REFUSALS[access]["platform_admin"]

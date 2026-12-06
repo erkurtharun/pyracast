@@ -92,6 +92,14 @@ def database(cause: type[Exception]) -> Trigger:
     return raising(factory)
 
 
+def ended_support_visit(monkeypatch: pytest.MonkeyPatch, accept: str) -> Any:
+    client, tenant = signed_in(None)
+    return client.get(
+        f"/api/tenants/{tenant.pk}/sites/",
+        headers={**language(accept), "X-Support-Visit": "1"},
+    )
+
+
 def signed_in(role: str | None) -> tuple[Client, Tenant]:
     tenant = Tenant.objects.create(name="Workspace")
     user = User.objects.create_user(username="person", email="person@example.com")
@@ -313,6 +321,12 @@ CASES: dict[str, Case] = {
         "You are not a member of this workspace.",
         "Bu çal\u0131şma alan\u0131n\u0131n üyesi değilsiniz.",
         members_page(None),
+    ),
+    "support_ended": Case(
+        403,
+        "Support visit ended.",
+        "Destek ziyareti sona erdi.",
+        ended_support_visit,
     ),
     "workspace_admin_required": Case(
         403,
@@ -578,6 +592,12 @@ CASES: dict[str, Case] = {
         "Bu hesap zaten çal\u0131şma alan\u0131n\u0131n üyesi.",
         domain("DomainError", "invitation_member_exists"),
     ),
+    "platform_account_cannot_join": Case(
+        400,
+        "Platform administrator accounts cannot join a workspace.",
+        "Platform yöneticisi hesaplar\u0131 bir çal\u0131şma alan\u0131na kat\u0131lamaz.",
+        domain("DomainError", "platform_account_cannot_join"),
+    ),
     "workspace_admin_not_removable": Case(
         400,
         "The workspace administrator cannot be removed.",
@@ -810,6 +830,12 @@ CASES: dict[str, Case] = {
         "De\u011ferleri kontrol edip yeniden kaydedin.",
         domain("ConflictError", "plant_parameters_changed"),
     ),
+    "capacity_entry_changed": Case(
+        409,
+        "This change was edited while you were editing. Check it and save again.",
+        "Bu değişiklik siz düzenlerken değişti. Kontrol edip yeniden kaydedin.",
+        domain("ConflictError", "capacity_entry_changed"),
+    ),
     "plant_edit_blocked": Case(
         400,
         "The plant's technical details cannot be changed now.",
@@ -937,19 +963,19 @@ def test_django_validation_errors_keep_their_field_keys_and_translated_text(lazy
 
     from pyracast.api.errors import api_error
 
-    text = "Choose a time zone."
+    text = "Choose the panel mounting."
     required = gettext_lazy(text) if lazy else text
     with translation.override("tr"):
-        error = api_error(ValidationError({"timezone": [required]}), None, "-")
+        error = api_error(ValidationError({"mounting_type": [required]}), None, "-")
         assert error.body() == {
             "code": "invalid_request",
             "message": "İşaretli değerleri kontrol edip tekrar deneyin.",
-            "fields": {"timezone": "Bir saat dilimi seçin."},
+            "fields": {"mounting_type": "Panel montaj\u0131n\u0131 seçin."},
         }
         sentence = api_error(ValidationError(required), None, "-")
         assert sentence.body() == {
             "code": "invalid_request",
-            "message": "Bir saat dilimi seçin.",
+            "message": "Panel montaj\u0131n\u0131 seçin.",
         }
 
 

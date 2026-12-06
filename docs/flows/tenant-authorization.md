@@ -1,14 +1,14 @@
 # Tenant, role and platform-administrator authorization
 
-Every API request carries an allauth browser session and is checked in up to three places: the route's access policy, a tenant scope in the view or queryset, and a role check inside the application operation under a tenant row lock. A workspace has one `admin` and any number of `viewer` members; the platform administrator (active staff superuser with a verified second factor) is not a tenant member and works only through `/admin/`. The outcome is a 401, 403 or 404 before any write, or an operation scoped to the URL tenant.
+Every API request carries an allauth browser session and is checked in up to three places: the route's access policy, a tenant scope in the view or queryset, and a role check inside the application operation under a tenant row lock. A workspace has at most one `admin` and can have any number of `viewer` members. An account with either platform flag (staff or superuser) cannot belong to a workspace. A verified platform administrator can open a [support visit](support-visit.md) from the console.
 
 ## Entry points
 
 - `ROUTE_POLICIES` in `src/pyracast/api/permissions.py`: access (`public`, `account`, `member`, `admin`) and optional throttle per route pattern and method, applied by the one default permission class `RoutePolicy` (`REST_FRAMEWORK` in `src/pyracast/settings.py`). A route without a policy is refused; a method the route does not list answers 405.
-- Guards in `src/pyracast/accounts/authorization.py`: `tenant_membership` (optional role, optional tenant lock), `authorize_workspace_admin`, `is_platform_admin`, `require_platform_admin`, `has_platform_admin_session`, `requires_admin_mfa`.
+- Guards in `src/pyracast/accounts/authorization.py`: `tenant_membership` (optional role, optional tenant lock), `authorize_workspace_admin`, `platform_accounts`, `is_platform_admin`, `require_platform_admin`, `has_platform_admin_session`, `requires_admin_mfa`.
 - Tenant scope in views: `pyracast.api.views.tenant_region`, `ScopedView.plant_queryset` (`pyracast.plants.api`), `pyracast.plants.sites.site_queryset`, `TrashedRegionsView.get_queryset`.
-- Operator surfaces: `pyracast.platform_admin.site.PlatformAdminSite.has_permission` guards `/admin/`; console views and calibration commands pass `platform=True` to the shared workspace operations; `pyracast.api.session.SessionUserOutput.get_can_admin`. Commands `import_historical_reference`, `normalize_reference_capacity` and `restore_provider_snapshots` load a user by name and rely on `require_platform_admin`; `configure_plant` and `import_production` load one and need an administrator membership; `fixture_demo` (DEBUG only) needs a platform administrator and gives it an `admin` membership of its own demonstration tenant.
-- Frontend: `WorkspaceAccess` and `useCanManageWorkspace` in `web/src/ui/workspace-access.tsx`, provided by `features/workspace/workspace-shell.tsx` from `tenant.role` of `GET /api/tenants/` (`TenantsView`, polled every 120 s).
+- Operator surfaces: `pyracast.platform_admin.site.PlatformAdminSite.has_permission` guards `/admin/`. Console views, calibration commands and `fixture_demo` (DEBUG only) pass `platform=True` to shared workspace operations. Commands `import_historical_reference`, `normalize_reference_capacity` and `restore_provider_snapshots` load a user by name and rely on `require_platform_admin`. `configure_plant` and `import_production` need a workspace administrator membership.
+- Frontend: `WorkspaceCapabilities` and `useCanManageWorkspace` in `web/src/ui/workspace-access.tsx`. The workspace shell uses the membership role from `GET /api/tenants/` or the visit from `GET /api/session/`.
 
 ## Sequence
 
@@ -57,10 +57,11 @@ sequenceDiagram
 ## Authorization
 
 - Authentication: `pyracast.api.authentication.SessionAuthentication` ignores inactive users, enforces CSRF for signed-in mutations and sends `WWW-Authenticate: Session`, so an anonymous caller gets 401.
-- Policy: `RoutePolicy` needs a signed-in user unless the route is `public`; `member` and `admin` routes need an active membership of the URL tenant (a non-member always gets `membership_required`, before any role check) and `admin` routes the `admin` role. It runs unlocked and reads take no lock. An unsafe method on a `member` route (change-request submit, withdraw, seen) reaches the operation, which decides by role.
+- Policy: `RoutePolicy` needs a signed-in user unless the route is `public`. On tenant routes, `workspace_access` resolves an active membership or checks the visit against the session and workspace. Membership checks keep their current role rules. A valid visit can use the explicitly designated administrator reads. All workspace writes require membership. An unsafe method on a `member` route reaches the operation, which checks the member's role again.
+- Reader: `confirm_access` rechecks whether the visit is open for this workspace or refreshes the active membership. Its `Reader` supplies administrator visibility and an optional membership for personal fields and actions. Inbox, production history, production source details, outages, forecast email, Forecast and Comparison consume the checked access.
 - Operation: `tenant_membership` reads membership, takes the tenant lock only for a caller who has one, and reads it again, so a later demotion or deactivation wins over the policy. `role=viewer` refuses the admin on proposals; `withdraw_request` and `mark_seen` also check authorship by `proposer_membership_id`.
-- Platform: `is_platform_admin` is active, staff and superuser; `has_platform_admin_session` adds `has_mfa_evidence`; every console request also needs a proof by the authenticator within the hour (`within=CONSOLE_PROOF`), and an unsafe one a recent confirmation (`within=CONFIRMATION`). On `/api/tenants/` routes a platform administrator is an ordinary user and needs a membership. Shared workspace operations take `platform=True` from console views and calibration commands: `authorize_workspace_admin` then checks `require_platform_admin` and locks the tenant row, with no membership. EPIAS connect and disconnect, provider setup, review decisions and administrator reassignment require `require_platform_admin` (no tenant API route reaches them); `GET .../production-source/` needs membership.
-- Database: unique and single-admin constraints only; no row-level security. UI: `WorkspaceAccess` defaults to `false` (read-only) and is advisory.
+- Platform: `is_platform_account` in the session reports either platform flag. Console admission (`is_platform_admin` and `has_platform_admin_session`) requires both flags, an active account and authenticator evidence. Console pages use the one-hour proof and console writes use recent confirmation, including the proof offered on the support entry form. Tenant routes authorize a platform account only by a visit on a designated read. Console views and calibration commands pass `platform=True` to shared operations, which check `require_platform_admin` and lock the tenant row. EPIAS connection management, provider setup, review decisions and administrator reassignment remain console operations.
+- Database: `membership_platform_account_guard` takes `FOR SHARE` on the account before a membership insert or change of account, rejecting a missing account immediately and rejecting either platform flag. `user_platform_flags_guard` rejects an account insert or an update to its ID or platform flags when the resulting account has either flag and a membership at that ID. It also covers account replacement and ID changes while the membership foreign key is deferred. At READ COMMITTED membership writes and platform flag updates serialize on the account row. Migration `accounts.0012_platform_accounts_hold_no_membership` installs both triggers, scans existing memberships under the trigger DDL locks and excludes `joined` as a visit closing in one transaction. Conflicting memberships are reported by account ID, workspace ID and role. A conflict or a historical `joined` visit rolls back the migration and preserves the existing rows.
 
 ## Failure paths
 
@@ -68,7 +69,9 @@ sequenceDiagram
 | --- | --- |
 | Anonymous or inactive user | 401 `not_authenticated` |
 | Signed-in mutation without a valid CSRF token | 403 `csrf_failed` |
-| Caller not an active member of the URL tenant (platform administrator included, unknown tenant too) | 403 `membership_required` |
+| Caller without active membership or a visit header | 403 `membership_required` |
+| Mismatched or ended visit | 403 `support_ended` |
+| Valid visit on a closed route | 403 `permission_denied` |
 | Member without the `admin` role on an admin route | 403 `workspace_admin_required` |
 | Admin submits a change request | 403 `admin_edits_directly` |
 | Operator operation without active staff superuser | 403 `platform_admin_required` |

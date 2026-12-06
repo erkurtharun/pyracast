@@ -3,7 +3,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, Literal, TypedDict, get_args
+from typing import TYPE_CHECKING, Literal, NamedTuple, TypedDict, get_args
 
 from pyracast.epias import TIMEZONE as _MARKET_ZONE
 from pyracast.forecasts.faults import CALCULATION_FAULTS, log_fault
@@ -15,6 +15,7 @@ from pyracast.plants.compared_hours import (
     known_energy_difference,
     rounded_mean,
     rounded_mwh,
+    rounded_sum,
 )
 from pyracast.plants.comparison_figure import comparison_figure
 from pyracast.plants.issued_forecasts import (
@@ -104,7 +105,12 @@ class _PlanErrors(TypedDict):
     forecast_hourly_mae_mwh: float | None
 
 
-class _PlanSummary(_PlanErrors):
+class _PlanErrorSums(TypedDict):
+    plan_hourly_error_sum_mwh: float | None
+    forecast_hourly_error_sum_mwh: float | None
+
+
+class _PlanSummary(_PlanErrors, _PlanErrorSums):
     mode: PlanMode
     source: PlanSource
     availability: PlanAvailability
@@ -210,6 +216,11 @@ class _MatchedHour:
     provisional: bool
 
 
+class _HourlyErrors(NamedTuple):
+    plan: list[float]
+    forecast: list[float]
+
+
 def _forecast_by_interval(issue: MethodIssue | None) -> dict[tuple[datetime, datetime], float]:
     if issue is None:
         return {}
@@ -291,19 +302,33 @@ def _day_report(
         "matched_hours": len(matched),
         "planned_energy_mwh": total,
         "plan_error_mwh": energy_difference(total, actual),
-        **_errors(matched),
+        **_errors(_absolute_errors(matched)),
         "hours": hours,
     }
 
 
-def _errors(hours: Sequence[_MatchedHour]) -> _PlanErrors:
+def _absolute_errors(hours: Sequence[_MatchedHour]) -> _HourlyErrors:
+    return _HourlyErrors(
+        plan=[abs(known_energy_difference(hour.planned, hour.actual)) for hour in hours],
+        forecast=[abs(known_energy_difference(hour.forecast, hour.actual)) for hour in hours],
+    )
+
+
+def _errors(errors: _HourlyErrors) -> _PlanErrors:
     return {
-        "plan_hourly_mae_mwh": rounded_mean(
-            [abs(known_energy_difference(hour.planned, hour.actual)) for hour in hours]
-        ),
-        "forecast_hourly_mae_mwh": rounded_mean(
-            [abs(known_energy_difference(hour.forecast, hour.actual)) for hour in hours]
-        ),
+        "plan_hourly_mae_mwh": rounded_mean(errors.plan),
+        "forecast_hourly_mae_mwh": rounded_mean(errors.forecast),
+    }
+
+
+def _error_sums(errors: _HourlyErrors) -> _PlanErrorSums:
+    plan_total = rounded_sum(errors.plan)
+    forecast_total = rounded_sum(errors.forecast)
+    if plan_total is None or forecast_total is None:
+        plan_total = forecast_total = None
+    return {
+        "plan_hourly_error_sum_mwh": plan_total,
+        "forecast_hourly_error_sum_mwh": forecast_total,
     }
 
 
@@ -536,6 +561,7 @@ def plan_comparison(
             _MARKET_ZONE.key if source == "epias_first_kgup" else production.timezone,
             configuration_assumed=assumed,
         )
+    errors = _absolute_errors(all_matched)
     return (
         {
             "mode": mode,
@@ -550,7 +576,8 @@ def plan_comparison(
             "matched_hours": len(all_matched),
             "planned_hours": sum(report["planned_hours"] for report in reports.values()),
             "provisional_hours": provisional_hours,
-            **_errors(all_matched),
+            **_errors(errors),
+            **_error_sums(errors),
             "financial_scenario": plan_financial_scenario(
                 scenario_hours, supported_basis=priced_basis
             )

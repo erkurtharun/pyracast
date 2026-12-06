@@ -9,14 +9,28 @@ or uses the available fallbacks at the 05:55 check. A later check can recover mi
 
 - The dispatcher runs `method` first, before notifications and provider collection. The shared worker consumes
   `issue_method_forecast` messages from the `method` queue.
-- `pyracast set_method_facts --username USER --plant-id ID --altitude-m METRES --history-from YYYY-MM-DD --facts YYYY-MM-DD:DC_MW:EXPORT_MW --reason REASON`
-  records a new revision. Repeat `--facts` for later capacity changes. The first declaration
-  covers the first history day, and both capacities are positive and finite. The history starts
-  on or before the plant's local date when the facts are recorded. Each revision requires a
-  qualified time zone (currently Europe/Istanbul). The command checks the saved zone under the
-  region lock and exits with code 2 before storing facts in any other zone.
+- The plant review page offers **Edit forecast details** for an approved single-axis plant
+  with an existing facts revision. A platform administrator saves the altitude, history start
+  and reason. The save locks and checks the administrator before locking the workspace, then
+  checks the shown facts and location revisions, requires a qualified zone, and stores the
+  current coordinates with the new revision. If the plant changes or becomes ineligible, the
+  console offers **Reload plant**. The history date input accepts production start through
+  plant-local today, inclusive. The summary and the editor use the same plain decimal altitude.
+- The declaration migration stamps each existing facts revision with the plant's only point.
+  Before changing the schema it refuses a revision recorded before the plant's first approved
+  configuration, and every plant with facts that has been at more than one point: its
+  configurations differ from its region's point, or an approved location request of its region
+  targets another point or has no configuration at or before its base revision to show where
+  it started. A request that only corrected the time zone at a configured point does not count.
+- The form proposes the existing altitude within the same 0.01-degree cell. For a different
+  cell it proposes the earliest stored elevation at that point when available. The proposal
+  keeps an existing history start. An initial proposal uses the later of the production start
+  and plant-local today minus 365 days.
+- Every slot pins the [capacity list](plant-capacity.md) recorded by the slot time and reads the
+  row in force for each target day. Input history starts at the later of the facts history date
+  and the first capacity day.
 - `pyracast forecast_method_status --username USER --plant-id ID [--slots N]` prints the latest
-  revision, recent jobs, their phases and completed checks. It groups issues by morning
+  facts and capacity revisions, recent jobs, their phases and completed checks. It groups issues by morning
   reference and lists their labels, origin, status, runs, energy and compute time.
   `--export-inputs SLOT_ISO` exports one entry per recorded computation call, ordered by the
   first target day. Each entry contains the target days, canonical input JSON and whether its
@@ -56,15 +70,16 @@ facts and configuration.
 
 | Table | Use |
 | --- | --- |
-| `plants_plantmethodfacts` | Immutable altitude, history start and dated capacities, with operator and reason |
+| `plants_plantmethodfacts` | Immutable altitude, coordinates and history start, with operator and reason |
+| `plants_plantcapacity`, `plants_plantcapacityrow` | Immutable dated panel capacities and export limits, selected at the live slot or pinned by the retrospective request |
 | `method_forecasts_methodslotjob` | Unique plant and morning reference, phase, lease, attempts, next check, request cooldown, refused-key flag and observations awaiting check completion |
 | `method_forecasts_methodcheck` | One immutable record per completed check with queue timing, per-day run outcomes, commits and fallbacks, late-arrival days and yesterday's meter coverage |
 | `hosted_weather_hostedrun` | Immutable, credential-free weather acquisitions keyed by point, model, kind, first hour, mode and version |
-| `plants_methodissue` | Unique plant, version, slot and target day. Stores the morning reference, status, input digests, target run IDs and SHA-256 digests, and issued figures with frozen outage scenarios. The immutable `stages` object stores hourly calculation checkpoints for issued days and is NULL when unrecorded. Origin is `live` or `retrospective`. A retrospective row requires `issued` status and a calculation time at or after its day's cutoff. |
+| `plants_methodissue` | Unique plant, version, slot and target day. Stores the morning reference, pinned facts and capacity revisions, status, input digests, target run ids and SHA-256 digests, and issued figures with frozen outage scenarios. The immutable `stages` object stores hourly calculation checkpoints for issued days and is NULL when unrecorded. Origin is `live` or `retrospective`. A retrospective row requires `issued` status and a calculation time at or after its day's cutoff. |
 
 ## Authorization
 
-An active platform administrator is required for both commands. Dispatch and delivery use the
+An active platform administrator is required to inspect method status or save forecast details. Dispatch and delivery use the
 application database role. Scheduling requires current location approval, enrollment and the
 Europe/Istanbul timezone. The worker locks the tenant, region, plant and job before claiming
 or writing an issue.
@@ -97,7 +112,7 @@ or writing an issue.
 | --- | --- |
 | A waiting job has a slot from the old clock | The worker marks the job `stale` with `schedule_changed` before taking an attempt. |
 | Configuration at the slot belongs to an earlier region revision, or an active plant has moved to an unqualified zone | The worker marks the waiting job `stale` with `region_changed` before fetching weather. A suspended plant keeps its waiting job. |
-| No configuration at the slot, unsupported mounting or incomplete facts | All three days record `no_configuration`, `unsupported_mounting` or `facts_incomplete`. |
+| No configuration at the slot, unsupported mounting, incomplete facts, or facts recorded for another 0.01-degree cell than the plant's current location | All three days record `no_configuration`, `unsupported_mounting` or `facts_incomplete`. A retrospective unit records the same reason, and the console offers no retrospective period until facts are saved for the current cell. |
 | Weather data key refused (401 or 403) | Record the refusal and compute from held weather in the same delivery. The job makes no further requests or catch-ups that morning. |
 | Run refused (400), empty, incomplete, invalid or temporarily unavailable | Record the miss and continue checking until the window closes. Use the newest complete held fallback at 05:55. Empty runs count as late, invalid responses are recorded separately, and a permanent gap settles the member immediately. |
 | Provider sends Retry-After | Stop requests in the current check and skip requests in later checks before the cooldown expires. Keep the later of the stored and new deadlines. The window deadline still applies. |

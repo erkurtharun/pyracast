@@ -14,6 +14,7 @@ from openpyxl.writer import excel
 from pyracast.irradiance import local_day_bounds
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.preparation import prepare_delivery
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import (
     ForecastSeries,
     MethodIssue,
@@ -24,9 +25,9 @@ from pyracast.plants.models import (
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.update_clock import morning_of
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, System, plant_today
 from tests.support.hosted_weather import refuse_socket
-from tests.support.method_issues import enroll
+from tests.support.method_issues import capacity_of, enroll
 from tests.support.notification_report_data import report_delivery
 from tests.support.notifications import LOCAL_MAIL, SLOT, candidates, freeze
 
@@ -64,7 +65,8 @@ def enroll_reminder(
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name=name, dc_capacity_mw=130, export_limit_mw=100),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name=name),
+        Values(100, 130),
     )
     return enroll(system, plant, monkeypatch)
 
@@ -125,6 +127,7 @@ def issue(
     }
     return MethodIssue.objects.create(
         plant_id=facts.plant_id,
+        capacity=capacity_of(facts.plant),
         facts=facts,
         configuration_id=facts.plant.current_configuration_id,
         target_date=day,

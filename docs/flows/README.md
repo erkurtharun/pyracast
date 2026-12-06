@@ -25,6 +25,7 @@ sections and a row here.
 | [app-entry-routing](app-entry-routing.md) | Open the app: session bootstrap and routing |
 | [installed-app](installed-app.md) | Install and run the app: manifest, worker and releases |
 | [saved-figures](saved-figures.md) | Keep figures on a device, refresh them and read them without a connection |
+| [support-visit](support-visit.md) | Open and record a read-only workspace visit from the console |
 
 ## Workspace and collaboration
 
@@ -103,6 +104,7 @@ sections and a row here.
 
 | Flow | Covers |
 | --- | --- |
+| [plant-capacity](plant-capacity.md) | Declare and update dated capacity |
 | [plant-configuration-revision](plant-configuration-revision.md) | Edit a plant's name and technical configuration |
 | [location-change](location-change.md) | Request a site location change, withdraw or review it, and correct a location from the console |
 | [plant-trash-and-restore](plant-trash-and-restore.md) | Move a site to the recycle bin and restore it |

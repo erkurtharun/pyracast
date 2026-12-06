@@ -34,7 +34,7 @@ from tests.support.change_request_boundaries import (
     make_request_case,
     production_request,
 )
-from tests.support.domain import NOW
+from tests.support.domain import NOW, member_access
 from tests.support.production_changes import provider
 from tests.support.provisional_measurements import DAY, acquisition
 
@@ -65,7 +65,9 @@ def test_approval_validation_detail_is_plain_localized_text(
         values=incident_values(),
     )
     save_incident(*case.scope(case.system.member), **incident_values())
-    detail = request_detail(case.system.member, case.system.tenant.pk, request.pk)
+    detail = request_detail(
+        member_access(case.system.member, case.system.tenant.pk), case.system.tenant.pk, request.pk
+    )
     client = Client(headers={"accept-language": language})
     client.force_login(case.system.member)
     response = client.post(
@@ -285,14 +287,18 @@ def test_rejected_production_history_preserves_decision_time_context(
     )
     acquisition(source, minute=1, values=["30"] * 24)
     reject_request(case.system.member, case.system.tenant.pk, request.pk, reason="Not confirmed")
-    frozen = request_detail(case.system.member, case.system.tenant.pk, request.pk)[
-        "production_items"
-    ]
+    frozen = request_detail(
+        member_access(case.system.member, case.system.tenant.pk), case.system.tenant.pk, request.pk
+    )["production_items"]
     assert frozen[0]["baseline_energy_mwh"] == 26
     assert frozen[0]["current"]["energy_mwh"] == 30
     acquisition(source, minute=2, values=["40"] * 24)
     assert (
-        request_detail(case.system.member, case.system.tenant.pk, request.pk)["production_items"]
+        request_detail(
+            member_access(case.system.member, case.system.tenant.pk),
+            case.system.tenant.pk,
+            request.pk,
+        )["production_items"]
         == frozen
     )
     assert select_measurements(configuration, start, end, NOW)[0][0].energy_mwh == 40
@@ -329,7 +335,9 @@ def test_completed_incident_proposal_preserves_its_bounded_period(
     request = submit_incident(
         *case.scope(case.proposer), action="create", idempotency_key=uuid4(), values=values
     )
-    detail = request_detail(case.system.member, case.system.tenant.pk, request.pk)
+    detail = request_detail(
+        member_access(case.system.member, case.system.tenant.pk), case.system.tenant.pk, request.pk
+    )
     approved = approve_request(
         case.system.member,
         case.system.tenant.pk,

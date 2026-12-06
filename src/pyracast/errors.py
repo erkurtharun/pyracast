@@ -20,6 +20,7 @@ class ErrorCode(models.TextChoices):
     PERMISSION_DENIED = "permission_denied"
     INVALID_PROXY_HEADERS = "invalid_proxy_headers"
     MEMBERSHIP_REQUIRED = "membership_required"
+    SUPPORT_ENDED = "support_ended"
     WORKSPACE_ADMIN_REQUIRED = "workspace_admin_required"
     ADMIN_EDITS_DIRECTLY = "admin_edits_directly"
     PLATFORM_ADMIN_REQUIRED = "platform_admin_required"
@@ -62,6 +63,7 @@ class ErrorCode(models.TextChoices):
     INCIDENT_CAPACITY_EXCEEDED = "incident_capacity_exceeded"
     PRODUCTION_IMPLAUSIBLE = "production_implausible"
     INVITATION_UNAVAILABLE = "invitation_unavailable"
+    PLATFORM_ACCOUNT_CANNOT_JOIN = "platform_account_cannot_join"
     INVITATION_MEMBER_EXISTS = "invitation_member_exists"
     WORKSPACE_ADMIN_NOT_REMOVABLE = "workspace_admin_not_removable"
     MEMBER_UNAVAILABLE = "member_unavailable"
@@ -95,6 +97,7 @@ class ErrorCode(models.TextChoices):
     CALIBRATION_NOT_ACTIVATABLE = "calibration_not_activatable"
     REVIEW_REASON_REQUIRED = "review_reason_required"
     PLANT_PARAMETERS_CHANGED = "plant_parameters_changed"
+    CAPACITY_ENTRY_CHANGED = "capacity_entry_changed"
     PLANT_EDIT_BLOCKED = "plant_edit_blocked"
 
 
@@ -113,6 +116,9 @@ ENTER_A_VALUE = _("Enter a value.")
 
 # No default for the two limit refusals: their raise sites must pass the text with the limit.
 MESSAGES: Mapping[ErrorCode, StrPromise] = {
+    ErrorCode.CAPACITY_ENTRY_CHANGED: _(
+        "This change was edited while you were editing. Check it and save again."
+    ),
     ErrorCode.INVALID_REQUEST: _("Check the highlighted values and try again."),
     ErrorCode.BAD_REQUEST: UNEXPECTED,
     ErrorCode.SESSION_ENDED: SIGN_IN_AGAIN,
@@ -124,6 +130,7 @@ MESSAGES: Mapping[ErrorCode, StrPromise] = {
     ErrorCode.PERMISSION_DENIED: _("You do not have permission for this action."),
     ErrorCode.INVALID_PROXY_HEADERS: UNEXPECTED,
     ErrorCode.MEMBERSHIP_REQUIRED: _("You are not a member of this workspace."),
+    ErrorCode.SUPPORT_ENDED: _("Support visit ended."),
     ErrorCode.WORKSPACE_ADMIN_REQUIRED: _("Only the workspace administrator can do this."),
     ErrorCode.ADMIN_EDITS_DIRECTLY: _("As the workspace administrator, make this change directly."),
     ErrorCode.PLATFORM_ADMIN_REQUIRED: _("Only Pyracast can do this."),
@@ -192,6 +199,9 @@ MESSAGES: Mapping[ErrorCode, StrPromise] = {
     ),
     ErrorCode.INVITATION_UNAVAILABLE: _(
         "This invitation is no longer valid. Ask the workspace administrator for a new one."
+    ),
+    ErrorCode.PLATFORM_ACCOUNT_CANNOT_JOIN: _(
+        "Platform administrator accounts cannot join a workspace."
     ),
     ErrorCode.INVITATION_MEMBER_EXISTS: _("This account already belongs to the workspace."),
     ErrorCode.WORKSPACE_ADMIN_NOT_REMOVABLE: _("The workspace administrator cannot be removed."),

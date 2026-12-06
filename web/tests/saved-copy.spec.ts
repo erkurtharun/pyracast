@@ -523,6 +523,40 @@ test("another person's start over a copy that left no other trace on the device 
     expect(await workerShows(page)).toBe(false);
 });
 
+test("a platform account clears its figures, keeps device marks and cannot keep figures again", async ({
+    page,
+}) => {
+    const marks = [endedMark("tag-old"), offMark(2)];
+    await seedCopy(page, { marks });
+    await expectHeldFigures(page);
+    const flags = {
+        is_platform_account: true,
+        can_admin: true,
+        mfa_required: true,
+    };
+    await signedIn(page, {
+        current: { ...firstAccount, user: { ...firstAccount.user, ...flags } },
+    });
+    await page.route("**/api/tenants/", (route) =>
+        route.fulfill({ json: paged([]) }),
+    );
+    await page.goto("/app/account/");
+    await expect(
+        page.getByRole("heading", { name: "Account", exact: true }),
+    ).toBeVisible();
+    expect(await readCopy(page)).toEqual({ ...cleared, marks });
+    await expect(
+        page.getByText("Keep figures on this device", { exact: true }),
+    ).toHaveCount(0);
+    expect(await readCopy(page)).toEqual({ ...cleared, marks });
+    for (const address of [
+        "/app/w/1/",
+        "/app/w/1/plants/7/forecast/?date=2026-11-10",
+    ]) {
+        expect(await workerShows(page, address)).toBe(false);
+    }
+});
+
 test("a start of a person who turned keeping off here keeps their active copy paused, and the worker shows nothing", async ({
     page,
 }) => {

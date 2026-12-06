@@ -9,7 +9,7 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
-from pyracast.accounts.authorization import tenant_membership
+from pyracast.accounts.authorization import Reader, tenant_membership
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.change_requests.models import (
     INCIDENT_EDITS,
@@ -90,7 +90,7 @@ def _create(
     *,
     limit_checked: bool = False,
 ) -> ChangeRequest:
-    if not limit_checked and pending_limit_reached(membership, plant):
+    if not limit_checked and pending_limit_reached(Reader.for_member(membership), plant):
         raise ConflictError(ErrorCode.PENDING_REQUEST_LIMIT)
     return ChangeRequest.objects.create(
         plant=plant,
@@ -105,7 +105,7 @@ def _create(
 
 
 def _refuse_outage_proposal(membership: Membership, plant: Plant) -> None:
-    refusal = outage_proposal_refusal(membership, plant)
+    refusal = outage_proposal_refusal(Reader.for_member(membership), plant)
     if refusal == ErrorCode.PENDING_REQUEST_LIMIT:
         raise ConflictError(refusal)
     if refusal is not None:
@@ -266,9 +266,10 @@ def approve_request(
     actor: User, tenant_id: int, request_id: int, *, review_fingerprint: str
 ) -> ChangeRequest:
     membership = tenant_membership(actor, tenant_id, role=WorkspaceRole.ADMIN, lock=True)
-    scoped = request_for(membership, request_id)
+    reader = Reader.for_member(membership)
+    scoped = request_for(reader, request_id)
     plant = lock_incident_plant(tenant_id, scoped.plant.region_id, scoped.plant_id)
-    request = request_for(membership, request_id, lock=True)
+    request = request_for(reader, request_id, lock=True)
     if _terminal(request, ChangeRequestStatus.APPROVED):
         return request
     _validate(actor, request, plant)
@@ -330,9 +331,10 @@ def _close(request: ChangeRequest, status: str, actor: User | None, reason: str 
 @transaction.atomic
 def reject_request(actor: User, tenant_id: int, request_id: int, *, reason: str) -> ChangeRequest:
     membership = tenant_membership(actor, tenant_id, role=WorkspaceRole.ADMIN, lock=True)
-    scoped = request_for(membership, request_id)
+    reader = Reader.for_member(membership)
+    scoped = request_for(reader, request_id)
     plant = lock_incident_plant(tenant_id, scoped.plant.region_id, scoped.plant_id)
-    request = request_for(membership, request_id, lock=True)
+    request = request_for(reader, request_id, lock=True)
     if not _terminal(request, ChangeRequestStatus.REJECTED):
         reason = _reason(reason, required=True)
         request.reviewed_context = decision_context(request, plant)
@@ -344,8 +346,9 @@ def reject_request(actor: User, tenant_id: int, request_id: int, *, reason: str)
 @transaction.atomic
 def withdraw_request(actor: User, tenant_id: int, request_id: int) -> ChangeRequest:
     membership = tenant_membership(actor, tenant_id, lock=True)
-    request = request_for(membership, request_id, lock=True)
-    if not is_author(request, membership):
+    reader = Reader.for_member(membership)
+    request = request_for(reader, request_id, lock=True)
+    if not is_author(request, reader):
         raise ChangeRequest.DoesNotExist
     if not _terminal(request, ChangeRequestStatus.WITHDRAWN):
         _close(request, ChangeRequestStatus.WITHDRAWN, None)
@@ -355,16 +358,17 @@ def withdraw_request(actor: User, tenant_id: int, request_id: int) -> ChangeRequ
 @transaction.atomic
 def mark_all_seen(actor: User, tenant_id: int) -> int:
     membership = tenant_membership(actor, tenant_id, lock=True)
-    return unread_requests(membership).update(outcome_seen_at=timezone.now())
+    return unread_requests(Reader.for_member(membership)).update(outcome_seen_at=timezone.now())
 
 
 @transaction.atomic
 def mark_seen(actor: User, tenant_id: int, request_id: int) -> ChangeRequest:
     membership = tenant_membership(actor, tenant_id, lock=True)
-    request = request_for(membership, request_id, lock=True)
-    if not is_author(request, membership):
+    reader = Reader.for_member(membership)
+    request = request_for(reader, request_id, lock=True)
+    if not is_author(request, reader):
         raise ChangeRequest.DoesNotExist
-    if is_unread(request, membership):
+    if is_unread(request, reader):
         request.outcome_seen_at = timezone.now()
         request.save(update_fields=("outcome_seen_at",))
     return request

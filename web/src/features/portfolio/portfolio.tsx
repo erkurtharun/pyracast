@@ -14,6 +14,7 @@ import { usePageTitle } from "@/ui/page-title";
 import { Empty, Notice, RefreshFailed } from "@/ui/ui";
 import { StatusTag, useLabel } from "@/ui/vocabulary";
 import { useWorkspace } from "@/features/workspace/workspace-shell";
+import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { DeletedNotice } from "@/features/trash/recent-deletion";
 
 type ReminderSummary = components["schemas"]["ReminderSummaryOutput"];
@@ -62,7 +63,7 @@ export function Portfolio() {
     const refresh = useRefresh();
     const { tenant } = useWorkspace();
     usePageTitle(`${t("plants")} · ${tenant.name}`);
-    const canManage = tenant.role === "admin";
+    const { manage: canManage, adminView, keep } = useWorkspaceCapabilities();
     const [creating, setCreating] = useState(false);
     const [search, setSearch] = useState("");
     const [status, setStatus] = useState("all");
@@ -85,7 +86,7 @@ export function Portfolio() {
         <>
             <div className="page-heading">
                 <div>
-                    <p className="eyebrow name">{tenant.name}</p>
+                    {keep && <p className="eyebrow name">{tenant.name}</p>}
                     <h1>
                         {t("plants")}{" "}
                         {sites.data && (
@@ -177,7 +178,9 @@ export function Portfolio() {
                 ) : !sites.data ? null : filtered.length ? (
                     <div className="region-grid">
                         {filtered.map((site) => {
-                            const metadata = site.plant?.parameters;
+                            const current = site.plant?.capacity.rows.find(
+                                (row) => row.state === "current",
+                            );
                             return (
                                 <button
                                     className="region-card"
@@ -197,10 +200,10 @@ export function Portfolio() {
                                         />
                                     </div>
                                     <h2>{siteName(site)}</h2>
-                                    {metadata && (
+                                    {current && (
                                         <p>
                                             {format.recordedQuantity(
-                                                metadata.dc_capacity_mw,
+                                                current.dc_capacity_mw,
                                                 "MWp",
                                             )}
                                         </p>
@@ -242,26 +245,26 @@ export function Portfolio() {
                             <Empty title={t("noMatches")}>
                                 {t("differentSearch")}
                             </Empty>
-                        ) : canManage ? (
-                            <Empty title={t("firstPlant")}>
-                                {t("addDetails")}
-                            </Empty>
+                        ) : offerCreate ? (
+                            <>
+                                <Empty title={t("firstPlant")}>
+                                    {t("addDetails")}
+                                </Empty>
+                                <div className="empty-action">
+                                    <button
+                                        className="button"
+                                        onClick={() => setCreating(true)}
+                                    >
+                                        {t("addPlant")}
+                                    </button>
+                                </div>
+                            </>
                         ) : (
-                            <Empty title={t("noPlants")} />
-                        )}
-                        {offerCreate && !rows.length && (
-                            <div className="empty-action">
-                                <button
-                                    className="button"
-                                    onClick={() => setCreating(true)}
-                                >
-                                    {t("addPlant")}
-                                </button>
-                            </div>
+                            !canManage && <Empty title={t("noPlants")} />
                         )}
                     </>
                 )}
-                {canManage && (
+                {adminView && (
                     <div className="portfolio-footer">
                         <button
                             className="text-button"

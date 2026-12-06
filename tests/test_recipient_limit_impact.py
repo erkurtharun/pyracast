@@ -19,6 +19,7 @@ from pyracast.platform_admin.recipient_limit import crowded_plants
 from pyracast.regions.models import Region
 from tests.support.api import verified_admin
 from tests.support.domain import NOW, make_system
+from tests.support.notifications import member_set
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -32,6 +33,7 @@ def reminded_plant() -> None:
         system.member,
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         language="en",
         enabled=True,
         recipients=["a@example.com", "b@example.com", "c@example.com"],
@@ -85,7 +87,11 @@ def crowded_workspace(index: int) -> ReminderSchedule:
     one untied address."""
     tenant = Tenant.objects.create(name=f"Workspace {index}")
     region = Region.objects.create(
-        tenant=tenant, name=f"Plant {index}", latitude=index, longitude=30, timezone="UTC"
+        tenant=tenant,
+        name=f"Plant {index}",
+        latitude=39.9 + index / 100,
+        longitude=30,
+        timezone="Europe/Istanbul",
     )
     schedule = ReminderSchedule.objects.create(
         region=region, enabled=True, include_workspace_members=True, effective_from=NOW

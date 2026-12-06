@@ -31,6 +31,7 @@ from tests.support.notifications import (
     candidates,
     configured,
     freeze,
+    member_set,
     reminder_schedule_payload,
     revoked,
     schedule_addresses,
@@ -48,14 +49,13 @@ def tied_elsewhere(system: System, address: str, membership_id: int) -> Reminder
         name="Alias evidence",
         latitude=41,
         longitude=30,
-        timezone="Europe/Istanbul",
     )
     evidence = ReminderSchedule.objects.create(region=region, effective_from=NOW)
     store(evidence, [address], {recipient_key(address): [membership_id]})
     return evidence
 
 
-def test_another_schedule_tied_to_the_member_prunes_the_same_address_kept_as_external() -> None:
+def test_an_old_tie_elsewhere_goes_and_the_same_address_typed_untied_here_stays() -> None:
     system, _ = configured()
     first = group(system, ["OLD@example.com", "retained@example.com"])
     assert ties(first) == {}
@@ -67,8 +67,8 @@ def test_another_schedule_tied_to_the_member_prunes_the_same_address_kept_as_ext
     EmailAddress.objects.filter(user=user).delete()
     EmailAddress.objects.create(user=user, email=user.email, verified=True)
     remove_workspace_member(system.member, system.tenant.pk, user.pk)
-    assert schedule_addresses(first) == ["retained@example.com"]
-    assert effective_recipients(first) == ["retained@example.com"]
+    assert schedule_addresses(first) == ["OLD@example.com", "retained@example.com"]
+    assert effective_recipients(first) == ["OLD@example.com", "retained@example.com"]
     assert schedule_addresses(evidence) == []
     assert ties(evidence) == {}
 
@@ -86,6 +86,7 @@ def test_an_address_tied_elsewhere_to_a_removed_member_still_reaches_the_member_
         system.member,
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         enabled=True,
         recipients=[] if include_workspace_members else [current.email],
         include_workspace_members=include_workspace_members,
@@ -147,6 +148,7 @@ def test_an_address_of_two_members_counts_once() -> None:
         system.member,
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         enabled=True,
         recipients=["shared@example.com"],
         include_workspace_members=True,

@@ -11,9 +11,10 @@ from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.errors import DomainError
 from pyracast.incidents.operations import finish_incident, save_incident
 from pyracast.irradiance import local_day_bounds
+from pyracast.plants.capacity import Values
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
-from tests.support.domain import make_system
+from tests.support.domain import make_system, plant_today
 from tests.support.plant_operations import make_plant
 from tests.support.provisional_measurements import DAY
 from tests.support.workspaces import invitation_token
@@ -39,7 +40,8 @@ def test_outage_rules_answer_their_own_codes_and_fields() -> None:
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="PV", dc_capacity_mw=1),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="PV"),
+        Values(1, 1),
     )
     client = signed_in(system.member)
     path = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/outages/"
@@ -103,7 +105,7 @@ def test_location_change_refusals_answer_their_own_codes() -> None:
     client = signed_in(system.member)
     path = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/location-change-requests/"
     revision = system.region.revision
-    current = {"latitude": 40, "longitude": 29, "timezone": "Europe/Istanbul"}
+    current = {"latitude": 40, "longitude": 29}
     stale = post(client, path, {**current, "latitude": 41, "expected_revision": revision + 1})
     assert stale.status_code == 409
     assert stale.json() == {
@@ -120,7 +122,7 @@ def test_location_change_refusals_answer_their_own_codes() -> None:
         post(client, path, {**current, "latitude": 41, "expected_revision": revision}).status_code
         == 201
     )
-    pending = post(client, path, {**current, "latitude": 42, "expected_revision": revision})
+    pending = post(client, path, {**current, "latitude": 40.2, "expected_revision": revision})
     assert pending.status_code == 409
     assert pending.json()["code"] == "location_change_already_pending"
 
@@ -129,10 +131,10 @@ def test_location_change_refusals_answer_their_own_codes() -> None:
     ("updates", "field"),
     [
         ({"dc_capacity_mw": 0}, "dc_capacity_mw"),
-        ({"surface_azimuth_degrees": 360}, "surface_azimuth_degrees"),
+        ({"eic": "123"}, "eic"),
         ({"latitude": True}, "latitude"),
-        ({"timezone": "Mars/Olympus"}, "timezone"),
-        ({"mounting_type": "tracking"}, "mounting_type"),
+        ({"latitude": 52.52, "longitude": 13.405}, "latitude"),
+        ({"mounting_type": "unknown"}, "mounting_type"),
     ],
 )
 def test_site_input_errors_name_the_rejected_field(updates: dict[str, Any], field: str) -> None:
@@ -140,12 +142,11 @@ def test_site_input_errors_name_the_rejected_field(updates: dict[str, Any], fiel
     site = {
         "name": "New plant",
         "latitude": 41.5,
-        "longitude": 30.5,
-        "timezone": "Europe/Istanbul",
+        "longitude": 33.5,
         "dc_capacity_mw": 120,
+        "export_limit_mw": 100,
         "mounting_type": "fixed",
-        "surface_tilt_degrees": 25,
-        "surface_azimuth_degrees": 180,
+        "production_start": "2025-10-23",
     }
     response = post(
         signed_in(system.member), f"/api/tenants/{system.tenant.pk}/sites/", {**site, **updates}
@@ -254,7 +255,8 @@ def test_outage_operations_key_each_invalid_value_by_field() -> None:
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="PV", dc_capacity_mw=1),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="PV"),
+        Values(1, 1),
     )
     scope = (system.member, system.tenant.pk, system.region.pk, plant.pk)
     start = timezone.now() - timedelta(hours=2)

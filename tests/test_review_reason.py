@@ -13,14 +13,14 @@ from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.errors import ConflictError
 from pyracast.forecasts.validation import validate_binding
 from pyracast.plants.approval import ReviewDecision, approve_region
-from pyracast.plants.models import PlantSubmission
+from pyracast.plants.models import PlantCapacityRow
 from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatus
 from pyracast.regions.operations import configure_binding, submit_region
 from pyracast.regions.review import SETUP_CHANGED
 from tests.support.admin_setup import admin_system, form_fields, review_snapshot, submitted_plant
 from tests.support.api import verified_admin
 from tests.support.concurrency import behind_open_transaction
-from tests.support.domain import FakeAdapter, System, make_system
+from tests.support.domain import FakeAdapter, System, make_system, plant_today
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -77,6 +77,25 @@ def resubmit_url(system: System) -> str:
 
 def plant_url(system: System, plant_id: int) -> str:
     return f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant_id}/"
+
+
+def correct_panel_capacity(
+    client: Client, url: str, capacity: dict[str, Any], dc_capacity_mw: float
+) -> None:
+    row = capacity["rows"][0]
+    response = client.post(
+        f"{url}capacity/",
+        {
+            "operation": "correct",
+            "revision": capacity["revision"],
+            "entry": row["entry"],
+            "first_day": row["first_day"],
+            "dc_capacity_mw": dc_capacity_mw,
+            "export_limit_mw": row["export_limit_mw"],
+        },
+        content_type="application/json",
+    )
+    assert response.status_code == 200, response.content
 
 
 def decision_post(region: Region, action: str, **fields: object) -> dict[str, object]:
@@ -190,7 +209,11 @@ def test_members_read_the_reason_and_time_of_the_decision_of_their_own_plant_onl
     other_tenant = Tenant.objects.create(name="Other workspace")
     other_member = workspace_member(other_tenant, "other-admin", WorkspaceRole.ADMIN)
     other_region = submit_region(
-        other_member, other_tenant.pk, name="Other", latitude=41, longitude=30, timezone="UTC"
+        other_member,
+        other_tenant.pk,
+        name="Other",
+        latitude=41,
+        longitude=30,
     )
     from pyracast.plants.approval import decide_review
 
@@ -263,15 +286,27 @@ def test_a_rejected_plant_accepts_edits_of_its_declaration() -> None:
     plant = submitted_plant(system)
     decide(system, ReviewDecision.REJECT)
     client = member_client(system.member)
+    url = plant_url(system, plant.pk)
 
     response = client.put(
-        plant_url(system, plant.pk),
-        {"name": plant.name, "dc_capacity_mw": 5.5, "expected_revision": plant.parameters_revision},
+        url,
+        {
+            "name": plant.name,
+            "inverter_capacity_mw": 5,
+            "mounting_type": "fixed",
+            "production_start": plant_today(),
+            "expected_revision": plant.parameters_revision,
+        },
         content_type="application/json",
     )
 
     assert response.status_code == 200, response.content
-    assert PlantSubmission.objects.get(plant=plant).dc_capacity_mw == 5.5
+    assert response.json()["parameters"]["inverter_capacity_mw"] == 5
+    correct_panel_capacity(client, url, response.json()["capacity"], 5.5)
+    assert (
+        PlantCapacityRow.objects.get(capacity__plant=plant, capacity__revision=2).dc_capacity_mw
+        == 5.5
+    )
     assert status_of(system.region) == RegionStatus.REJECTED
 
 
@@ -433,16 +468,20 @@ def test_reject_read_edit_resubmit_and_approve_through_the_real_api() -> None:
         decision_post(system.region, "reject", decision_reason=REASON),
     )
     read = site_row(customer, system)
+    url = plant_url(system, plant.pk)
     edited = customer.put(
-        plant_url(system, plant.pk),
+        url,
         {
             "name": plant.name,
-            "dc_capacity_mw": 3.9,
             "inverter_capacity_mw": 3.5,
             "expected_revision": read["plant"]["parameters_revision"],
+            "production_start": plant_today(),
+            "mounting_type": "fixed",
         },
         content_type="application/json",
     )
+    assert edited.status_code == 200, edited.content
+    correct_panel_capacity(customer, url, edited.json()["capacity"], 3.9)
     resubmitted = customer.post(
         resubmit_url(system),
         {"expected_revision": read["revision"]},
@@ -457,11 +496,11 @@ def test_reject_read_edit_resubmit_and_approve_through_the_real_api() -> None:
 
     assert rejected == ["Plant not approved."]
     assert (read["status"], read["review_reason"]) == (RegionStatus.REJECTED, REASON)
-    assert edited.status_code == 200, edited.content
     assert (resubmitted.status_code, resubmitted.json()["status"]) == (200, RegionStatus.PENDING)
     assert approved == ["Plant approved."]
     assert (final["status"], final["review_reason"]) == (RegionStatus.APPROVED, None)
-    assert final["plant"]["current_configuration"]["dc_capacity_mw"] == 3.9
+    assert final["plant"]["current_configuration"]["inverter_capacity_mw"] == 3.5
+    assert final["plant"]["capacity"]["rows"][0]["dc_capacity_mw"] == 3.9
 
 
 def test_a_rolled_back_resubmission_leaves_the_plant_rejected() -> None:

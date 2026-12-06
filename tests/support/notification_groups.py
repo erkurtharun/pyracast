@@ -10,6 +10,7 @@ from pyracast.notifications.operations import configure_reminders
 from pyracast.plants.approval import approve_region
 from pyracast.regions.operations import submit_region
 from tests.support.domain import NOW, FakeAdapter, System, seed_binding
+from tests.support.notifications import member_set
 
 
 def member(system: System, email: str, *, verified: bool = True, active: bool = True) -> User:
@@ -24,6 +25,7 @@ def group(system: System, addresses: list[str] | None = None) -> ReminderSchedul
         system.member,
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         enabled=True,
         recipients=addresses or [],
         include_workspace_members=True,
@@ -39,7 +41,11 @@ def second_workspace(system: System, name: str = "Second") -> System:
     tenant = Tenant.objects.create(name=name)
     Membership.objects.create(user=administrator, tenant=tenant, role=WorkspaceRole.ADMIN)
     region = submit_region(
-        administrator, tenant.pk, name=name, latitude=41, longitude=30, timezone="Europe/Istanbul"
+        administrator,
+        tenant.pk,
+        name=name,
+        latitude=41,
+        longitude=30,
     )
     binding = seed_binding(
         system.admin,
