@@ -2952,7 +2952,8 @@ export interface components {
             recipients: string[];
             times: string[];
             expected_revision: number;
-            expected_member_set?: string;
+            /** @default  */
+            expected_member_set: string;
             hide_recipients?: boolean;
             address_roles?: components["schemas"]["AddressRoleInput"][];
             member_roles?: components["schemas"]["MemberRoleInput"][];

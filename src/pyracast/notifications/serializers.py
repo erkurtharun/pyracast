@@ -84,7 +84,8 @@ class ReminderInput(InputSerializer):
         max_length=MAX_REMINDER_TIMES,
     )
     expected_revision = serializers.IntegerField(min_value=0)
-    expected_member_set = DisclosureField(required=False)
+    # Absent is refused like a stale token, so a form that never read the member set cannot save.
+    expected_member_set = DisclosureField(default="")
     hide_recipients = serializers.BooleanField(required=False)
     # A list field publishes its bound as maxItems; a list serializer's bound is not published.
     address_roles = serializers.ListField(

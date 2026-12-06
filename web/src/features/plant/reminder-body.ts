@@ -79,7 +79,7 @@ export function bodyOf(answer: Answer, addresses: Addresses, draft: Draft) {
         recipients: entered(form.rows),
         hide_recipients: form.hide,
         expected_revision: base.revision,
-        ...(base.member_set && { expected_member_set: base.member_set }),
+        expected_member_set: base.member_set ?? "",
         ...(address_roles.length > 0 && { address_roles }),
         ...(member_roles.length > 0 && { member_roles }),
     } satisfies Body;
