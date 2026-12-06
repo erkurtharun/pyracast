@@ -335,22 +335,24 @@ def recheck_capacity_history(plant: Plant, first_day: date, now: datetime) -> No
     today = now.astimezone(ZoneInfo(configuration.timezone)).date()
     identity, meter_starts_at = _meter_identity(configuration)
     earliest = _historical_limit(configuration, today, meter_starts_at)
+    flag_signals_for_rescan(
+        plant.pk,
+        configuration_id=configuration.pk,
+        from_at=local_day_bounds(first_day, configuration.timezone)[0],
+        requested_at=now,
+    )
     checkpoint = cast(StoredCheckpoint, scan.checkpoint)
-    baseline = checkpoint.get("detector", initial_checkpoint())["baseline"]
-    if max(first_day, earliest) > scan.processed_through and (
-        baseline is None or date.fromisoformat(baseline["windows"][-1]["day"]) < first_day
-    ):
-        flag_signals_for_rescan(
-            plant.pk,
-            configuration_id=configuration.pk,
-            from_at=local_day_bounds(first_day, configuration.timezone)[0],
-            requested_at=now,
-        )
+    detector = checkpoint.get("detector", initial_checkpoint())
+    fresh = initial_checkpoint()
+    if checkpoint.get("meter_identity") == identity:
+        fresh["reference_source"] = detector["reference_source"]
+    if scan.processed_through < earliest and detector == fresh:
         return
     through = scan.processed_through
     if (previous_end := checkpoint.get("recheck_until")) is not None:
         through = max(through, date.fromisoformat(previous_end))
-    _rewind_scan(scan, configuration, identity, earliest, first_day, through, now, None)
+    # Any kept window or factor could rest on a changed or uncovered day: rebuild like a fresh scan.
+    _restart_scan(scan, configuration, identity, fresh, earliest, through, now, None)
 
 
 def _rewind_scan(
@@ -366,7 +368,7 @@ def _rewind_scan(
     zone = ZoneInfo(configuration.timezone)
     previous = cast(StoredCheckpoint, scan.checkpoint)
     state = initial_checkpoint()
-    rewind = max(from_day, earliest)
+    rewind = from_day
     if scan.configuration_id == configuration.pk and previous.get("meter_identity") == identity:
         prior = previous.get("detector", initial_checkpoint())
         state["reference_source"] = prior["reference_source"]
@@ -378,7 +380,7 @@ def _rewind_scan(
             )
         baseline = prior["baseline"]
         if baseline is not None:
-            if date.fromisoformat(baseline["windows"][-1]["day"]) < from_day:
+            if date.fromisoformat(baseline["windows"][-1]["day"]) < rewind:
                 state["baseline"] = baseline
                 state["healthy_through"] = baseline["windows"][-1]["ends"]
             else:
@@ -388,13 +390,27 @@ def _rewind_scan(
     flag_signals_for_rescan(
         scan.plant_id,
         configuration_id=configuration.pk,
-        from_at=local_day_bounds(min(from_day, rewind), configuration.timezone)[0],
+        from_at=local_day_bounds(rewind, configuration.timezone)[0],
         requested_at=now,
     )
+    _restart_scan(scan, configuration, identity, state, rewind, through, now, actor_id)
+    return rewind
+
+
+def _restart_scan(
+    scan: OutageDetectionScan,
+    configuration: PlantConfiguration,
+    identity: int | None,
+    state: DetectionCheckpoint,
+    first_day: date,
+    through: date,
+    now: datetime,
+    actor_id: int | None,
+) -> None:
     scan.configuration = configuration
     scan.next_scan_at = now
     scan.claimed_until = None
-    scan.processed_through = rewind - DAY
+    scan.processed_through = first_day - DAY
     scan.last_usable_at = None
     scan.data_status = DetectionDataStatus.PENDING
     scan.checkpoint = StoredCheckpoint(
@@ -405,7 +421,6 @@ def _rewind_scan(
         recheck_until=through.isoformat(),
     )
     scan.save()
-    return rewind
 
 
 @transaction.atomic
@@ -549,16 +564,22 @@ def _attach_scope(
 
 def _open_short_stops(claim: ScanClaim) -> list[OutageSignal]:
     configuration = claim.configuration
-    rows = OutageCandidate.objects.filter(
-        plant_id=configuration.plant_id,
-        kind=OutageCandidateKind.SHORT_STOP,
-        review_status=OutageReviewStatus.PENDING,
-        ends_at__isnull=True,
-        evidence__configuration_id=configuration.pk,
-        evidence__meter_identity_revision_id=claim.measured_identity,
-        evidence__reference_source=claim.reference_source,
-        evidence__reference_model=_reference_model(claim),
-    ).order_by("-observed_through", "-pk")[:MAX_BATCH_DAYS]
+    # Only stops on days this scan has passed; one awaiting a recheck is rebuilt from its days.
+    rows = (
+        OutageCandidate.objects.filter(
+            plant_id=configuration.plant_id,
+            kind=OutageCandidateKind.SHORT_STOP,
+            review_status=OutageReviewStatus.PENDING,
+            ends_at__isnull=True,
+            observed_through__lte=local_day_bounds(claim.start_day, configuration.timezone)[0],
+            evidence__configuration_id=configuration.pk,
+            evidence__meter_identity_revision_id=claim.measured_identity,
+            evidence__reference_source=claim.reference_source,
+            evidence__reference_model=_reference_model(claim),
+        )
+        .exclude(evidence__has_key="recheck_requested_at")
+        .order_by("-observed_through", "-pk")[:MAX_BATCH_DAYS]
+    )
     return [
         OutageSignal(
             "short_stop",
