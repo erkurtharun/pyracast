@@ -12,7 +12,7 @@ from pyracast.regions.operations import submit_region
 from tests.support.budgets import assert_scale_invariant
 from tests.support.domain import NOW, System
 from tests.support.notification_groups import member, second_workspace
-from tests.support.notifications import SLOT, configured, saved
+from tests.support.notifications import SLOT, configured, member_set, saved
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 
@@ -47,6 +47,7 @@ def test_the_plant_list_names_each_plant_reminder_state_and_latest_outcome() -> 
         other.member,
         other.tenant.pk,
         other.region.pk,
+        expected_member_set=member_set(other.tenant.pk),
         enabled=False,
         recipients=["other@example.com"],
         times=["10:00"],
@@ -74,6 +75,7 @@ def test_a_plant_whose_reminders_never_ran_names_its_state_without_an_outcome() 
         system.member,
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         enabled=True,
         recipients=["a@example.com", "b@example.com"],
         times=["10:00"],
@@ -109,6 +111,7 @@ def test_the_plant_list_reads_reminder_outcomes_in_a_fixed_number_of_statements(
                 system.member,
                 system.tenant.pk,
                 region.pk,
+                expected_member_set=member_set(system.tenant.pk),
                 enabled=False,
                 recipients=[holder.email, f"external-{added}@example.com"],
                 include_workspace_members=True,

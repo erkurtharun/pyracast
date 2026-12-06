@@ -33,7 +33,7 @@ from tests.support.domain import NOW, System, make_system
 from tests.support.metering import connect, connected
 from tests.support.notification_groups import group, member
 from tests.support.notification_transmission import replying
-from tests.support.notifications import SLOT, chosen, disclosed, member_bound
+from tests.support.notifications import SLOT, chosen, disclosed, member_bound, member_set
 from tests.support.plant_operations import request_run
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -354,6 +354,7 @@ def reminder_save(system: System) -> Callable[[], object]:
         "member_roles": [
             MemberChoice(frozenset({membership}), system.member.email, RecipientRole.CC)
         ],
+        "expected_member_set": member_set(system.tenant.pk),
     }
     digest = disclosed(system.member, system.tenant.pk, system.region.pk, **settings)
     return lambda: configure_reminders(

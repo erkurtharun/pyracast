@@ -41,6 +41,7 @@ from tests.support.notifications import (
     confirmed_put,
     disclosed,
     member_bound,
+    member_set,
     moved,
     pending_address_change,
     store,
@@ -887,6 +888,7 @@ def saving(system: System) -> Callable[[], str]:
         "language": "en",
         "now": NOW,
         "hide_recipients": False,
+        "expected_member_set": member_set(system.tenant.pk),
     }
     digest = disclosed(system.member, system.tenant.pk, system.region.pk, **settings)
 
@@ -936,7 +938,7 @@ def test_a_departure_keeps_the_mode_and_refuses_a_save_previewed_before_it(
         departed, saved = paused_in(monkeypatch, owner, step, departing, saving_or_refused)
 
     assert departed == "departed"
-    assert saved == ("saved" if save_first else ErrorCode.REMINDER_DISCLOSURE_CHANGED)
+    assert saved == ("saved" if save_first else ErrorCode.REMINDER_SCHEDULE_CHANGED)
     assert schedule_of(system).hide_recipients is not save_first
 
 
@@ -1109,7 +1111,7 @@ def test_configure_reminders_without_the_member_token_stores_no_departed_address
             expected_member_set=current,
             **settings,
         )
-    supplied = {} if omitted else {"expected_member_set": None}
+    supplied: dict[str, Any] = {} if omitted else {"expected_member_set": None}
 
     with pytest.raises(TypeError if omitted else ConflictError) as refused:
         configure_reminders(

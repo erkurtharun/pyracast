@@ -17,7 +17,7 @@ from pyracast.notifications.scheduler import enqueue_due
 from tests.support.budgets import captured_statements
 from tests.support.domain import NOW
 from tests.support.notification_groups import second_workspace
-from tests.support.notifications import SLOT, configured, saved
+from tests.support.notifications import SLOT, configured, member_set, saved
 from tests.support.trash_boundaries import _race_before_region_lock
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
@@ -66,6 +66,7 @@ def test_a_delivery_in_preparation_holds_back_no_other_workspace(
                     other.member,
                     other.tenant.pk,
                     other.region.pk,
+                    expected_member_set=member_set(other.tenant.pk),
                     enabled=True,
                     recipients=["second@example.com"],
                     times=["10:00"],
@@ -111,6 +112,7 @@ def test_a_schedule_disabled_before_its_slot_is_locked_creates_no_delivery(
             system.member,
             system.tenant.pk,
             system.region.pk,
+            expected_member_set=member_set(system.tenant.pk),
             enabled=False,
             recipients=[],
             times=["10:00"],

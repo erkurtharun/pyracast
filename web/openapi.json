@@ -10686,7 +10686,6 @@
                     },
                     "expected_member_set": {
                         "type": "string",
-                        "default": "",
                         "pattern": "^[0-9a-f]{64}$"
                     },
                     "hide_recipients": {
@@ -10713,6 +10712,7 @@
                 },
                 "required": [
                     "enabled",
+                    "expected_member_set",
                     "expected_revision",
                     "include_workspace_members",
                     "language",

@@ -50,6 +50,7 @@ from tests.support.notifications import (
     confirmed_put,
     disclosed,
     member_bound,
+    member_set,
     moved,
     pending_address_change,
     ties,
@@ -496,6 +497,7 @@ def save_naming(system: System, user: User) -> Callable[[], str]:
         "now": NOW,
         "hide_recipients": False,
         "member_roles": [MemberChoice(frozenset({membership(user)}), user.email, BCC)],
+        "expected_member_set": member_set(system.tenant.pk),
     }
     digest = disclosed(system.member, system.tenant.pk, system.region.pk, **settings)
 
@@ -540,6 +542,7 @@ def test_a_save_racing_a_member_deletion_ends_without_the_members_choice(
             system.member,
             system.tenant.pk,
             system.region.pk,
+            expected_member_set=member_set(system.tenant.pk),
             enabled=True,
             recipients=[],
             include_workspace_members=True,
@@ -587,6 +590,7 @@ def test_an_address_confirmed_after_a_saves_read_of_people_leaves_the_save_one_p
         "hide_recipients": False,
         "address_roles": [AddressChoice("bob@example.com", TO, frozenset({membership(bob)}))],
         "member_roles": [MemberChoice(frozenset({membership(bob)}), "bob@example.com", CC)],
+        "expected_member_set": member_set(system.tenant.pk),
     }
     digest = disclosed(system.member, system.tenant.pk, system.region.pk, **settings)
 
@@ -622,6 +626,7 @@ def test_a_get_answers_the_state_its_membership_check_read() -> None:
                 alice,
                 system.tenant.pk,
                 system.region.pk,
+                expected_member_set=member_set(system.tenant.pk),
                 enabled=True,
                 recipients=["boss@example.com", "unknown@example.com"],
                 include_workspace_members=True,

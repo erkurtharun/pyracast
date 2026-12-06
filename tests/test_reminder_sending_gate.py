@@ -26,7 +26,13 @@ from pyracast.regions.models import Region
 from tests.support.domain import NOW, System, make_system
 from tests.support.method_email import SENDS, TODAY, TOMORROW, UPDATE_LEAD, enroll_reminder, issue
 from tests.support.method_email import local_mail as local_mail
-from tests.support.notifications import attached_sheet, configured, member_bound, store
+from tests.support.notifications import (
+    attached_sheet,
+    configured,
+    member_bound,
+    member_set,
+    store,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -211,6 +217,7 @@ def test_a_disabled_account_does_not_change_email_state_or_recipient_limit_warni
         system.tenant.pk,
         system.region.pk,
         now=NOW,
+        expected_member_set=member_set(system.tenant.pk),
         **settings_for(include_workspace_members=True),
     )
     ProviderAccount.objects.filter(pk=system.account.pk).update(enabled=False)
@@ -272,6 +279,7 @@ def test_reminder_limit_is_ten_in_both_languages(language: str, message: str) ->
             system.tenant.pk,
             system.region.pk,
             now=NOW,
+            expected_member_set=member_set(system.tenant.pk),
             **settings_for(times=[f"{hour:02d}:00" for hour in range(11)]),
         )
 

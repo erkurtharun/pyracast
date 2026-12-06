@@ -22,7 +22,7 @@ from pyracast.regions.models import Region
 from pyracast.regions.operations import submit_region
 from pyracast.trash import trash_region
 from tests.support.domain import NOW, System, make_system
-from tests.support.notifications import member_bound, schedule_addresses, store
+from tests.support.notifications import member_bound, member_set, schedule_addresses, store
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -81,7 +81,14 @@ def put(system: System, **changes: Any) -> Any:
 def save(system: System, **changes: Any) -> ReminderSchedule:
     values = submission(**changes)
     del values["expected_revision"]
-    return configure_reminders(system.member, system.tenant.pk, system.region.pk, now=NOW, **values)
+    return configure_reminders(
+        system.member,
+        system.tenant.pk,
+        system.region.pk,
+        now=NOW,
+        expected_member_set=member_set(system.tenant.pk),
+        **values,
+    )
 
 
 def test_a_viewer_reads_recipient_counts_but_no_addresses() -> None:

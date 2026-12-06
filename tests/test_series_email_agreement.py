@@ -15,6 +15,7 @@ from pyracast.plants.models import ForecastSeries, PublishedSeries
 from tests.support.domain import NOW
 from tests.support.method_email import prepared_message
 from tests.support.method_email import stable_workbook as stable_workbook
+from tests.support.notifications import member_set
 from tests.support.series_reads import SeriesReads, days_by_date, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
@@ -48,6 +49,7 @@ def test_both_morning_emails_and_customer_reads_agree_on_the_issued_day(
         system.member,
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         language="en",
         enabled=True,
         recipients=["operator@example.com"],

@@ -102,7 +102,7 @@ from tests.support.epias_api import archive_source
 from tests.support.incident_calibration import incident
 from tests.support.metering import connected
 from tests.support.method_issues import SLOT, VERSION, enroll
-from tests.support.notifications import chosen, configured, ready
+from tests.support.notifications import chosen, configured, member_set, ready
 from tests.support.plant_operations import make_plant, saved_actuals, snapshot_for
 
 OUTSIDE = "xx"
@@ -790,6 +790,7 @@ def _configure_reminders(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], obj
         system.member,
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         enabled=True,
         recipients=["ops@example.test"],
         times=["10:00"],

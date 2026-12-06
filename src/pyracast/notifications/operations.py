@@ -350,8 +350,8 @@ def configure_reminders(
     language: str,
     include_workspace_members: bool = False,
     now: datetime,
+    expected_member_set: str | None,
     expected_revision: int | None = None,
-    expected_member_set: str | None = None,
     hide_recipients: bool = True,
     address_roles: Sequence[AddressChoice] | None = None,
     member_roles: Sequence[MemberChoice] | None = None,
@@ -360,8 +360,8 @@ def configure_reminders(
 ) -> ReminderSchedule:
     """`expected_revision` and `expected_member_set` are what the administrator's form was
     read at; a schedule changed or a member who left or joined since then is refused instead of
-    overwritten. A visible result is saved only with the `disclosure` of its preview; a preview
-    binds nothing."""
+    overwritten. The member set is required: `None` is refused like a stale one. A visible result
+    is saved only with the `disclosure` of its preview; a preview binds nothing."""
     if now.tzinfo is None:
         raise ValidationError("An aware timestamp is required.")
     if language not in Language.values:
@@ -400,7 +400,7 @@ def configure_reminders(
         if enabled and (created or not stored.enabled):
             _check_enabling(region)
         members = workspace(tenant_id)
-        if expected_member_set is not None and expected_member_set != member_set_digest(members):
+        if expected_member_set != member_set_digest(members):
             raise ConflictError(ErrorCode.REMINDER_SCHEDULE_CHANGED)
         _check_entries([*(address_roles or ()), *(member_roles or ())], members)
         decided = _member_choices(member_roles or ())

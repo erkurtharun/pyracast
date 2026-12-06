@@ -103,7 +103,7 @@ from tests.support.concurrency import (
     short_lock_timeout,
 )
 from tests.support.domain import NOW, FakeAdapter, System, make_system, provider_key
-from tests.support.notifications import SLOT, saved
+from tests.support.notifications import SLOT, member_set, saved
 from tests.support.plant_operations import make_plant
 from tests.support.social_accounts import PROVIDERS, begin, complete, serve_provider_profile
 from tests.support.workspaces import administered_workspace, signed_in
@@ -327,6 +327,7 @@ def seeded(monkeypatch: pytest.MonkeyPatch) -> Seeded:
         person,
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         language="en",
         enabled=True,
         recipients=[PRIMARY, COLLEAGUE],
@@ -1534,6 +1535,7 @@ def test_a_reminder_change_to_a_region_erasure_is_clearing_waits_for_it(
             system.member,
             system.tenant.pk,
             system.region.pk,
+            expected_member_set=member_set(system.tenant.pk),
             enabled=False,
             recipients=recipients,
             times=["10:00"],
