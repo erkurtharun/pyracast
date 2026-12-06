@@ -271,7 +271,7 @@ def test_test_parts_share_the_matrix_count_and_close_their_own_coverage() -> Non
             "same_tree",
         )
     } == {
-        "python_part": 25,
+        "python_part": 35,
         "web_part": 35,
         "python_coverage": 10,
         "web_coverage": 10,
