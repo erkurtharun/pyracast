@@ -72,6 +72,14 @@ def require_available_location(
         raise _location_taken(occupant)
 
 
+SUSPENDED_LOCATION = _("Pyracast suspended this plant, so its location cannot be changed.")
+
+
+def _require_unsuspended(region: Region) -> None:
+    if region.status == RegionStatus.SUSPENDED:
+        raise DomainError(ErrorCode.PLANT_EDIT_BLOCKED, SUSPENDED_LOCATION)
+
+
 def _location_taken(region_id: int) -> DomainError:
     """Names the plant of the same workspace that holds the location, so it can be opened."""
     return DomainError(ErrorCode.LOCATION_ALREADY_EXISTS, details={"region_id": region_id})
@@ -199,6 +207,7 @@ def request_location_change(
     with transaction.atomic():
         authorize_workspace_admin(actor, tenant_id, platform=platform)
         region = Region.objects.active().select_for_update().get(pk=region_id, tenant_id=tenant_id)
+        _require_unsuspended(region)
         if region.revision != expected_revision:
             raise ConflictError(ErrorCode.REGION_REVISION_CHANGED)
         desired = (latitude, longitude, timezone, reason.strip())
@@ -392,6 +401,7 @@ def withdraw_location_change(
         )
         if _settled(change, LocationChangeStatus.WITHDRAWN):
             return change
+        _require_unsuspended(region)
         _close(None, change, LocationChangeStatus.WITHDRAWN, "")
         record_audit(
             actor=actor,

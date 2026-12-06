@@ -87,6 +87,7 @@ A [support visit](support-visit.md) shows the current location and the latest re
 | Region of another tenant, trashed or unknown; withdraw of an unknown or foreign request | 404 `not_found` |
 | Unknown or missing field, coordinate out of range, reason over 1000 characters, `expected_revision` below 1 | 400 `invalid_request` with `fields` |
 | A point outside the supported outline | 400 `invalid_request`, `fields.latitude` |
+| Request or withdrawal on a suspended plant, checked under the region lock | 400 `plant_edit_blocked`; nothing is saved |
 | Stale `expected_revision` / other pending request | 409 `region_revision_changed` / `location_change_already_pending` |
 | Unchanged location / target held by another active location or requested by another pending request | 400 `location_unchanged` / `location_already_exists`, body `LocationRefusal` naming the holding or requesting location in `region_id` |
 | Withdraw of an approved or rejected request | 409 `location_change_already_reviewed` |

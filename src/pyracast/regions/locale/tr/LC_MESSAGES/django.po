@@ -3022,6 +3022,9 @@ msgstr ""
 "Pyracast bu santrali askıya aldı; bu nedenle teknik bilgileri "
 "değiştirilemez."
 
+msgid "Pyracast suspended this plant, so its location cannot be changed."
+msgstr "Pyracast bu santrali askıya aldı; bu nedenle konumu değiştirilemez."
+
 msgid "Distance of the move"
 msgstr "Taşıma mesafesi"
 

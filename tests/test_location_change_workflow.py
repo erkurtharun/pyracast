@@ -25,8 +25,10 @@ from pyracast.regions.models import (
     AuditEvent,
     Region,
     RegionLocationChangeRequest,
+    RegionStatus,
 )
 from pyracast.regions.operations import request_location_change, submit_region
+from pyracast.regions.review import set_review_status
 from tests.support.api import verified_admin
 from tests.support.domain import System, make_system, plant_today, seed_binding
 from tests.support.errors import raises_code
@@ -251,6 +253,34 @@ def test_a_withdraw_is_refused_for_a_decided_request_a_viewer_and_another_worksp
     assert by_outsider.status_code == 403
     change.refresh_from_db()
     assert (change.status, change.decision_reason) == ("rejected", "Coordinates point at a lake")
+
+
+def test_a_location_form_left_open_cannot_request_or_withdraw_after_suspension() -> None:
+    system = make_system(approved=True)
+    status, pending = submit(system)
+    assert status == 201
+    system.region.refresh_from_db()
+    set_review_status(system.region, RegionStatus.SUSPENDED)
+    audit = list(AuditEvent.objects.order_by("pk").values_list("pk", flat=True))
+    member = client_for(system.member)
+
+    requested = member.post(
+        requests_path(system),
+        {"latitude": 41.6, "longitude": 33.6, "expected_revision": system.region.revision},
+        content_type="application/json",
+    )
+    withdrawn = member.post(
+        f"{requests_path(system)}{pending['id']}/withdraw/", content_type="application/json"
+    )
+
+    refusals = [
+        (response.status_code, response.json()["code"]) for response in (requested, withdrawn)
+    ]
+    assert refusals == [(400, "plant_edit_blocked")] * 2
+    assert list(RegionLocationChangeRequest.objects.values_list("pk", "status")) == [
+        (pending["id"], "pending")
+    ]
+    assert list(AuditEvent.objects.order_by("pk").values_list("pk", flat=True)) == audit
 
 
 def test_a_withdrawn_request_cannot_be_approved_and_a_rejected_one_cannot_be_withdrawn() -> None:
