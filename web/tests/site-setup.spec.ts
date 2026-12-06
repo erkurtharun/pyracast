@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import type { Locator } from "@playwright/test";
 import { test, expect, type Page } from "./support/test";
 import { errorBody } from "./support/errors";
+import { withFont } from "./support/font";
 import {
     accountWith,
     answer,
@@ -15,6 +16,7 @@ import {
 import { coordinatePastes } from "./support/coordinate-pastes";
 import { accessibilityViolations } from "./support/accessibility";
 
+const fallbackFont = "Arial, Liberation Sans, sans-serif";
 const site = { ...region, plant, reminder: null };
 const location = {
     ...region,
@@ -443,9 +445,14 @@ test("new plants show only the location and plant steps", async ({ page }) => {
     expect(await accessibilityViolations(page, ".onboarding")).toEqual([]);
     for (const width of [320, 1440]) {
         await page.setViewportSize({ width, height: 844 });
-        expect(
-            await page.evaluate(() => document.documentElement.scrollWidth),
-        ).toBe(width);
+        for (const font of [null, fallbackFont])
+            await withFont(page, font, async () => {
+                expect(
+                    await page.evaluate(
+                        () => document.documentElement.scrollWidth,
+                    ),
+                ).toBe(width);
+            });
     }
     const fieldY = (label: string) =>
         wizard
@@ -495,6 +502,31 @@ for (const status of ["pending", "rejected", "approved"] as const) {
         ).toBeVisible();
     });
 }
+
+test("the plant step with its mounting choice fits a phone width under the fallback font", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    await page.route("**/sites/location-check/", (route) =>
+        route.fulfill({ status: 204 }),
+    );
+    await openWizard(page);
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect(
+        page.getByRole("radio", { name: "Single-axis tracking" }),
+    ).toBeVisible();
+    for (const width of [320, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        for (const font of [null, fallbackFont])
+            await withFont(page, font, async () => {
+                expect(
+                    await page.evaluate(
+                        () => document.documentElement.scrollWidth,
+                    ),
+                ).toBe(width);
+            });
+    }
+});
 
 test("Continue checks an available point once before any save", async ({
     page,

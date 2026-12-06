@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import type { components } from "../src/lib/schema";
 import { accessibilityViolations } from "./support/accessibility";
 import { errorBody } from "./support/errors";
+import { withFont } from "./support/font";
 import { expect, test, type Page } from "./support/test";
 import {
     accountWith,
@@ -17,6 +18,7 @@ import {
 type Schemas = components["schemas"];
 type Row = Schemas["CapacityRowOutput"];
 type Operation = Schemas["CapacityOperationInput"];
+const fallbackFont = "Arial, Liberation Sans, sans-serif";
 const past: Row = {
     entry: 1,
     first_day: "2025-10-23",
@@ -204,9 +206,14 @@ test("capacity rows show stored figures and fit phone and desktop widths", async
     expect(await accessibilityViolations(page)).toEqual([]);
     for (const width of [390, 320, 1440]) {
         await page.setViewportSize({ width, height: 844 });
-        expect(
-            await page.evaluate(() => document.documentElement.scrollWidth),
-        ).toBe(width);
+        for (const font of [null, fallbackFont])
+            await withFont(page, font, async () => {
+                expect(
+                    await page.evaluate(
+                        () => document.documentElement.scrollWidth,
+                    ),
+                ).toBe(width);
+            });
     }
 });
 
