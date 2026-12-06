@@ -235,13 +235,13 @@ def _forget_recipients(
     leaving: frozenset[int],
     changes: Counter[str],
 ) -> None:
-    edits = plan_departure(account_id, leaving, regions, keys)
-    _locked(edits.changed_recipients())
-    _locked(edits.changed_ties())
-    changes.update(edits.apply())
+    departure = plan_departure(account_id, leaving, regions, keys)
+    _locked(departure.recipients())
+    _locked(departure.tie_rows())
+    changes.update(departure.apply())
     delivered = _locked(
         DeliveryRecipient.objects.filter(
-            key__in=edits.unheld_keys, delivery__schedule__region_id__in=regions
+            key__in=departure.unheld_keys, delivery__schedule__region_id__in=regions
         )
     )
     _count(changes, DeliveryRecipient.objects.filter(pk__in=delivered).delete())

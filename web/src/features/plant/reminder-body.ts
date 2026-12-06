@@ -18,49 +18,14 @@ const keyOf = ({ kind, address, memberships }: Target) =>
 const entered = (rows: Row[]) =>
     rows.map((row) => row.text.trim()).filter(Boolean);
 
-export function rebaseDraft(answer: Answer, draft: Draft): Draft {
-    if (draft.base !== undefined || !edited(draft)) return draft;
-    if (!draft.rows) return { ...draft, base: answer.revision };
-
-    const { saved, edited: local } = draft.rows;
-    const rowKey = (row: Row) => typedIdentity(row.text);
-    const previous = new Set(saved.map(rowKey));
-    const localIds = new Map(local.map((row) => [rowKey(row), row.id]));
-    let nextId = Math.max(-1, ...local.map((row) => row.id)) + 1;
-    const fresh = new Map(
-        (answer.addresses?.recipients ?? []).map((text) => {
-            const key = typedIdentity(text);
-            const id = previous.has(key) ? localIds.get(key) : undefined;
-            return [key, { id: id ?? nextId++, text }];
-        }),
-    );
-    const rows = local.flatMap((row) => {
-        const key = rowKey(row);
-        const stored = fresh.get(key);
-        if (stored) return localIds.get(key) === row.id ? [stored] : [];
-        return !key || !previous.has(key) ? [row] : [];
-    });
-    for (const [key, row] of fresh)
-        if (!previous.has(key) && !localIds.has(key)) rows.push(row);
-    return {
-        ...draft,
-        base: answer.revision,
-        rows: {
-            saved: [...fresh.values()],
-            edited: rows.length ? rows : rowsOf([]),
-        },
-    };
-}
-
 export function formOf(answer: Answer, draft: Draft) {
-    const { rows } = rebaseDraft(answer, draft);
     return {
         enabled: draft.enabled ?? answer.enabled,
         times: draft.times ?? rowsOf(answer.times),
         language: draft.language ?? answer.language,
         hide: draft.hide ?? answer.hide_recipients,
         include: draft.include ?? answer.include_workspace_members,
-        rows: rows?.edited ?? rowsOf(answer.addresses?.recipients ?? []),
+        rows: draft.rows ?? rowsOf(answer.addresses?.recipients ?? []),
     };
 }
 export type Form = ReturnType<typeof formOf>;

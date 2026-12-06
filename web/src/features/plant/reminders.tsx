@@ -276,10 +276,13 @@ function ReminderSettings({ scope, region }: ReminderProps) {
                     if (now.draft !== sent) return { ...now };
                     own = true;
                     focused.current = null;
+                    // A changed list is never merged with a stale draft: that could resend a person who left.
+                    // A draft kept after an unknown outcome keeps its revision, so a committed save refuses it.
                     return {
                         draft:
-                            path === "conflict" || path === "unknown"
-                                ? { ...now.draft, base: undefined }
+                            outcome !== "changed" &&
+                            (path === "conflict" || path === "unknown")
+                                ? now.draft
                                 : EMPTY,
                         outcome,
                         dropped: [],

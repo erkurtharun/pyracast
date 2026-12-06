@@ -20,7 +20,6 @@ import {
     controlsOf,
     formOf,
     identity,
-    rebaseDraft,
     typedIdentity,
     type Control,
     type Form,
@@ -353,13 +352,7 @@ function RecipientSection({
     const choose = (control: Control) => (role: Choice) =>
         update((now) => decided(now, control, role));
     const setRows = (change: (rows: Row[]) => Row[]) =>
-        update((now) => ({
-            ...now,
-            rows: {
-                saved: now.rows?.saved ?? form.rows,
-                edited: change(now.rows?.edited ?? form.rows),
-            },
-        }));
+        update((now) => ({ ...now, rows: change(now.rows ?? form.rows) }));
 
     const shownMembers = visible && form.include;
     const shown = [...controls.values()].filter((control) =>
@@ -577,11 +570,7 @@ function RecipientSection({
                 type="button"
                 onClick={() => {
                     const id =
-                        Math.max(
-                            -1,
-                            ...form.rows.map((row) => row.id),
-                            ...(draft.rows?.saved ?? []).map((row) => row.id),
-                        ) + 1;
+                        Math.max(-1, ...form.rows.map((row) => row.id)) + 1;
                     focusRow(id);
                     setRows((rows) => [...rows, { id, text: "" }]);
                 }}
@@ -641,23 +630,13 @@ export function ReminderEditor({
                 ...now,
                 outcome: started ? now.outcome : "none",
                 draft: {
-                    ...change(rebaseDraft(answer, now.draft)),
+                    ...change(now.draft),
                     base: started
                         ? (now.draft.base ?? answer.revision)
                         : answer.revision,
                 },
             };
         });
-    const rebase = useEffectEvent(() =>
-        desk.change((now) => {
-            const draft = rebaseDraft(answer, now.draft);
-            return draft === now.draft ? now : { ...now, draft };
-        }),
-    );
-    useEffect(() => {
-        rebase();
-    }, []);
-
     const controls = controlsOf(addresses, form);
     const offered = new Set(
         [...controls.values()].map((control) => control.key),
