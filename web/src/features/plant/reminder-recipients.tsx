@@ -173,9 +173,7 @@ function SavedView({
                     })}
                 </Notice>
             )}
-            {answer.hide_recipients && (
-                <p>{t("hiddenToday")}</p>
-            )}
+            {answer.hide_recipients && <p>{t("hiddenToday")}</p>}
             {visible && (
                 <>
                     <Groups answer={answer} />

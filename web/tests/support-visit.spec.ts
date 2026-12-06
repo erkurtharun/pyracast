@@ -486,7 +486,7 @@ const parityScreens: ParityScreen[] = [
         path: `${site}settings/`,
         ready: (language) =>
             (language === "en" ? enWorkspace : trWorkspace).PlantConfiguration
-                .dcCapacityLabel,
+                .inverterCapacityLabel,
     },
     {
         name: "Location",
@@ -1701,7 +1701,7 @@ for (const language of ["en", "tr"] as const) {
                                   ...plant,
                                   parameters: {
                                       ...plant.parameters,
-                                      dc_capacity_mw: 12,
+                                      inverter_capacity_mw: 12,
                                   },
                                   parameters_revision: 2,
                               },
@@ -1717,7 +1717,9 @@ for (const language of ["en", "tr"] as const) {
             },
         );
         await page.goto(`${site}settings/`);
-        const capacity = page.getByLabel(PlantConfiguration.dcCapacityLabel);
+        const capacity = page.getByLabel(
+            PlantConfiguration.inverterCapacityLabel,
+        );
         await capacity.fill("12");
         const save = page.getByRole("button", {
             name: PlantWorkspace.saveConfiguration,
@@ -1784,7 +1786,7 @@ async function unsavedSettings(page: Page) {
     await serveWorkspaceScreens(page);
     await page.goto(`${site}settings/`);
     const capacity = page.getByLabel(
-        enWorkspace.PlantConfiguration.dcCapacityLabel,
+        enWorkspace.PlantConfiguration.inverterCapacityLabel,
     );
     await capacity.fill("12");
     const strip = page.getByRole("region", { name: "Support visit" });

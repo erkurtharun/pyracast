@@ -83,7 +83,7 @@ test("the console opens one visit and leave returns to the workspace", async ({
     await expect(editing).toHaveAttribute("aria-checked", "false");
     await page.getByRole("button", { name: /Visit forecast plant/ }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    const capacity = page.getByLabel("Panel capacity (MWp)");
+    const capacity = page.getByLabel("Inverter capacity (MW AC, optional)");
     await capacity.fill("131");
     const save = page.getByRole("button", { name: "Save technical details" });
     await save.click();
