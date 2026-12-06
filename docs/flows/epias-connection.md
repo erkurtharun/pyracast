@@ -20,6 +20,7 @@ sequenceDiagram
     participant DB as PostgreSQL
     A->>V: "POST epias_connect with plant ID and EIC"
     V->>V: "verified admin, recent confirmation, CSRF, field validation"
+    V->>V: "trim the EIC and convert it to uppercase"
     V->>O: "connect_epias"
     O->>DB: "require_platform_admin, plant in an active region, configuration current"
     O->>E: "TGT login, powerplant-list, settlement plant list"

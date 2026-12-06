@@ -14,7 +14,7 @@ from pyracast.plants.issue_choice import chosen_days
 from pyracast.plants.issued_forecasts import issued_days
 from pyracast.plants.models import MethodIssue, MethodIssueStatus
 from tests.support.domain import NOW
-from tests.support.method_issues import enroll
+from tests.support.method_issues import capacity_of, enroll
 from tests.support.series_reads import SeriesReads, answers, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 from tests.support.trash_operations import sibling_plant
@@ -66,6 +66,7 @@ def test_storage_enforces_the_issue_origin(
     issue = MethodIssue(
         plant=live.plant,
         configuration=live.configuration,
+        capacity=live.capacity,
         facts=live.facts,
         version=live.version,
         target_date=live.target_date,
@@ -184,6 +185,7 @@ def test_retrospective_selection_uses_the_latest_paid_update_on_each_past_day(
     paid = expected[local_day(-6)]
     MethodIssue.objects.create(
         plant=paid.plant,
+        capacity=capacity_of(paid.plant),
         configuration=paid.configuration,
         facts=paid.facts,
         version=paid.version,

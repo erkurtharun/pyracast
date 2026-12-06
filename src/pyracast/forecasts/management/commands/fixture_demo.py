@@ -16,7 +16,8 @@ from pyracast.forecasts.jobs.collect import collect
 from pyracast.forecasts.quota import QuotaExceededError
 from pyracast.forecasts.validation import validate_binding
 from pyracast.plants.approval import approve_region
-from pyracast.plants.models import Plant
+from pyracast.plants.capacity import Values, local_day
+from pyracast.plants.models import MountingType, Plant
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.publication import PUBLICATION
@@ -36,7 +37,6 @@ def _region(actor: User, tenant: Tenant) -> Region:
         name=REGION,
         latitude=39.9,
         longitude=32.8,
-        timezone="Europe/Istanbul",
         platform=True,
     )
 
@@ -47,7 +47,12 @@ def _plant(actor: User, region: Region) -> Plant:
         actor,
         region.tenant_id,
         region.pk,
-        PlantParameters(name="Synthetic plant", dc_capacity_mw=1),
+        PlantParameters(
+            name="Synthetic plant",
+            production_start=local_day(timezone.now(), region.timezone),
+            mounting_type=MountingType.TRACKING,
+        ),
+        Values(1, 1),
         platform=True,
     )
 

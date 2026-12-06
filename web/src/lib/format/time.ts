@@ -44,18 +44,18 @@ const wallClockFormat = (timeZone: string) =>
     );
 
 // Built from parts: the en-GB short September is "Sept" in current ICU data.
-const calendarFormat = (locale: string, timeZone: string) =>
+const calendarFormat = (
+    locale: string,
+    timeZone: string,
+    month: "short" | "long",
+) =>
     formatter(
-        `calendar ${locale} ${timeZone}`,
+        `calendar ${locale} ${timeZone} ${month}`,
         () =>
             new Intl.DateTimeFormat(locale, {
                 timeZone,
                 day: "numeric",
-                month: LONG_MONTH_LANGUAGES.has(
-                    new Intl.Locale(locale).language,
-                )
-                    ? "long"
-                    : "short",
+                month,
                 year: "numeric",
             }),
     );
@@ -76,8 +76,17 @@ function wallClock(at: Date, timeZone: string) {
 
 const pad = (value: number, width = 2) => String(value).padStart(width, "0");
 
-function calendarDate(locale: string, at: Date, timeZone: string): string {
-    const parts = calendarFormat(locale, timeZone).formatToParts(at);
+function calendarDate(
+    locale: string,
+    at: Date,
+    timeZone: string,
+    month: "short" | "long" = LONG_MONTH_LANGUAGES.has(
+        new Intl.Locale(locale).language,
+    )
+        ? "long"
+        : "short",
+): string {
+    const parts = calendarFormat(locale, timeZone, month).formatToParts(at);
     const part = (type: Intl.DateTimeFormatPartTypes) =>
         parts.find((item) => item.type === type)?.value;
     return `${part("day")} ${part("month")} ${part("year")}`;
@@ -92,11 +101,15 @@ function zoned(text: string, at: Date, timeZone: string): string {
     return `${text} (${zoneLabel(timeZone, at)})`;
 }
 
-export function formatDay(locale: string, day: string): string {
+export function formatDay(
+    locale: string,
+    day: string,
+    month?: "short" | "long",
+): string {
     const date = /^\d{4}-\d{2}-\d{2}$/.test(day)
         ? instant(`${day}T00:00:00Z`)
         : null;
-    return date ? calendarDate(locale, date, "UTC") : MISSING;
+    return date ? calendarDate(locale, date, "UTC", month) : MISSING;
 }
 
 export function formatDate(

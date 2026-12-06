@@ -1,7 +1,7 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, datetime, time, timedelta
 from io import StringIO
 from threading import Event
 from typing import Any, cast
@@ -14,6 +14,7 @@ from django.core.management.base import CommandError
 from django.db import OperationalError, connections, transaction
 from django.utils import timezone
 
+from pyracast.errors import DomainError, ErrorCode
 from tests.support.method_issues import (
     HISTORY_FROM,
     enroll,
@@ -29,93 +30,63 @@ from tests.support.method_issues import (
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-CAPACITY = ("2025-11-01:92:70", "2026-11-30:100:76")
 
-
-@pytest.mark.parametrize(
-    ("values", "history_from", "message"),
-    [
-        (("2026-11-30:100:76", "2025-11-01:92:70"), HISTORY_FROM, None),
-        (("2025-11-01:0:70",), HISTORY_FROM, None),
-        (("2025-11-01:92:-1",), HISTORY_FROM, None),
-        (("2025-11-01:nan:70",), HISTORY_FROM, None),
-        (("2025-11-01:92:inf",), HISTORY_FROM, None),
-        (("2025-11-02:92:70",), HISTORY_FROM, None),
-        pytest.param(
-            CAPACITY, date(2026, 11, 29), "History cannot start in the future.", id="future-history"
-        ),
-    ],
-)
-def test_enrolment_requires_ordered_positive_capacity_from_the_history_start(
+def test_configuring_existing_technical_details_refuses_capacity_options(
     monkeypatch: pytest.MonkeyPatch,
-    values: tuple[str, ...],
-    history_from: date,
-    message: str | None,
 ) -> None:
-    from pyracast.plants.models import PlantMethodFacts
-
     system, plant = neutral_plant(monkeypatch)
-    monkeypatch.setattr(timezone, "now", lambda: SLOT)
-    with pytest.raises(CommandError, match=message) as error:
+    with pytest.raises(
+        CommandError,
+        match=r"capacity changes are made in the plant's capacity list\.",
+    ):
         call_command(
-            "set_method_facts",
+            "configure_plant",
             "--username",
-            system.admin.username,
+            system.member.username,
+            "--region-id",
+            str(system.region.pk),
             "--plant-id",
             str(plant.pk),
-            "--altitude-m",
-            "1000",
-            "--history-from",
-            history_from.isoformat(),
-            "--reason",
-            "Dated capacities",
-            *[part for value in values for part in ("--facts", value)],
+            "--name",
+            "Plant",
+            "--mounting-type",
+            "tracking",
+            "--production-start",
+            HISTORY_FROM.isoformat(),
+            "--dc-capacity-mw",
+            "5",
+            stdout=StringIO(),
         )
-    assert error.value.returncode == 2
-    assert not PlantMethodFacts.objects.filter(plant=plant).exists()
 
 
-def test_only_platform_administrators_can_enrol_a_plant(
+def test_creating_a_plant_requires_both_capacity_options(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.plants.models import PlantMethodFacts
+    from pyracast.plants.models import Plant
 
-    system, plant = neutral_plant(monkeypatch)
-    local_day = date(2026, 11, 29)
-    monkeypatch.setattr(timezone, "now", lambda: SLOT.replace(hour=22))
-    output = StringIO()
-    args = (
-        "--plant-id",
-        str(plant.pk),
-        "--altitude-m",
-        "1000",
-        "--history-from",
-        local_day.isoformat(),
-        "--reason",
-        "Dated capacities",
-        "--facts",
-        CAPACITY[0],
-        "--facts",
-        CAPACITY[1],
-    )
-    with pytest.raises(CommandError) as error:
-        call_command("set_method_facts", "--username", system.member.username, *args, stdout=output)
-    assert error.value.returncode == 2
-    assert not PlantMethodFacts.objects.filter(plant=plant).exists()
-
-    call_command("set_method_facts", "--username", system.admin.username, *args, stdout=output)
-    stored = PlantMethodFacts.objects.get(plant=plant)
-    assert stored.altitude_m == 1000
-    assert stored.history_from == local_day
-    assert stored.revision == 1
-    assert stored.actor_id == system.admin.pk
-    assert str(stored.pk) in output.getvalue()
-    call_command("set_method_facts", "--username", system.admin.username, *args, stdout=output)
-    assert list(
-        PlantMethodFacts.objects.filter(plant=plant)
-        .order_by("revision")
-        .values_list("revision", flat=True)
-    ) == [1, 2]
+    system, _ = neutral_plant(monkeypatch)
+    plants = Plant.objects.count()
+    with pytest.raises(
+        CommandError,
+        match=r"Plant configuration failed: supply panel capacity and grid export limit\.",
+    ):
+        call_command(
+            "configure_plant",
+            "--username",
+            system.member.username,
+            "--region-id",
+            str(system.region.pk),
+            "--name",
+            "Second plant",
+            "--mounting-type",
+            "fixed",
+            "--production-start",
+            HISTORY_FROM.isoformat(),
+            "--dc-capacity-mw",
+            "5",
+            stdout=StringIO(),
+        )
+    assert Plant.objects.count() == plants
 
 
 def test_status_replays_the_same_inputs_after_another_run_is_stored(
@@ -139,7 +110,13 @@ def test_status_replays_the_same_inputs_after_another_run_is_stored(
     output = StringIO()
     call_command("forecast_method_status", *flags, stdout=output)
     report = json.loads(output.getvalue())
-    assert set(report) == {"facts_revision", "slots"}
+    assert set(report) == {"facts_revision", "capacity_revision", "slots"}
+    assert (
+        report["capacity_revision"]
+        == MethodIssue.objects.get(
+            plant=plant, reference_at=SLOT, target_date=SLOT.date()
+        ).capacity.revision
+    )
     assert report["facts_revision"] == 1
     assert report["slots"][0]["attempts"] == 0
     assert len(report["slots"][0]["checks"]) == 1
@@ -435,38 +412,54 @@ def test_status_refuses_invalid_arguments_and_has_an_empty_initial_report(
     )
     output = StringIO()
     call_command("forecast_method_status", *scope, stdout=output)
-    assert empty == json.loads(output.getvalue()) == {"facts_revision": None, "slots": []}
+    assert (
+        empty
+        == json.loads(output.getvalue())
+        == {"facts_revision": None, "capacity_revision": 1, "slots": []}
+    )
 
 
 def test_enrolment_refuses_invalid_facts_and_a_plant_trashed_after_lookup(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.method_forecasts.operator import capacity_facts, store_facts
+    from pyracast.method_forecasts.operator import store_facts
     from pyracast.trash import trash_region
 
     system, plant = neutral_plant(monkeypatch)
-    facts = capacity_facts(list(CAPACITY), HISTORY_FROM)
     for altitude, reason, message in (
         (float("nan"), "Dated capacity", "altitude"),
         (1000.0, " ", "reason"),
     ):
-        with pytest.raises(CommandError, match=message):
-            store_facts(system.admin, plant, altitude, HISTORY_FROM, facts, reason)
-    with pytest.raises(CommandError, match="date order"):
-        capacity_facts([], HISTORY_FROM)
+        with pytest.raises(DomainError, match=message):
+            store_facts(
+                system.admin,
+                plant,
+                altitude,
+                HISTORY_FROM,
+                reason,
+                expected_revision=0,
+                region_revision=system.region.revision,
+            )
     trash_region(system.member, system.tenant.pk, system.region.pk)
-    with pytest.raises(CommandError, match="no longer active"):
-        store_facts(system.admin, plant, 1000, HISTORY_FROM, facts, "Dated capacity")
+    with pytest.raises(DomainError, match="no longer active"):
+        store_facts(
+            system.admin,
+            plant,
+            1000,
+            HISTORY_FROM,
+            "Dated capacity",
+            expected_revision=0,
+            region_revision=system.region.revision,
+        )
 
 
 def test_enrolment_refuses_a_busy_plant_and_surfaces_other_database_failures(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from pyracast.accounts.models import Tenant
-    from pyracast.method_forecasts.operator import capacity_facts, store_facts
+    from pyracast.method_forecasts.operator import store_facts
 
     system, plant = neutral_plant(monkeypatch)
-    facts = capacity_facts(list(CAPACITY), HISTORY_FROM)
     locked, release = Event(), Event()
 
     def hold_workspace() -> None:
@@ -482,9 +475,17 @@ def test_enrolment_refuses_a_busy_plant_and_surfaces_other_database_failures(
         holder = workers.submit(hold_workspace)
         try:
             assert locked.wait(timeout=5)
-            with pytest.raises(CommandError, match="busy") as error:
-                store_facts(system.admin, plant, 1000, HISTORY_FROM, facts, "Dated capacity")
-            assert error.value.returncode == 2
+            with pytest.raises(DomainError) as error:
+                store_facts(
+                    system.admin,
+                    plant,
+                    1000,
+                    HISTORY_FROM,
+                    "Dated capacity",
+                    expected_revision=0,
+                    region_revision=system.region.revision,
+                )
+            assert error.value.code == ErrorCode.BUSY
         finally:
             release.set()
         holder.result(timeout=5)
@@ -494,7 +495,15 @@ def test_enrolment_refuses_a_busy_plant_and_surfaces_other_database_failures(
 
     monkeypatch.setattr(Tenant.objects, "select_for_update", connection_lost)
     with pytest.raises(OperationalError, match="Connection failed"):
-        store_facts(system.admin, plant, 1000, HISTORY_FROM, facts, "Dated capacity")
+        store_facts(
+            system.admin,
+            plant,
+            1000,
+            HISTORY_FROM,
+            "Dated capacity",
+            expected_revision=0,
+            region_revision=system.region.revision,
+        )
 
 
 def test_the_registry_is_the_method_package_and_forecast_delegates_to_it(

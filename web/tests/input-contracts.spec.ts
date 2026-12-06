@@ -1,20 +1,21 @@
 import { expect, test } from "@playwright/test";
-import { configurationInput } from "../src/features/portfolio/plant-configuration-fields";
+import {
+    mountingInput,
+    meterPointInput,
+} from "../src/features/portfolio/plant-configuration-fields";
 import { qualityOf } from "../src/lib/production";
 
-for (const field of ["measurement_basis", "mounting_type"]) {
-    for (const value of [null, "unrecognized"]) {
-        test(`configuration requires a recognized ${field} when its value is ${value}`, () => {
-            const data = new FormData();
-            data.set("measurement_basis", "net_export");
-            data.set("mounting_type", "unknown");
-            if (value === null) data.delete(field);
-            else data.set(field, value);
-            expect(() => configurationInput(data)).toThrow(
-                "Select a valid plant configuration.",
-            );
-        });
-    }
+for (const value of [null, "unrecognized"]) {
+    test(`the declaration requires a recognized mounting when its value is ${value}`, () => {
+        const data = new FormData();
+        if (value !== null) data.set("mounting_type", value);
+        expect(() => mountingInput(data)).toThrow("Choose the panel mounting.");
+    });
+    test(`technical details require a recognized meter point when its value is ${value}`, () => {
+        const data = new FormData();
+        if (value !== null) data.set("measurement_basis", value);
+        expect(() => meterPointInput(data)).toThrow("Choose the meter point.");
+    });
 }
 
 test("only an absent observation receives the default production quality", () => {

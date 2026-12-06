@@ -7,8 +7,10 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 import pytest
+from django.apps.registry import Apps
 from django.db import connection, models, transaction
 from django.db.models import F
+from django.utils import timezone
 from psycopg import sql
 
 from pyracast.connections.models import ProviderAccount, SiteBinding
@@ -17,10 +19,9 @@ from pyracast.forecasts.models import (
     HistoricalReferenceImport,
     ReferenceCapacityNormalization,
 )
-from pyracast.metering.models import EpiasCollectionJob
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
-from pyracast.plants.models import CalibrationRun, Plant, PlantConfiguration, ProductionObservation
-from tests.support.capacity_normalization import normalize, scaled_system
+from pyracast.plants.models import CalibrationRun, Plant, ProductionObservation
+from tests.support.capacity_normalization import normalize, scaled_binding
 from tests.support.domain import NOW, System, make_system
 from tests.support.invariants import (
     BINDING_REVISION_RULE,
@@ -37,16 +38,22 @@ from tests.support.invariants import (
     stored_violations,
     violations,
 )
-from tests.support.metering import connected
 from tests.support.migrations import (
     checks,
+    clear_migration_rows,
     constraints,
     forward,
+    historical_create,
+    historical_rows,
+    legacy_configuration,
+    legacy_epias_job,
+    legacy_system,
     migrate,
+    migrate_schema,
+    record_cutover_facts,
     row_values,
     triggers,
 )
-from tests.support.plant_operations import make_plant, request_run
 from tests.support.plant_training import actual_snapshot_for
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -81,6 +88,12 @@ NEW_CHECKS = {
     },
     "plants_plant": {"plant_automation_chk"},
     "notifications_notificationdelivery": {"notificationdelivery_lease_chk"},
+}
+LEASE_MIGRATIONS = {
+    "forecasts_collectionjob": ("forecasts", "0003_lease_import_and_archive_checks"),
+    "metering_epiascollectionjob": ("metering", "0003_lease_check_and_snapshot_trigger"),
+    "plants_calibrationrun": ("plants", "0003_lease_check_and_observation_trigger"),
+    "notifications_notificationdelivery": ("notifications", "0003_delivery_lease_check"),
 }
 PLANT_TABLES = ("plants_calibrationrun", "plants_plant")
 # The audit as the columns before the naming migrations spell it, on the tables that exist then.
@@ -165,42 +178,56 @@ def _tuples() -> dict[tuple[str, int], str]:
 
 
 @pytest.mark.usefixtures("leaf")
-def test_invariant_migrations_repair_the_named_rows_and_reverse(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant, _ = connected(monkeypatch)
-    collection = list(CollectionJob.objects.order_by("pk"))
-    released = CollectionJob.objects.create(
-        binding=system.binding,
-        scheduled_for=NOW + timedelta(hours=1),
+def test_invariant_migrations_repair_the_named_rows_and_reverse() -> None:
+    schema = migrate_schema(*PREVIOUS.values())
+    system = legacy_system(schema)
+    plant_id, configuration_id = legacy_configuration(schema, system)
+    jobs = historical_rows(schema, CollectionJob)
+    held = historical_create(
+        schema,
+        CollectionJob,
+        binding_id=system.binding.pk,
+        scheduled_slot=NOW,
         target_date=NOW.date(),
         available_at=NOW,
     )
-    held = collection[0]
-    request_run(system, plant)
-    delivery = _delivery(system)
-    original = _observation(system, plant, NOW - timedelta(days=2))
-    ProductionObservation.objects.filter(pk=original.pk).update(is_current=False)
-    correction = _observation(system, plant, NOW - timedelta(days=2), supersedes=original)
-    finished = _finished_run(system, plant)
-    automated = Plant.objects.filter(pk=plant.pk)
+    released = historical_create(
+        schema,
+        CollectionJob,
+        binding_id=system.binding.pk,
+        scheduled_slot=NOW + timedelta(hours=1),
+        target_date=NOW.date(),
+        available_at=NOW,
+    )
+    _run(schema, system, plant_id, configuration_id)
+    delivery = _delivery(schema, system)
+    original = _observation(schema, system, plant_id, configuration_id, NOW - timedelta(days=2))
+    observations = historical_rows(schema, ProductionObservation)
+    observations.filter(pk=original.pk).update(is_current=False)
+    correction = _observation(
+        schema,
+        system,
+        plant_id,
+        configuration_id,
+        NOW - timedelta(days=2),
+        supersedes_id=original.pk,
+    )
+    finished = _finished_run(schema, system, plant_id, configuration_id)
+    automated = historical_rows(schema, Plant).filter(pk=plant_id)
     automated.update(
         automatic_calibration_enabled=True,
-        automatic_calibration_enabled_by=system.member,
+        automatic_calibration_enabled_by_id=system.member.pk,
         next_calibration_check_at=NOW,
     )
     stored_plant = automated.values().get()
-    migrate(*PREVIOUS.values())
     assert _installed() == (set(), set())
     token = uuid.uuid4()
     # Main's claim marked an expired running job stale and kept its lease.
-    CollectionJob.objects.filter(pk=released.pk).update(
-        status="stale", lease_token=token, lease_expires_at=NOW
-    )
-    CollectionJob.objects.filter(pk=held.pk).update(
+    jobs.filter(pk=released.pk).update(status="stale", lease_token=token, lease_expires_at=NOW)
+    jobs.filter(pk=held.pk).update(
         status="running", lease_token=token, lease_expires_at=NOW + timedelta(minutes=5)
     )
-    NotificationDelivery.objects.filter(pk=delivery.pk).update(
+    historical_rows(schema, NotificationDelivery).filter(pk=delivery.pk).update(
         status="uncertain", lease_token=token, lease_expires_at=NOW
     )
     valid = _tuples()
@@ -210,21 +237,22 @@ def test_invariant_migrations_repair_the_named_rows_and_reverse(
     del valid["notifications_notificationdelivery", delivery.pk]
     assert set(audit()) == {f"forecasts_collectionjob: {LEASE_RULES['forecasts_collectionjob']}"}
 
+    record_cutover_facts(plant_id, system.admin.pk, NOW)
     forward()
 
     assert stored_violations() == {}
     assert _installed() == _all_new()
     assert lease_violations() == LEASES_CLEAN
-    released.refresh_from_db()
+    released = CollectionJob.objects.get(pk=released.pk)
     assert (released.status, released.lease_token, released.lease_expires_at) == (
         "stale",
         None,
         None,
     )
     assert {key: _tuples()[key] for key in valid} == valid
-    held.refresh_from_db()
+    held = CollectionJob.objects.get(pk=held.pk)
     assert (held.lease_token, held.lease_expires_at) == (token, NOW + timedelta(minutes=5))
-    delivery.refresh_from_db()
+    delivery = NotificationDelivery.objects.get(pk=delivery.pk)
     assert (delivery.status, delivery.lease_token, delivery.lease_expires_at) == (
         "uncertain",
         token,
@@ -242,63 +270,84 @@ def test_invariant_migrations_repair_the_named_rows_and_reverse(
     assert violations("connections_sitebinding", SITE_BINDING_RULE) == 0
     assert ProductionObservation.objects.get(pk=correction.pk).supersedes_id == original.pk
     assert violations("plants_productionobservation", OBSERVATION_LINEAGE_RULE) == 0
-    finished.refresh_from_db()
+    finished = CalibrationRun.objects.get(pk=finished.pk)
     assert (finished.status, finished.completed_at, finished.assessment) == (
         "insufficient",
         NOW,
         "insufficient",
     )
-    backfilled = automated.values().get()
+    backfilled = dict(Plant.objects.filter(pk=plant_id).values().get())
     assert backfilled["calibration_preparation_due_at"] is not None
-    assert {**backfilled, "calibration_preparation_due_at": None} == stored_plant
+    assert backfilled.pop("parameters_revision") == 1
+    assert {**backfilled, "calibration_preparation_due_at": None} == {
+        **stored_plant,
+        "calibration_preparation_due_at": None,
+    }
     assert violations("plants_calibrationrun", CALIBRATION_RUN_RULE) == 0
     assert violations("plants_plant", PLANT_AUTOMATION_RULE) == 0
 
+    clear_migration_rows()
     migrate(*PREVIOUS.values())
     assert _installed() == (set(), set())
 
 
-def _finished_run(system: System, plant: Plant, **values: object) -> CalibrationRun:
-    return CalibrationRun.objects.create(
+def _run(
+    schema: Apps, system: System, plant_id: int, configuration_id: int, **values: object
+) -> CalibrationRun:
+    return historical_create(
+        schema,
+        CalibrationRun,
         **{
-            "plant": plant,
-            "configuration_id": plant.current_configuration_id,
-            "binding": system.binding,
-            "requested_by": system.member,
+            "plant_id": plant_id,
+            "configuration_id": configuration_id,
+            "binding_id": system.binding.pk,
+            "requested_by_id": system.member.pk,
             "window_start": NOW.date() - timedelta(days=7),
             "window_end": NOW.date() - timedelta(days=1),
             "cutoff_at": NOW,
-            "status": "insufficient",
-            "assessment": "insufficient",
-            "completed_at": NOW,
         }
-        | values
+        | values,
     )
 
 
-def _terminal_run_without_completion(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    system, plant = make_plant(monkeypatch)
-    run = _finished_run(system, plant)
-    migrate(PREVIOUS["plants"])
-    CalibrationRun.objects.filter(pk=run.pk).update(completed_at=None)
+def _finished_run(
+    schema: Apps, system: System, plant_id: int, configuration_id: int
+) -> CalibrationRun:
+    return _run(
+        schema,
+        system,
+        plant_id,
+        configuration_id,
+        status="insufficient",
+        assessment="insufficient",
+        completed_at=NOW,
+    )
+
+
+def _terminal_run_without_completion(
+    schema: Apps, system: System, plant_id: int, configuration_id: int
+) -> models.Model:
+    run = _finished_run(schema, system, plant_id, configuration_id)
+    historical_rows(schema, CalibrationRun).filter(pk=run.pk).update(completed_at=None)
     return run
 
 
-def _assessment_outside(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    system, plant = make_plant(monkeypatch)
-    run = _finished_run(system, plant)
-    migrate(PREVIOUS["plants"])
-    CalibrationRun.objects.filter(pk=run.pk).update(assessment="excellent")
+def _assessment_outside(
+    schema: Apps, system: System, plant_id: int, configuration_id: int
+) -> models.Model:
+    run = _finished_run(schema, system, plant_id, configuration_id)
+    historical_rows(schema, CalibrationRun).filter(pk=run.pk).update(assessment="excellent")
     return run
 
 
-def _automation_without_user(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    _, plant = make_plant(monkeypatch)
-    migrate(PREVIOUS["plants"])
-    Plant.objects.filter(pk=plant.pk).update(
+def _automation_without_user(
+    schema: Apps, system: System, plant_id: int, configuration_id: int
+) -> models.Model:
+    plants = historical_rows(schema, Plant)
+    plants.filter(pk=plant_id).update(
         automatic_calibration_enabled=True, next_calibration_check_at=NOW
     )
-    return plant
+    return plants.get(pk=plant_id)
 
 
 @pytest.mark.usefixtures("leaf")
@@ -323,12 +372,14 @@ def _automation_without_user(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     ],
 )
 def test_calibration_migration_refuses_run_and_automation_states_no_writer_produces(
-    stored: Callable[[pytest.MonkeyPatch], models.Model],
+    stored: Callable[[Apps, System, int, int], models.Model],
     refusal: str,
     correction: dict[str, object],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    row = stored(monkeypatch)
+    schema = migrate_schema(PREVIOUS["plants"])
+    system = legacy_system(schema)
+    plant_id, configuration_id = legacy_configuration(schema, system)
+    row = stored(schema, system, plant_id, configuration_id)
     rows = type(row)._default_manager.filter(pk=row.pk)
     kept = stored_row(rows)
     assert {label.partition(":")[0] for label in audit()} == {row._meta.db_table}
@@ -339,6 +390,7 @@ def test_calibration_migration_refuses_run_and_automation_states_no_writer_produ
     assert not any(checks(table) & NEW_CHECKS[table] for table in PLANT_TABLES)
     assert stored_row(rows) == kept
     rows.update(**correction)
+    record_cutover_facts(plant_id, system.admin.pk, NOW)
     forward()
     assert all(NEW_CHECKS[table] <= checks(table) for table in PLANT_TABLES)
     assert violations("plants_calibrationrun", CALIBRATION_RUN_RULE) == 0
@@ -346,31 +398,37 @@ def test_calibration_migration_refuses_run_and_automation_states_no_writer_produ
 
 
 def _observation(
-    system: System, plant: Plant, start: datetime, **values: object
-) -> ProductionObservation:
-    return ProductionObservation.objects.create(
-        plant=plant,
-        configuration=PlantConfiguration.objects.get(plant=plant),
+    schema: Apps,
+    system: System,
+    plant_id: int,
+    configuration_id: int,
+    start: datetime,
+    **values: object,
+) -> Any:
+    return historical_create(
+        schema,
+        ProductionObservation,
+        plant_id=plant_id,
+        configuration_id=configuration_id,
         starts_at=start,
         ends_at=start + timedelta(hours=1),
         energy_mwh=1,
         source="manual",
-        recorded_by=system.member,
+        recorded_by_id=system.member.pk,
         **values,
     )
 
 
 @pytest.mark.usefixtures("leaf")
-def test_observation_migration_refuses_a_revision_of_another_interval(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_plant(monkeypatch)
+def test_observation_migration_refuses_a_revision_of_another_interval() -> None:
+    schema = migrate_schema(PREVIOUS["plants"])
+    system = legacy_system(schema)
+    plant_id, configuration_id = legacy_configuration(schema, system)
     start = NOW - timedelta(days=2)
-    earlier = _observation(system, plant, start)
-    later = _observation(system, plant, start + timedelta(hours=1))
-    migrate(PREVIOUS["plants"])
-    linked = ProductionObservation.objects.filter(pk=later.pk)
-    linked.update(supersedes=earlier)
+    earlier = _observation(schema, system, plant_id, configuration_id, start)
+    later = _observation(schema, system, plant_id, configuration_id, start + timedelta(hours=1))
+    linked = historical_rows(schema, ProductionObservation).filter(pk=later.pk)
+    linked.update(supersedes_id=earlier.pk)
     assert violations("plants_productionobservation", OBSERVATION_LINEAGE_RULE) == 1
 
     with pytest.raises(
@@ -381,6 +439,7 @@ def test_observation_migration_refuses_a_revision_of_another_interval(
     assert "productionobservation_revision_guard" not in triggers()
     assert linked.values_list("supersedes_id", flat=True).get() == earlier.pk
     linked.update(supersedes=None)
+    record_cutover_facts(plant_id, system.admin.pk, NOW)
     forward()
     assert "productionobservation_revision_guard" in triggers()
     assert violations("plants_productionobservation", OBSERVATION_LINEAGE_RULE) == 0
@@ -434,12 +493,17 @@ def test_provider_migration_refuses_accounts_and_bindings_no_writer_produces(
         assert NEW_CHECKS[table] <= checks(table)
 
 
-def _delivery(system: System) -> NotificationDelivery:
-    return NotificationDelivery.objects.create(
-        schedule=ReminderSchedule.objects.create(region=system.region, effective_from=NOW),
+def _delivery(schema: Apps, system: System) -> NotificationDelivery:
+    schedule = historical_create(
+        schema, ReminderSchedule, region_id=system.region.pk, effective_from=NOW
+    )
+    return historical_create(
+        schema,
+        NotificationDelivery,
+        schedule_id=schedule.pk,
+        binding_id=system.binding.pk,
         scheduled_for=NOW,
         available_at=NOW,
-        region_revision=system.binding.region_revision,
         preparation_deadline=NOW,
         status="failed",
         last_error="mail_rejected",
@@ -447,24 +511,29 @@ def _delivery(system: System) -> NotificationDelivery:
     )
 
 
-def _collection_job(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    system = make_system()
-    return CollectionJob.objects.create(
-        binding=system.binding, scheduled_for=NOW, target_date=NOW.date(), available_at=NOW
+def _collection_job(
+    schema: Apps, system: System, plant_id: int, configuration_id: int
+) -> models.Model:
+    return historical_create(
+        schema,
+        CollectionJob,
+        binding_id=system.binding.pk,
+        scheduled_slot=NOW,
+        target_date=NOW.date(),
+        available_at=NOW,
     )
 
 
-def _epias_job(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    connected(monkeypatch)
-    return EpiasCollectionJob.objects.order_by("pk")[0]
+def _calibration_run(
+    schema: Apps, system: System, plant_id: int, configuration_id: int
+) -> models.Model:
+    return _run(schema, system, plant_id, configuration_id)
 
 
-def _calibration_run(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    return request_run(*make_plant(monkeypatch))
-
-
-def _notification_delivery(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    return _delivery(make_system())
+def _notification_delivery(
+    schema: Apps, system: System, plant_id: int, configuration_id: int
+) -> models.Model:
+    return _delivery(schema, system)
 
 
 TOKEN = uuid.uuid4()
@@ -479,8 +548,12 @@ FREE = {"lease_token": None, "lease_expires_at": None}
         (_collection_job, {"status": "running"} | OWNERLESS, {"status": "pending"} | FREE),
         (_collection_job, {"lease_token": TOKEN, "lease_expires_at": NOW}, FREE),
         (_collection_job, {"status": "stale", "lease_token": TOKEN}, FREE),
-        (_epias_job, {"status": "running"} | OWNERLESS, {"status": "pending"} | FREE),
-        (_epias_job, {"status": "failed", "lease_token": TOKEN, "lease_expires_at": NOW}, FREE),
+        (legacy_epias_job, {"status": "running"} | OWNERLESS, {"status": "pending"} | FREE),
+        (
+            legacy_epias_job,
+            {"status": "failed", "lease_token": TOKEN, "lease_expires_at": NOW},
+            FREE,
+        ),
         (_calibration_run, {"status": "running"} | OWNERLESS, {"status": "pending"} | FREE),
         (_calibration_run, {"lease_expires_at": NOW}, FREE),
         (_notification_delivery, {"status": "sending"} | OWNERLESS, {"status": "failed"} | FREE),
@@ -489,26 +562,28 @@ FREE = {"lease_token": None, "lease_expires_at": None}
     ],
 )
 def test_lease_migrations_refuse_leases_no_writer_produces(
-    row: Callable[[pytest.MonkeyPatch], models.Model],
+    row: Callable[[Apps, System, int, int], models.Model],
     stored: dict[str, object],
     correction: dict[str, object],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    created = row(monkeypatch)
+    schema = migrate_schema(*PREVIOUS.values())
+    system = legacy_system(schema)
+    plant_id, configuration_id = legacy_configuration(schema, system)
+    created = row(schema, system, plant_id, configuration_id)
     rows = type(created)._default_manager.filter(pk=created.pk)
     table = created._meta.db_table
     check = f"{table.split('_', 1)[1]}_lease_chk"
-    migrate(*PREVIOUS.values())
     rows.update(**stored)
     kept = stored_row(rows)
     assert set(audit()) == {f"{table}: {LEASE_RULES[table]}"}
 
     with pytest.raises(ValueError, match=rf"{table} holds 1 row.*lease"):
-        forward()
+        migrate(LEASE_MIGRATIONS[table])
 
     assert check not in checks(table)
     assert stored_row(rows) == kept
     rows.update(**correction)
+    record_cutover_facts(plant_id, system.admin.pk, NOW)
     forward()
     assert check in checks(table)
     assert lease_violations() == LEASES_CLEAN
@@ -582,7 +657,9 @@ def test_collection_migration_refuses_reference_imports_of_another_shape(
 
 
 def _legacy_normalized_reference(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, target = scaled_system(monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system = make_system(approved=True)
+    target = scaled_binding(system)
     actual_snapshot_for(system, date(2026, 11, 7))
     normalize(system, target)
     CollectionJob.objects.create(

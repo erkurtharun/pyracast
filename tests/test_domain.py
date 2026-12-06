@@ -40,7 +40,6 @@ def test_validation_of_a_superseded_binding_does_not_reserve_a_request() -> None
         expected_revision=1,
         latitude=39,
         longitude=35,
-        timezone="Europe/Istanbul",
         reason="Correct the plant location.",
     )
     attempts = RequestAttempt.objects.count()
@@ -69,19 +68,18 @@ def test_tenant_and_platform_authorization() -> None:
 
 
 @pytest.mark.parametrize(
-    ("latitude", "longitude", "timezone"),
+    ("latitude", "longitude"),
     [
-        (float("nan"), 0, "UTC"),
-        (91, 0, "UTC"),
-        (0, float("inf"), "UTC"),
-        (0, -181, "UTC"),
-        (0, 0, "Invalid/Zone"),
-        (0, 0, "/absolute"),
+        (float("nan"), 0),
+        (91, 0),
+        (0, float("inf")),
+        (0, -181),
+        (0, 0),
     ],
 )
-def test_location_rejects_invalid_values(latitude: float, longitude: float, timezone: str) -> None:
+def test_location_rejects_invalid_values(latitude: float, longitude: float) -> None:
     with pytest.raises(ValidationError):
-        validate_location(latitude, longitude, timezone)
+        validate_location(latitude, longitude)
 
 
 @pytest.mark.parametrize("name", [" ", "x" * 201])
@@ -89,7 +87,11 @@ def test_region_names_are_bounded(name: str) -> None:
     system = make_system()
     with pytest.raises(ValidationError):
         submit_region(
-            system.member, system.tenant.pk, name=name, latitude=0, longitude=0, timezone="UTC"
+            system.member,
+            system.tenant.pk,
+            name=name,
+            latitude=39,
+            longitude=35,
         )
 
 
@@ -100,9 +102,8 @@ def test_revision_invalidates_approval_and_preserves_previous_configuration() ->
         system.region.pk,
         system.tenant.pk,
         expected_revision=1,
-        latitude=10,
-        longitude=20,
-        timezone="UTC",
+        latitude=39,
+        longitude=35,
     )
     approve_location_change(system.admin, change.pk, expected_revision=change.base_revision)
     changed = Region.objects.get(pk=system.region.pk)

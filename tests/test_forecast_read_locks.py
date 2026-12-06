@@ -23,7 +23,7 @@ from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import Region
 from tests.support.concurrency import row_locked_elsewhere, short_lock_timeout
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, System, declared_start
 from tests.support.series_reads import SeriesReads, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
@@ -78,7 +78,8 @@ def _incident(system: System, plant: Plant) -> None:
         notes="",
         starts_at=start + timedelta(hours=9),
         ends_at=None,
-        available_dc_mw=65,
+        # 40 of 92 MWp scales the 120 MW issue below its 76 MW export cap.
+        available_dc_mw=40,
         available_inverter_mw=None,
         available_export_mw=None,
     )
@@ -90,7 +91,12 @@ def _revision(system: System, plant: Plant) -> None:
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="Revised", dc_capacity_mw=260),
+        PlantParameters(
+            production_start=declared_start(plant),
+            mounting_type="fixed",
+            name="Revised",
+            inverter_capacity_mw=260,
+        ),
     )
 
 

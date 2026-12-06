@@ -22,7 +22,7 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production import production_history
 from pyracast.regions.models import Region
 from tests.support.concurrency import row_locked_elsewhere, short_lock_timeout
-from tests.support.domain import System
+from tests.support.domain import System, declared_start
 from tests.support.errors import raises_code
 from tests.support.plant_operations import make_plant
 from tests.support.production_changes import edit, write
@@ -295,7 +295,12 @@ def test_earlier_configuration_correction_stays_visible_without_entering_totals(
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="New", dc_capacity_mw=150),
+        PlantParameters(
+            production_start=declared_start(plant),
+            mounting_type="fixed",
+            name="New",
+            inverter_capacity_mw=150,
+        ),
     )
     plant.refresh_from_db()
     for native in (True, False):

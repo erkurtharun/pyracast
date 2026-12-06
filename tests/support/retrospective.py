@@ -8,19 +8,21 @@ from pyracast.forecast_method.contract import Member
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant, PlantMethodFacts
 from tests.support.domain import System
-from tests.support.method_issues import VERSION, enroll, neutral_plant
+from tests.support.method_issues import VERSION, capacity_of, enroll, neutral_plant
 
 NOW = datetime(2026, 12, 1, 10, tzinfo=UTC)
 DAY = date(2026, 11, 24)
 TIMES = ("08:40",)
+# Before the request moments the tests use, so the list pinned at a request is the enrolled one.
+ENROLLED = NOW - timedelta(hours=1)
 SLOT = datetime(2026, 11, 23, 5, 40, tzinfo=UTC)
 
 
 def retrospective_plant(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, *, enrolled_at: datetime = ENROLLED
 ) -> tuple[System, Plant, PlantMethodFacts]:
     system, plant = neutral_plant(monkeypatch)
-    facts = enroll(system, plant, monkeypatch, at=NOW)
+    facts = enroll(system, plant, monkeypatch, at=enrolled_at)
     plant.refresh_from_db()
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     return system, plant, facts
@@ -75,6 +77,7 @@ def held_issue(
 ) -> MethodIssue:
     return MethodIssue.objects.create(
         plant=facts.plant,
+        capacity=capacity_of(facts.plant),
         configuration=facts.plant.current_configuration,
         facts=facts,
         version=VERSION,

@@ -1,5 +1,6 @@
-from datetime import date
-from itertools import pairwise
+from dataclasses import dataclass
+from datetime import date, timedelta
+from decimal import Decimal
 from math import isfinite
 from zoneinfo import ZoneInfo
 
@@ -7,14 +8,27 @@ from django.contrib.auth.models import User
 from django.core.management.base import CommandError
 from django.db import OperationalError, transaction
 from django.utils import timezone
+from django.utils.formats import date_format
+from django.utils.translation import gettext
+from django.utils.translation import gettext_lazy as _
 from psycopg.errors import LockNotAvailable
 
-from pyracast.accounts.authorization import is_platform_admin
+from pyracast.accounts.authorization import is_platform_admin, require_platform_admin
 from pyracast.accounts.models import Tenant
-from pyracast.forecast_method.contract import DatedFacts
-from pyracast.plants.models import Plant, PlantMethodFacts
-from pyracast.regions.models import Region
+from pyracast.errors import ConflictError, DomainError, ErrorCode
+from pyracast.hosted_weather.models import HostedRun
+from pyracast.hosted_weather.points import coordinate_decimal
+from pyracast.plants.models import MountingType, Plant, PlantMethodFacts
+from pyracast.plants.parameters import declaration
+from pyracast.regions.models import Region, RegionStatus
 from pyracast.update_clock import qualified_zone
+
+from .inputs import recorded_in_cell
+
+ALTITUDE_REQUIRED = _("Enter the altitude in metres.")
+FORECAST_DETAILS_CHANGED = _(
+    "This plant changed after you opened this page. Reload it to see the current details."
+)
 
 
 def operator(username: str) -> User:
@@ -31,30 +45,54 @@ def active_plant(plant_id: int) -> Plant:
     return plant
 
 
-def capacity_facts(values: list[str], history_from: date) -> tuple[DatedFacts, ...]:
-    try:
-        facts = tuple(_capacity(value) for value in values)
-    except ValueError:
-        raise CommandError(
-            "Use YYYY-MM-DD:DC:EXPORT with positive finite capacities.", returncode=2
-        ) from None
-    if (
-        not facts
-        or facts[0].first_day > history_from
-        or any(left.first_day >= right.first_day for left, right in pairwise(facts))
-    ):
-        raise CommandError(
-            "Enter capacities in date order starting on or before the history start.", returncode=2
-        )
-    return facts
+@dataclass(frozen=True)
+class ProposedFacts:
+    revision: int
+    altitude_m: float | None
+    history_from: date
+    altitude_recorded_here: bool
 
 
-def _capacity(value: str) -> DatedFacts:
-    day, dc, export = value.split(":")
-    dc_mw, export_mw = float(dc), float(export)
-    if not all(isfinite(capacity) and capacity > 0 for capacity in (dc_mw, export_mw)):
-        raise ValueError
-    return DatedFacts(date.fromisoformat(day), dc_mw, export_mw)
+def tracking_at_approved_location(plant: Plant, region: Region) -> bool:
+    configuration = plant.current_configuration
+    return bool(
+        configuration
+        and region.status == RegionStatus.APPROVED
+        and region.approved_revision == region.revision
+        and configuration.region_revision == region.revision
+        and configuration.mounting_type == MountingType.TRACKING
+    )
+
+
+def _cell(latitude: float, longitude: float) -> tuple[Decimal, Decimal]:
+    return coordinate_decimal(latitude), coordinate_decimal(longitude)
+
+
+def _latest_facts(plant: Plant) -> PlantMethodFacts | None:
+    return PlantMethodFacts.objects.filter(plant=plant).order_by("-revision").first()
+
+
+def proposed_facts(plant: Plant, today: date) -> ProposedFacts:
+    last = _latest_facts(plant)
+    region = plant.region
+    altitude: float | None
+    if last is not None and recorded_in_cell(last, region.latitude, region.longitude):
+        return ProposedFacts(last.revision, last.altitude_m, last.history_from, True)
+    latitude, longitude = _cell(region.latitude, region.longitude)
+    altitude = (
+        HostedRun.objects.filter(latitude=latitude, longitude=longitude)
+        .order_by("fetched_at", "pk")
+        .values_list("elevation_m", flat=True)
+        .first()
+    )
+    if last is not None:
+        return ProposedFacts(last.revision, altitude, last.history_from, False)
+    record = declaration(plant)
+    if record is None:
+        raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
+    return ProposedFacts(
+        0, altitude, max(record.production_start, today - timedelta(days=365)), False
+    )
 
 
 def store_facts(
@@ -62,54 +100,64 @@ def store_facts(
     plant: Plant,
     altitude_m: float,
     history_from: date,
-    facts: tuple[DatedFacts, ...],
     reason: str,
+    *,
+    expected_revision: int,
+    region_revision: int,
 ) -> PlantMethodFacts:
+    require_platform_admin(actor)
     if not isfinite(altitude_m) or not -12_000 <= altitude_m < 44_331:
-        raise CommandError("Enter a supported altitude in metres.", returncode=2)
+        raise DomainError(ErrorCode.INVALID_REQUEST, ALTITUDE_REQUIRED, field="altitude_m")
     reason = reason.strip()
     if not reason:
-        raise CommandError("Enter a reason for this revision.", returncode=2)
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST, _("Enter a reason for this revision."), field="reason"
+        )
     try:
         with transaction.atomic():
+            require_platform_admin(User.objects.select_for_update(no_key=True).get(pk=actor.pk))
             Tenant.objects.select_for_update(nowait=True).get(pk=plant.region.tenant_id)
-            region = (
-                Region.objects.active()
-                .select_for_update(nowait=True)
-                .filter(pk=plant.region_id)
-                .first()
+            region = Region.objects.active().select_for_update(nowait=True).get(pk=plant.region_id)
+            plant = (
+                Plant.objects.select_for_update(nowait=True, of=("self",))
+                .select_related("current_configuration")
+                .get(pk=plant.pk, region=region)
             )
-            if region is None:
-                raise CommandError("The plant is no longer active.", returncode=2)
-            Plant.objects.select_for_update(nowait=True).get(pk=plant.pk)
-            current = operator(actor.username)
             if not qualified_zone(region.timezone):
-                raise CommandError(
-                    f"Forecast updates are not available in time zone {region.timezone}.",
-                    returncode=2,
+                raise DomainError(
+                    ErrorCode.INVALID_REQUEST,
+                    _("Forecasts are not yet available for plants at this location."),
                 )
+            last = _latest_facts(plant)
+            revision = 0 if last is None else last.revision
+            if revision != expected_revision or region.revision != region_revision:
+                raise ConflictError(ErrorCode.CONFLICT, FORECAST_DETAILS_CHANGED)
+            record = plant.current_configuration
+            if record is None or not tracking_at_approved_location(plant, region):
+                raise ConflictError(ErrorCode.CONFLICT, FORECAST_DETAILS_CHANGED)
             recorded_at = timezone.now()
-            if history_from > recorded_at.astimezone(ZoneInfo(region.timezone)).date():
-                raise CommandError("History cannot start in the future.", returncode=2)
-            last = PlantMethodFacts.objects.filter(plant=plant).order_by("-revision").first()
+            today = recorded_at.astimezone(ZoneInfo(region.timezone)).date()
+            if not record.production_start <= history_from <= today:
+                raise DomainError(
+                    ErrorCode.INVALID_REQUEST,
+                    gettext("Choose %(date)s or a later day, no later than today.")
+                    % {"date": date_format(record.production_start, "j F Y")},
+                    field="history_from",
+                )
             return PlantMethodFacts.objects.create(
                 plant=plant,
-                revision=1 if last is None else last.revision + 1,
+                revision=revision + 1,
                 altitude_m=altitude_m,
+                latitude=region.latitude,
+                longitude=region.longitude,
                 history_from=history_from,
                 recorded_at=recorded_at,
-                actor=current,
+                actor=actor,
                 reason=reason,
-                facts=[
-                    {
-                        "first_day": fact.first_day.isoformat(),
-                        "dc_mw": fact.dc_mw,
-                        "export_limit_mw": fact.export_limit_mw,
-                    }
-                    for fact in facts
-                ],
             )
+    except (Tenant.DoesNotExist, Region.DoesNotExist, Plant.DoesNotExist) as missing:
+        raise DomainError(ErrorCode.NOT_FOUND, _("The plant is no longer active.")) from missing
     except OperationalError as error:
         if not isinstance(error.__cause__, LockNotAvailable):
             raise
-        raise CommandError("The plant is busy. Try again.", returncode=2) from None
+        raise DomainError(ErrorCode.BUSY) from None

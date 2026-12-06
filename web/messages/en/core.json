@@ -302,8 +302,8 @@
             "export_limit_mw": "Grid export limit (MW)",
             "meter_point": "Meter point",
             "mounting": "Mounting",
-            "tilt": "Panel tilt (°)",
-            "azimuth": "Panel azimuth (°)"
+            "production_start": "Production start date",
+            "eic": "EIC code"
         },
         "words": {
             "mixed": "Different statuses",
@@ -313,8 +313,7 @@
             "net_export": "Energy delivered to the grid",
             "ac_generation": "Inverter output",
             "fixed": "Fixed",
-            "tracking": "Tracking",
-            "unknown": "Unknown"
+            "tracking": "Single-axis tracking"
         },
         "files": {
             "outages": "outages",

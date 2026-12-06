@@ -10,6 +10,7 @@ from pyracast.forecasts.models import (
 )
 from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts
 from tests.support.domain import System
+from tests.support.method_issues import capacity_of
 
 NOW = datetime(2026, 11, 12, 13, tzinfo=UTC)
 
@@ -25,6 +26,7 @@ def weather_issue(
 ) -> MethodIssue:
     return MethodIssue.objects.create(
         plant=plant,
+        capacity=capacity_of(plant),
         facts=facts,
         configuration_id=plant.current_configuration_id,
         version="open-blend-v2",

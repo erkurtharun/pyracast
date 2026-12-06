@@ -66,7 +66,8 @@ summary:focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible,
-.table-scroll:focus-visible {
+.table-scroll:focus-visible,
+.capacity-row:focus {
     outline: 3px solid var(--amber-684);
     outline-offset: 3px;
 }
@@ -790,6 +791,9 @@ details + .toolbar {
 .field-hint {
     color: var(--muted);
 }
+.field-warning {
+    color: var(--amber-755);
+}
 .field-error {
     color: var(--red-616);
 }
@@ -894,6 +898,66 @@ fieldset {
     width: 18px;
     height: 18px;
     accent-color: var(--teal-753);
+}
+.mounting-field {
+    grid-column: 1 / -1;
+    margin-bottom: var(--space-3);
+}
+.mounting-field legend {
+    font-size: 14px;
+    font-weight: 600;
+}
+.mounting-options,
+.capacity-period {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-4);
+}
+.mounting-options .check-field {
+    margin: 0;
+}
+.capacity-receipt:not(:empty) {
+    margin-bottom: var(--space-3);
+}
+.capacity-rows {
+    margin-top: var(--space-3);
+}
+.capacity-row {
+    display: grid;
+    gap: var(--space-1);
+    width: 100%;
+    min-height: 44px;
+    padding: var(--space-3);
+    border: 0;
+    border-bottom: 1px solid var(--neutral-133);
+    background: var(--white);
+    color: var(--ink);
+    text-align: start;
+    overflow-wrap: anywhere;
+}
+button.capacity-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+}
+button.capacity-row:hover {
+    background: var(--neutral-45);
+}
+.capacity-chevron {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    align-self: center;
+    width: 0.6em;
+    height: 0.6em;
+    margin-inline: var(--space-2);
+    border: solid var(--muted);
+    border-width: 0 2px 2px 0;
+    transform: rotate(-45deg);
+}
+.capacity-day > .button {
+    margin-bottom: var(--space-5);
+}
+.capacity-editor {
+    padding: var(--space-3) 0;
 }
 .notice {
     padding: var(--space-3-5) var(--space-4-5);
@@ -1771,6 +1835,9 @@ details details {
 .onboarding {
     max-width: 900px;
     margin-inline: auto;
+}
+.onboarding-name {
+    grid-column: 1 / -1;
 }
 .onboarding-steps {
     display: flex;

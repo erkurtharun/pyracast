@@ -7,19 +7,16 @@ import type { Conflict, ValueField, Values } from "./parameters-draft";
 
 const LABELS = {
     name: "plantName",
-    dc_capacity_mw: "dcCapacityLabel",
+    production_start: "productionStart",
+    eic: "eicCode",
     inverter_capacity_mw: "inverterCapacityLabel",
-    export_limit_mw: "exportLimitLabel",
     measurement_basis: "measurementPoint",
     mounting_type: "mountingType",
-    surface_tilt_degrees: "surfaceTiltDegreesOptional",
-    surface_azimuth_degrees: "surfaceAzimuthDegreesOptional",
 } as const satisfies Record<ValueField, string>;
 
 const CHOICES = {
     net_export: "netExport",
     ac_generation: "acGeneration",
-    unknown: "unknown",
     fixed: "fixed",
     tracking: "tracking",
 } as const;
@@ -35,11 +32,12 @@ export function ParameterConflict({ conflict }: { conflict: Conflict }) {
             return fields(CHOICES[values.measurement_basis]);
         if (field === "mounting_type")
             return fields(CHOICES[values.mounting_type]);
-        const value = values[field];
-        return value === null ? fields("unknown") : format.recorded(value);
+        if (field === "production_start")
+            return format.day(values.production_start);
+        if (field === "eic") return values.eic || MISSING;
+        return format.recorded(values.inverter_capacity_mw);
     };
-    if (conflict.changed.length === 0 && conflict.dropped.length === 0)
-        return null;
+    if (conflict.changed.length === 0) return null;
     return (
         <div className="notice">
             <p>{t("serverChanges")}</p>
@@ -54,14 +52,6 @@ export function ParameterConflict({ conflict }: { conflict: Conflict }) {
                         : undefined,
                 }))}
             />
-            {conflict.dropped.map((field) => (
-                <p key={field}>
-                    {t("editDropped", {
-                        field: label(field),
-                        value: show(conflict.typed, field),
-                    })}
-                </p>
-            ))}
         </div>
     );
 }

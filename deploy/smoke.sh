@@ -430,7 +430,7 @@ actor = User.objects.create_superuser(username='container-smoke', email='smoke@e
 EmailAddress.objects.create(user=actor, email=actor.email, primary=True, verified=True)
 tenant = Tenant.objects.create(name='Container smoke')
 region = submit_region(actor, tenant.pk, name='Synthetic Ankara', latitude=39.9,
-                       longitude=32.8, timezone='Europe/Istanbul', platform=True)
+                       longitude=32.8, platform=True)
 account = create_account(actor, provider='fixture', external_account_id='container-smoke')
 binding = SiteBinding.objects.create(
     region=region, region_revision=region.revision, latitude=region.latitude,

@@ -9,6 +9,7 @@ from pyracast.incidents.candidate_api import (
     OutageCandidatesView,
 )
 from pyracast.plants.api import (
+    CapacityView,
     PerformanceExportView,
     PerformanceView,
     PlantDaysView,
@@ -25,6 +26,7 @@ from pyracast.plants.production_plan_api import ProductionPlanImportView
 urlpatterns = [
     path("", PlantsView.as_view()),
     path("<int:plant_id>/", PlantView.as_view()),
+    path("<int:plant_id>/capacity/", CapacityView.as_view()),
     path("<int:plant_id>/change-requests/production/", ProductionRequestsView.as_view()),
     path("<int:plant_id>/change-requests/incidents/", IncidentRequestsView.as_view()),
     path("<int:plant_id>/outage-candidates/", OutageCandidatesView.as_view()),

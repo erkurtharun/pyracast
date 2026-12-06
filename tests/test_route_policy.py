@@ -19,10 +19,11 @@ from rest_framework.views import APIView
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.api.permissions import ROUTE_POLICIES, Access, Policy, RoutePolicy
 from pyracast.api.session import SessionView
+from pyracast.plants.capacity import Values
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from tests.support.api import verified_admin
-from tests.support.domain import make_system
+from tests.support.domain import make_system, plant_today
 from tests.support.support_visits import (
     open_path,
     operator_in_visit,
@@ -64,6 +65,7 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     TENANT + "members/": {"GET": (ADMIN, None)},
     TENANT + "members/<int:user_id>/": {"DELETE": (ADMIN, None)},
     TENANT + "sites/": {"GET": (MEMBER, None), "POST": (ADMIN, SUBMISSION)},
+    TENANT + "sites/location-check/": {"POST": (ADMIN, SUBMISSION)},
     TENANT + "trash/regions/": {"GET": (ADMIN, None)},
     REGION: {"DELETE": (ADMIN, None)},
     REGION + "location-change-requests/": {
@@ -77,6 +79,7 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     REGION + "restore/": {"POST": (ADMIN, SUBMISSION)},
     REGION + "resubmit/": {"POST": (ADMIN, SUBMISSION)},
     PLANT: {"PUT": (ADMIN, None)},
+    PLANT + "capacity/": {"POST": (ADMIN, None)},
     PLANT + "change-requests/incidents/": {"POST": (MEMBER, SUBMISSION)},
     PLANT + "change-requests/production/": {"POST": (MEMBER, IMPORT)},
     PLANT + "days/": {"GET": (MEMBER, DAYS)},
@@ -134,6 +137,7 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     TENANT + "members/": {"GET": OK},
     TENANT + "members/<int:user_id>/": {"DELETE": NO_CONTENT},
     TENANT + "sites/": {"GET": OK, "POST": INVALID},
+    TENANT + "sites/location-check/": {"POST": INVALID},
     TENANT + "trash/regions/": {"GET": OK},
     REGION: {"DELETE": NO_CONTENT},
     REGION + "location-change-requests/": {"GET": OK, "POST": INVALID},
@@ -144,6 +148,7 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     REGION + "restore/": {"POST": OK},
     REGION + "resubmit/": {"POST": INVALID},
     PLANT: {"PUT": INVALID},
+    PLANT + "capacity/": {"POST": INVALID},
     PLANT + "change-requests/incidents/": {"POST": INVALID},
     PLANT + "change-requests/production/": {"POST": INVALID},
     PLANT + "days/": {"GET": OK},
@@ -255,7 +260,8 @@ def test_each_role_meets_the_route_policy(route: str, method: str) -> None:
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Plant", dc_capacity_mw=10),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
+        Values(10, 10),
     )
     access = POLICIES[route][method][0]
     present = {"tenant_id": system.tenant.pk, "region_id": system.region.pk, "plant_id": plant.pk}
@@ -333,6 +339,7 @@ def test_operations_document_the_refusals_their_policy_allows() -> None:
     location = {"application/json": {"schema": {"$ref": "#/components/schemas/LocationRefusal"}}}
     located = {
         ("/api/tenants/{tenant_id}/sites/", "post"),
+        ("/api/tenants/{tenant_id}/sites/location-check/", "post"),
         ("/api/tenants/{tenant_id}/regions/{region_id}/location-change-requests/", "post"),
     }
     assert schema["components"]["schemas"]["LocationRefusal"]["allOf"][0] == {
@@ -356,6 +363,13 @@ def test_operations_document_the_refusals_their_policy_allows() -> None:
         "404",
     ]
     assert documented[("/api/tenants/{tenant_id}/sites/", "post")] == [
+        "400",
+        "401",
+        "403",
+        "415",
+        "429",
+    ]
+    assert documented[("/api/tenants/{tenant_id}/sites/location-check/", "post")] == [
         "400",
         "401",
         "403",
@@ -413,6 +427,7 @@ SUPPORT_DECISIONS = {
     TENANT + "members/": {"GET": "members"},
     TENANT + "members/<int:user_id>/": {"DELETE": "closed"},
     TENANT + "sites/": {"GET": "portfolio", "POST": "closed"},
+    TENANT + "sites/location-check/": {"POST": "closed"},
     TENANT + "trash/regions/": {"GET": "trash"},
     REGION: {"DELETE": "closed"},
     REGION + "location-change-requests/": {"GET": "location", "POST": "closed"},
@@ -423,6 +438,7 @@ SUPPORT_DECISIONS = {
     REGION + "restore/": {"POST": "closed"},
     REGION + "resubmit/": {"POST": "closed"},
     PLANT: {"PUT": "closed"},
+    PLANT + "capacity/": {"POST": "closed"},
     PLANT + "change-requests/incidents/": {"POST": "closed"},
     PLANT + "change-requests/production/": {"POST": "closed"},
     PLANT + "days/": {"GET": "closed"},
@@ -514,7 +530,8 @@ def test_support_visit_routes_are_read_only_and_bound_to_their_document(
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Plant", dc_capacity_mw=10),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Plant"),
+        Values(10, 10),
     )
     ids = {"tenant_id": system.tenant.pk, "region_id": system.region.pk, "plant_id": plant.pk}
     ids.update(

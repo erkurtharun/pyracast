@@ -743,7 +743,7 @@ test("a stale decision requires reviewing the current candidate before resubmitt
                 ...row,
                 revision: 3,
                 review_status: "rejected",
-                decision_reason: body.reason,
+                decision_reason: body.reason ?? "",
                 reviewed_at: now.toISOString(),
             };
             await route.fulfill({ json: answer("OutageCandidate", row) });

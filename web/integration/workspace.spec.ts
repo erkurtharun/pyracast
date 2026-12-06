@@ -64,14 +64,17 @@ test("a customer manages one plant site through the real API", async ({
     ).toBeVisible();
     await page.getByLabel("Plant name").fill("Browser plant");
     await page.getByLabel("Panel capacity (MWp)").fill("130");
-    await page.getByLabel("Inverter capacity (MW AC, optional)").fill("100");
-    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await page.getByRole("radio", { name: "Single-axis tracking" }).check();
+    await page
+        .getByLabel("Grid export limit (MW)", { exact: true })
+        .fill("100");
+    await page.getByLabel("Production start date").fill("2025-01-01");
     const created = page.waitForResponse(
         (response) =>
             response.request().method() === "POST" &&
             /\/plants\/$/.test(new URL(response.url()).pathname),
     );
-    await page.getByRole("button", { name: "Send for approval" }).click();
+    await page.getByRole("button", { name: "Save technical details" }).click();
     const createdPlant = (await (await created).json()) as {
         id: number;
         region_id: number;
@@ -644,9 +647,8 @@ test("a customer manages one plant site through the real API", async ({
         .fill(process.env.BROWSER_HISTORY_DATE!);
     await expect(firstHour).toContainText("1.25");
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.getByLabel("Mounting").selectOption("fixed");
-    await page.getByLabel("Panel tilt (°, optional)").fill("33");
-    await page.getByLabel("Panel azimuth (°, optional)").fill("180");
+    await page.getByRole("radio", { name: "Fixed" }).check();
+    await page.getByLabel("Inverter capacity (MW AC, optional)").fill("100");
     const configurationSaved = page.waitForResponse(
         (response) =>
             response.request().method() === "PUT" &&
@@ -656,11 +658,10 @@ test("a customer manages one plant site through the real API", async ({
     expect((await configurationSaved).ok()).toBeTruthy();
     await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
     await page.reload();
-    await expect(page.getByLabel("Mounting")).toHaveValue("fixed");
-    await expect(page.getByLabel("Panel tilt (°, optional)")).toHaveValue("33");
-    await expect(page.getByLabel("Panel azimuth (°, optional)")).toHaveValue(
-        "180",
-    );
+    await expect(page.getByRole("radio", { name: "Fixed" })).toBeChecked();
+    await expect(
+        page.getByLabel("Inverter capacity (MW AC, optional)"),
+    ).toHaveValue("100");
     await page.getByRole("button", { name: "Production", exact: true }).click();
     await page.getByRole("button", { name: "Comparison", exact: true }).click();
     await expect(

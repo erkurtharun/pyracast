@@ -9,6 +9,7 @@ PACKAGE = Path(__file__).resolve().parents[1] / "src" / "pyracast"
 LAYERS: tuple[tuple[str, ...], ...] = (
     (
         "collection_window",
+        "eic",
         "event_details",
         "forecast_method",
         "intervals",

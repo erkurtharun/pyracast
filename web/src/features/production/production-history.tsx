@@ -6,6 +6,7 @@ import { api } from "@/lib/api/client";
 import { UnconfirmedError } from "@/lib/api/errors";
 import { cadence, useApiQuery } from "@/lib/api/query";
 import { productionExport } from "@/lib/exports";
+import { qualityOf } from "@/lib/production";
 import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { useLeaveGuard } from "@/lib/leave-guard";
@@ -205,7 +206,10 @@ export function ProductionHistory({
             ? t("remove_correction")
             : t("save_value", {
                   energy: format.recorded(write.change.energy ?? 0),
-                  quality: label("ObservationQuality", write.change.quality),
+                  quality: label(
+                      "ObservationQuality",
+                      qualityOf(write.change.quality),
+                  ),
               });
     const orphanRepeats = repeatsOrphan(screen);
     const datedInterval = (key: string) => {

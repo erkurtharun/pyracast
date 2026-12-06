@@ -13,7 +13,7 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from pyracast.regions.operations import submit_region
-from tests.support.domain import NOW, make_system
+from tests.support.domain import NOW, make_system, plant_today
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -27,7 +27,6 @@ def test_observation_overlap_is_scoped_to_plant_and_not_configuration() -> None:
         name="Other",
         latitude=41,
         longitude=29,
-        timezone="Europe/Istanbul",
     )
     other_binding = SiteBinding.objects.get(pk=system.binding.pk)
     other_binding.pk = None
@@ -35,6 +34,8 @@ def test_observation_overlap_is_scoped_to_plant_and_not_configuration() -> None:
     other_binding.save()
     other = Plant.objects.create(region=other_region, name="Two")
     config = PlantConfiguration.objects.create(
+        production_start=plant_today(),
+        mounting_type="fixed",
         region_id=plant.region_id,
         plant=plant,
         binding=system.binding,
@@ -43,10 +44,11 @@ def test_observation_overlap_is_scoped_to_plant_and_not_configuration() -> None:
         longitude=system.binding.longitude,
         timezone=system.binding.timezone,
         revision=1,
-        dc_capacity_mw=1,
         created_by=system.member,
     )
     revised = PlantConfiguration.objects.create(
+        production_start=plant_today(),
+        mounting_type="fixed",
         region_id=plant.region_id,
         plant=plant,
         binding=system.binding,
@@ -55,10 +57,11 @@ def test_observation_overlap_is_scoped_to_plant_and_not_configuration() -> None:
         longitude=system.binding.longitude,
         timezone=system.binding.timezone,
         revision=2,
-        dc_capacity_mw=1,
         created_by=system.member,
     )
     other_config = PlantConfiguration.objects.create(
+        production_start=plant_today(),
+        mounting_type="fixed",
         region_id=other.region_id,
         plant=other,
         binding=other_binding,
@@ -67,7 +70,6 @@ def test_observation_overlap_is_scoped_to_plant_and_not_configuration() -> None:
         longitude=other_binding.longitude,
         timezone=other_binding.timezone,
         revision=1,
-        dc_capacity_mw=1,
         created_by=system.member,
     )
     ProductionObservation.objects.create(
@@ -115,6 +117,8 @@ def test_database_rejects_invalid_values_and_duplicate_baseline_forecast() -> No
     for capacity in (0.0, float("inf"), float("nan")):
         with pytest.raises(IntegrityError), transaction.atomic():
             PlantConfiguration.objects.create(
+                production_start=plant_today(),
+                mounting_type="fixed",
                 region_id=plant.region_id,
                 plant=plant,
                 binding=system.binding,
@@ -123,10 +127,12 @@ def test_database_rejects_invalid_values_and_duplicate_baseline_forecast() -> No
                 longitude=system.binding.longitude,
                 timezone=system.binding.timezone,
                 revision=1,
-                dc_capacity_mw=capacity,
+                inverter_capacity_mw=capacity,
                 created_by=system.member,
             )
     config = PlantConfiguration.objects.create(
+        production_start=plant_today(),
+        mounting_type="fixed",
         region_id=plant.region_id,
         plant=plant,
         binding=system.binding,
@@ -135,7 +141,6 @@ def test_database_rejects_invalid_values_and_duplicate_baseline_forecast() -> No
         longitude=system.binding.longitude,
         timezone=system.binding.timezone,
         revision=1,
-        dc_capacity_mw=1,
         created_by=system.member,
     )
     for energy in (-1.0, float("inf"), float("nan")):
@@ -174,25 +179,17 @@ def test_database_rejects_invalid_values_and_duplicate_baseline_forecast() -> No
         CalibrationRun.objects.create(**run)
 
 
-def test_database_enforces_mounting_and_angle_contract() -> None:
+def test_database_enforces_supported_mounting() -> None:
     system = make_system(approved=True)
     plant = Plant.objects.create(region=system.region, name="Geometry")
     invalid: list[dict[str, Any]] = [
         {"mounting_type": "dual_axis"},
-        {"mounting_type": "unknown", "surface_tilt_degrees": 0},
-        {"mounting_type": "tracking", "surface_azimuth_degrees": 180},
-        {"mounting_type": "fixed", "surface_tilt_degrees": -1},
-        {"mounting_type": "fixed", "surface_tilt_degrees": 91},
-        {"mounting_type": "fixed", "surface_tilt_degrees": float("nan")},
-        {"mounting_type": "fixed", "surface_tilt_degrees": float("inf")},
-        {"mounting_type": "fixed", "surface_azimuth_degrees": -1},
-        {"mounting_type": "fixed", "surface_azimuth_degrees": 360},
-        {"mounting_type": "fixed", "surface_azimuth_degrees": float("nan")},
-        {"mounting_type": "fixed", "surface_azimuth_degrees": float("inf")},
+        {"mounting_type": "unknown"},
     ]
     for values in invalid:
         with pytest.raises(IntegrityError), transaction.atomic():
             PlantConfiguration.objects.create(
+                production_start=plant_today(),
                 region_id=plant.region_id,
                 plant=plant,
                 binding=system.binding,
@@ -201,11 +198,11 @@ def test_database_enforces_mounting_and_angle_contract() -> None:
                 longitude=system.binding.longitude,
                 timezone=system.binding.timezone,
                 revision=1,
-                dc_capacity_mw=1,
                 created_by=system.member,
                 **values,
             )
     configuration = PlantConfiguration.objects.create(
+        production_start=plant_today(),
         region_id=plant.region_id,
         plant=plant,
         binding=system.binding,
@@ -214,10 +211,7 @@ def test_database_enforces_mounting_and_angle_contract() -> None:
         longitude=system.binding.longitude,
         timezone=system.binding.timezone,
         revision=1,
-        dc_capacity_mw=1,
         created_by=system.member,
         mounting_type="fixed",
-        surface_tilt_degrees=0,
-        surface_azimuth_degrees=0,
     )
-    assert (configuration.surface_tilt_degrees, configuration.surface_azimuth_degrees) == (0, 0)
+    assert configuration.mounting_type == "fixed"

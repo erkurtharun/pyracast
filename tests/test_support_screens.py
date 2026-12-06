@@ -14,10 +14,11 @@ from pyracast.forecasts.validation import validate_binding
 from pyracast.incidents.models import PlantIncident
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.plants.approval import approve_region
+from pyracast.plants.capacity import Values
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.operations import submit_region
-from tests.support.domain import NOW, FakeAdapter, seed_binding
+from tests.support.domain import NOW, FakeAdapter, plant_today, seed_binding
 from tests.support.support_visits import operator_in_visit, reads, support_headers
 from tests.support.workspace_screens import (
     ADDRESS,
@@ -191,7 +192,6 @@ def test_a_visit_cannot_read_another_workspaces_objects(screens: WorkspaceScreen
         name="Foreign site",
         latitude=40,
         longitude=29,
-        timezone="Europe/Istanbul",
     )
     account = create_account(
         visit.user, provider="fixture", external_account_id="foreign-customer", api_key=""
@@ -202,7 +202,13 @@ def test_a_visit_cannot_read_another_workspaces_objects(screens: WorkspaceScreen
     validate_binding(visit.user, binding.pk, FakeAdapter(), NOW)
     approve_region(visit.user, region.pk, binding.pk, NOW)
     plant = create_plant(
-        other, foreign.pk, region.pk, PlantParameters(name="Foreign plant", dc_capacity_mw=10)
+        other,
+        foreign.pk,
+        region.pk,
+        PlantParameters(
+            name="Foreign plant", production_start=plant_today(), mounting_type="fixed"
+        ),
+        Values(10, 10),
     )
     assert plant.current_configuration_id is not None
     proposal = ChangeRequest.objects.create(
@@ -227,7 +233,6 @@ def test_a_visit_cannot_read_another_workspaces_objects(screens: WorkspaceScreen
         name="Foreign bin site",
         latitude=41,
         longitude=29,
-        timezone="Europe/Istanbul",
     )
     trash.deleted_at = NOW
     trash.save(update_fields=["deleted_at"])

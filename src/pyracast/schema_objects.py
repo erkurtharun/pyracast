@@ -498,6 +498,28 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("id", "plant_id"),
         ("method_forecasts", "0002_retrospective_values"),
     ),
+    CompositeForeignKey(
+        "methodissue_capacity_plant_fk",
+        "plants_methodissue",
+        ("capacity_id", "plant_id"),
+        "plants_plantcapacity",
+        ("id", "plant_id"),
+        ("plants", "0017_plant_capacity"),
+    ),
+    CompositeForeignKey(
+        "retrospectiverequest_capacity_plant_fk",
+        "method_forecasts_retrospectiverequest",
+        ("capacity_id", "plant_id"),
+        "plants_plantcapacity",
+        ("id", "plant_id"),
+        ("method_forecasts", "0006_retrospective_capacity"),
+    ),
+    _immutable(
+        "plants_plantcapacity", "Recorded capacity lists", ("plants", "0017_plant_capacity")
+    ),
+    _immutable(
+        "plants_plantcapacityrow", "Recorded capacity rows", ("plants", "0017_plant_capacity")
+    ),
     _immutable(
         "method_forecasts_methodcheck",
         "Recorded forecast checks",

@@ -3,14 +3,13 @@ from datetime import UTC, date, datetime, timedelta
 from html import escape
 
 import pytest
-from django.core.management import call_command
-from django.core.management.base import CommandError
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
 from pyracast.accounts.models import UserLanguagePreference
+from pyracast.errors import DomainError, ErrorCode
 from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.models import CollectionJob, DispatcherPhase
 from pyracast.hosted_weather.points import coordinate_decimal
@@ -21,6 +20,7 @@ from pyracast.method_forecasts import runtime
 from pyracast.method_forecasts.fetching import RunCheck, RunOutcome
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, SlotStatus
+from pyracast.method_forecasts.operator import store_facts
 from pyracast.method_forecasts.retrospective import Slot, computable_period, requested_slots
 from pyracast.method_forecasts.retrospective_throttle import in_update_window
 from pyracast.method_forecasts.scheduler import regions_missing_tomorrow
@@ -28,12 +28,11 @@ from pyracast.orchestration.delivery_health import Window, check, delivery_healt
 from pyracast.orchestration.dispatcher import record_dispatch_phase
 from pyracast.plants.models import MethodIssueOrigin, Plant, PlantMethodFacts
 from pyracast.regions.models import Region
-from pyracast.regions.operations import request_location_change
 from tests.support.api import verified_admin
 from tests.support.delivery_health import answering_broker, recent_forecast, weather_issue
 from tests.support.domain import System
 from tests.support.metering import NEXT_NIGHT, connect, connected
-from tests.support.method_issues import enroll, neutral_plant, pending_slot
+from tests.support.method_issues import capacity_of, enroll, neutral_plant, pending_slot
 from tests.support.retrospective import held_issue, held_run
 from tests.support.trash_operations import sibling, sibling_plant
 
@@ -97,6 +96,7 @@ def test_an_open_past_day_request_keeps_its_stored_reference(
     slot = datetime(2026, 12, 2, 6, 50, tzinfo=UTC)
     request = RetrospectiveRequest.objects.create(
         plant=plant,
+        capacity=capacity_of(plant),
         facts=facts,
         actor=system.admin,
         first_day=DAY,
@@ -185,28 +185,32 @@ def test_enrolment_requires_a_qualified_zone_for_each_revision(
         enroll(system, plant, monkeypatch)
     Region.objects.filter(pk=system.region.pk).update(timezone=zone)
     monkeypatch.setattr(timezone, "now", lambda: REFERENCE)
-    args = (
-        "--username",
-        system.admin.username,
-        "--plant-id",
-        str(plant.pk),
-        "--altitude-m",
-        "1000",
-        "--history-from",
-        "2025-11-01",
-        "--facts",
-        "2025-11-01:92:70",
-        "--reason",
-        "Dated capacity declaration",
-    )
+    evidence = {"expected_revision": int(revision), "region_revision": system.region.revision}
     if zone == "Europe/Istanbul":
-        call_command("set_method_facts", *args)
+        store_facts(
+            system.admin,
+            plant,
+            1000,
+            date(2025, 11, 1),
+            "Record the calculation history",
+            **evidence,
+        )
         assert PlantMethodFacts.objects.filter(plant=plant, revision=1).exists()
     else:
-        with pytest.raises(CommandError) as error:
-            call_command("set_method_facts", *args)
-        assert str(error.value) == f"Forecast updates are not available in time zone {zone}."
-        assert error.value.returncode == 2
+        with pytest.raises(DomainError) as error:
+            store_facts(
+                system.admin,
+                plant,
+                1000,
+                date(2025, 11, 1),
+                "Record the calculation history",
+                **evidence,
+            )
+        assert error.value.code == ErrorCode.INVALID_REQUEST
+        assert (
+            str(error.value.message)
+            == "Forecasts are not yet available for plants at this location."
+        )
         assert PlantMethodFacts.objects.filter(plant=plant).count() == int(revision)
 
 
@@ -407,44 +411,6 @@ def test_the_missing_forecast_reason_keeps_its_day_after_plant_midnight(
             html.index(">Plant</th>") < html.index(">Why listed</th>") < html.index(">Review</th>")
         )
     assert (reason in html, escape(help_text) in overview.content.decode()) == (True, True)
-
-
-def test_the_console_explains_the_consequences_of_a_move_to_an_unqualified_zone(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, _ = neutral_plant(monkeypatch)
-    request_location_change(
-        system.member,
-        system.region.pk,
-        system.tenant.pk,
-        expected_revision=system.region.revision,
-        latitude=52,
-        longitude=13,
-        timezone="Europe/Berlin",
-    )
-    client, admin = verified_admin()
-    url = reverse("admin:workspace_plant", args=(system.region.pk,))
-    html = client.get(url).content.decode()
-    warning = "If you approve, forecasts are not updated in time zone Europe/Berlin"
-    changed = "The time zone changes from Europe/Istanbul to Europe/Berlin"
-    assert warning in html
-    start = html.rindex("callout--warn", 0, html.index(warning))
-    block = html[start : html.index("</div>", start)]
-    assert block.index(warning) < block.index(changed) < block.index("approval")
-
-    preference = UserLanguagePreference.objects.create(user=admin, language="tr")
-    assert (
-        "Onaylarsan\u0131z santral yeniden onaylansa bile Europe/Berlin saat diliminde "
-        "tahminler güncellenmez." in client.get(url).content.decode()
-    )
-    Region.objects.filter(pk=system.region.pk).update(timezone="Europe/Berlin")
-    assert (
-        '<p class="callout callout--warn">Europe/Berlin saat diliminde tahminler güncellenmez.</p>'
-        in client.get(url).content.decode()
-    )
-    preference.language = "en"
-    preference.save(update_fields=("language",))
-    assert b"Forecasts are not updated in time zone Europe/Berlin." in client.get(url).content
 
 
 def test_repeated_late_weather_is_listed_for_review_in_turkish(
@@ -708,8 +674,17 @@ def test_the_past_day_console_starts_a_calculation_without_a_time_input(
     monkeypatch.setattr(timezone, "now", lambda: NEXT_MORNING)
     client, _ = verified_admin()
     url = reverse("admin:workspace_retrospective", args=(system.region.pk,))
-    content = client.get(url).content
-    response = client.post(url, {"first_day": DAY, "last_day": DAY, "expected_facts": facts.pk})
+    page = client.get(url)
+    content = page.content
+    response = client.post(
+        url,
+        {
+            "first_day": DAY,
+            "last_day": DAY,
+            "expected_facts": facts.pk,
+            "expected_capacity": page.context["form"]["expected_capacity"].value(),
+        },
+    )
     assert (b'name="times"' in content, response.status_code) == (False, 302)
     assert b"Previous day, 08:40 plant time" in content
     assert RetrospectiveRequest.objects.get().times == ["08:40"]

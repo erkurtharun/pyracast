@@ -24,7 +24,7 @@ const start = new Date("2026-11-20T09:00:00Z");
 const idleLimit = idleSeconds * 1000;
 const tick = 30_000;
 const listPoll = 2 * 60_000;
-const capacity = "Panel capacity (MWp)";
+const inverterCapacity = "Inverter capacity (MW AC, optional)";
 
 function cover(page: Page) {
     return page.getByRole("heading", {
@@ -67,7 +67,7 @@ async function openSettingsForm(page: Page) {
     await page.goto("/app/");
     await page.getByRole("button", { name: /East array/ }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.getByLabel(capacity).fill("6.25");
+    await page.getByLabel(inverterCapacity).fill("6.25");
 }
 
 const abort = (route: Route) => route.abort();
@@ -98,11 +98,11 @@ test("a window without an answer for the idle limit covers its screens and keeps
     await openSettingsForm(page);
     await markDocument(page);
     await coverIdleWindow(page);
-    await expect(page.getByLabel(capacity)).toBeHidden();
+    await expect(page.getByLabel(inverterCapacity)).toBeHidden();
     await restoreSessionRead(page);
     await page.getByRole("button", { name: "Try again" }).click();
     await expect(cover(page)).toHaveCount(0);
-    await expect(page.getByLabel(capacity)).toHaveValue("6.25");
+    await expect(page.getByLabel(inverterCapacity)).toHaveValue("6.25");
     expect(await isMarked(page)).toBe(true);
 });
 
@@ -117,7 +117,7 @@ test("a cover lifts at the next answer of the session read", async ({
     await page.clock.fastForward(tick);
     await expect(cover(page)).toHaveCount(0);
     expect(server.reads).toBeGreaterThan(reads);
-    await expect(page.getByLabel(capacity)).toHaveValue("6.25");
+    await expect(page.getByLabel(inverterCapacity)).toHaveValue("6.25");
 });
 
 test("a window whose workspace list answers reads no session and stays uncovered past the idle limit", async ({
@@ -155,7 +155,7 @@ test("a session read that fails before the idle limit covers nothing", async ({
     expect((await failed).status()).toBe(503);
     await page.clock.runFor(tick);
     await expect(cover(page)).toHaveCount(0);
-    await expect(page.getByLabel(capacity)).toBeVisible();
+    await expect(page.getByLabel(inverterCapacity)).toBeVisible();
 });
 
 test("a covered window whose session read finds no user becomes a fresh document", async ({
@@ -193,7 +193,7 @@ test("a member's window shown again after the administrator idle limit keeps its
     expect((await failed).status()).toBe(503);
     await page.clock.runFor(tick);
     await expect(cover(page)).toHaveCount(0);
-    await expect(page.getByLabel(capacity)).toHaveValue("6.25");
+    await expect(page.getByLabel(inverterCapacity)).toHaveValue("6.25");
 });
 
 test("a member's window shown again after the administrator idle limit keeps its screens when the session read answers the user", async ({
@@ -206,7 +206,7 @@ test("a member's window shown again after the administrator idle limit keeps its
     await page.clock.runFor(tick);
     await expect(cover(page)).toHaveCount(0);
     await expect(page.getByText(expiredNotice)).toHaveCount(0);
-    await expect(page.getByLabel(capacity)).toHaveValue("6.25");
+    await expect(page.getByLabel(inverterCapacity)).toHaveValue("6.25");
 });
 
 test("a member's window shown again whose session read answers no user shows the sign-in screen", async ({
@@ -244,7 +244,7 @@ test("a cover lifts at the answer of Retry after the clock was moved back", asyn
     await page.clock.setSystemTime(new Date(start.getTime() - 60 * 60_000));
     await page.getByRole("button", { name: "Try again" }).click();
     await expect(cover(page)).toHaveCount(0);
-    await expect(page.getByLabel(capacity)).toHaveValue("6.25");
+    await expect(page.getByLabel(inverterCapacity)).toHaveValue("6.25");
 });
 
 function showWindow(page: Page) {
@@ -275,11 +275,11 @@ test("a failed Retry after the clock was moved back keeps the cover until an ans
     await page.clock.fastForward(tick);
     await idleRead;
     await expect(cover(page)).toBeVisible();
-    await expect(page.getByLabel(capacity)).toBeHidden();
+    await expect(page.getByLabel(inverterCapacity)).toBeHidden();
     await restoreSessionRead(page);
     await page.getByRole("button", { name: "Try again" }).click();
     await expect(cover(page)).toHaveCount(0);
-    await expect(page.getByLabel(capacity)).toHaveValue("6.25");
+    await expect(page.getByLabel(inverterCapacity)).toHaveValue("6.25");
 });
 
 test("a Retry sent before the stored confirmation and answered after it, with the clock one second back, lifts the cover", async ({
@@ -334,7 +334,7 @@ test("a workspace-list answer after the clock was moved back lifts the cover", a
     expect((await listed).ok()).toBe(true);
     await page.clock.runFor(tick);
     await expect(cover(page)).toHaveCount(0);
-    await expect(page.getByLabel(capacity)).toHaveValue("6.25");
+    await expect(page.getByLabel(inverterCapacity)).toHaveValue("6.25");
     const read = page.waitForResponse("**/api/session/");
     answerReads();
     await read;
@@ -370,14 +370,14 @@ test("a list cached in another language before the clock was moved back leaves a
     expect((await listed).ok()).toBe(true);
     await page.clock.setSystemTime(new Date(noon.getTime() - 59 * 60_000));
     await chooseLanguage(page, "Dil", "en");
-    await expect(page.getByLabel(capacity)).toBeVisible();
+    await expect(page.getByLabel(inverterCapacity)).toBeVisible();
     server.failing = true;
     const failed = page.waitForResponse("**/api/session/");
     await focusWindow(page);
     expect((await failed).status()).toBe(503);
     await page.clock.runFor(tick);
     await expect(cover(page)).toHaveCount(0);
-    await expect(page.getByLabel(capacity)).toHaveValue("6.25");
+    await expect(page.getByLabel(inverterCapacity)).toHaveValue("6.25");
 });
 
 test("a cached workspace list shown again keeps a set cover", async ({
@@ -387,7 +387,7 @@ test("a cached workspace list shown again keeps a set cover", async ({
     await page.goto("/app/");
     await page.getByRole("button", { name: /East array/ }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await expect(page.getByLabel(capacity)).toBeVisible();
+    await expect(page.getByLabel(inverterCapacity)).toBeVisible();
     await page.getByRole("button", { name: "Account", exact: true }).click();
     await expect(page).toHaveURL("/app/account/");
     await page.route("**/api/**", abort);
@@ -410,7 +410,7 @@ test("a clock moved back before a session read fails still covers the screens", 
     await page.clock.runFor(tick);
     await failed;
     await expect(cover(page)).toBeVisible();
-    await expect(page.getByLabel(capacity)).toBeHidden();
+    await expect(page.getByLabel(inverterCapacity)).toBeHidden();
 });
 
 test("a clock moved back does not postpone the idle session read", async ({
@@ -552,7 +552,7 @@ test("a workspace-list answer sent after the cover was set lifts it", async ({
     await refetchStale(page);
     expect((await listed).ok()).toBe(true);
     await expect(cover(page)).toHaveCount(0);
-    await expect(page.getByLabel(capacity)).toHaveValue("6.25");
+    await expect(page.getByLabel(inverterCapacity)).toHaveValue("6.25");
     reads.release();
 });
 

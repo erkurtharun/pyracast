@@ -18,6 +18,7 @@ def flag_signals_for_rescan(
     from_at: datetime,
     requested_at: datetime,
     other_than: OutageReferenceSource | None = None,
+    replaces_support: bool = False,
 ) -> int:
     versions = OutageCandidateEvidence.objects.filter(
         candidate_id=OuterRef("pk"), revision=OuterRef("revision")
@@ -42,6 +43,7 @@ def flag_signals_for_rescan(
             **candidate.evidence,
             "recheck_requested_at": requested_at.isoformat(),
             "recheck_from_at": from_at.isoformat(),
+            **({"recheck_replaces_support": True} if replaces_support else {}),
         }
         if candidate.ends_at is None:
             candidate.status = OutageCandidateStatus.STALE

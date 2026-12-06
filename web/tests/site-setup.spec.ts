@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import type { Locator } from "@playwright/test";
 import { test, expect, type Page } from "./support/test";
 import { errorBody } from "./support/errors";
+import { withFont } from "./support/font";
 import {
     accountWith,
     answer,
@@ -13,7 +14,9 @@ import {
     tenantRow,
 } from "./support/workspace";
 import { coordinatePastes } from "./support/coordinate-pastes";
+import { accessibilityViolations } from "./support/accessibility";
 
+const fallbackFont = "Arial, Liberation Sans, sans-serif";
 const site = { ...region, plant, reminder: null };
 const location = {
     ...region,
@@ -300,8 +303,7 @@ test("finishing a plant Pyracast did not approve saves its technical details and
     });
     await page.goto("/app/w/1/plants/13/forecast/");
     const wizard = page.locator("section.onboarding");
-    await wizard.getByLabel("Panel capacity (MWp)").fill("5");
-    await wizard.getByRole("button", { name: "Continue", exact: true }).click();
+    await fillDeclaration(wizard);
     await expect(
         wizard.getByText(
             "After saving, choose Send for approval again on the plant page.",
@@ -344,24 +346,6 @@ test("finishing a plant Pyracast did not approve saves its technical details and
     ]);
 });
 
-test("the review of a fixed mounting shows a missing panel angle as missing, without its unit", async ({
-    page,
-}) => {
-    await mockApi(page);
-    await sites(page, [location]);
-    await page.goto("/app/w/1/plants/13/forecast/");
-    const wizard = page.locator("section.onboarding");
-    await wizard.getByLabel("Panel capacity (MWp)").fill("5");
-    await wizard.getByLabel("Mounting", { exact: true }).selectOption("fixed");
-    await wizard.getByLabel("Panel azimuth (°, optional)").fill("180");
-    await wizard.getByRole("button", { name: "Continue", exact: true }).click();
-    await expect(
-        wizard.getByText("Fixed · panel tilt — · panel azimuth 180°", {
-            exact: true,
-        }),
-    ).toBeVisible();
-});
-
 test("complete setup asks only for the technical details and shows the location it keeps", async ({
     page,
 }) => {
@@ -373,13 +357,9 @@ test("complete setup asks only for the technical details and shows the location 
         page.getByRole("heading", { name: "Finish adding plant" }),
     ).toBeVisible();
     await expect(
-        page
-            .getByRole("list", { name: "Steps of adding a plant" })
-            .getByRole("listitem"),
-    ).toHaveText(["Technical details", "Review"]);
-    await expect(
-        page.getByText("36.9°, 30.7° · Europe/Istanbul"),
-    ).toBeVisible();
+        page.getByRole("list", { name: "Steps of adding a plant" }),
+    ).toHaveCount(0);
+    await expect(page.getByText("36.9°, 30.7°")).toBeVisible();
     await expect(page.getByLabel("Latitude (°)")).toHaveCount(0);
 });
 
@@ -407,31 +387,30 @@ test("a suspended location without a plant says why its setup cannot be complete
     expect(writes).toEqual([]);
 });
 
-test("a server time-zone refusal reopens the location step with focus on the zone", async ({
+test("a location check outside the supported area focuses latitude", async ({
     page,
 }) => {
     await mockApi(page, { empty: true });
-    await page.route("**/api/tenants/1/sites/", (route) =>
-        route.request().method() === "POST"
-            ? route.fulfill({
-                  status: 400,
-                  json: errorBody(
-                      "invalid_request",
-                      "Check the highlighted values and try again.",
-                      { fields: { timezone: "Choose a time zone." } },
-                  ),
-              })
-            : route.fallback(),
+    const message =
+        "Forecasts are not yet available for plants at this location.";
+    await page.route("**/sites/location-check/", (route) =>
+        route.fulfill({
+            status: 400,
+            json: errorBody(
+                "invalid_request",
+                "Check the highlighted values and try again.",
+                {
+                    fields: { latitude: message },
+                },
+            ),
+        }),
     );
     await openWizard(page);
     await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await page.getByLabel("Panel capacity (MWp)").fill("5");
-    await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await page.getByRole("button", { name: "Send for approval" }).click();
-    const zone = page.getByLabel("Time zone");
-    await expect(zone).toBeFocused();
-    await expect(zone).toHaveAttribute("aria-invalid", "true");
-    await expect(page.getByText("Choose a time zone.")).toBeVisible();
+    const latitude = page.getByLabel(/^Latitude/);
+    await expect(latitude).toBeFocused();
+    await expect(latitude).toHaveAttribute("aria-invalid", "true");
+    await expect(page.getByText(message)).toBeVisible();
     await expect(
         page
             .getByRole("list", { name: "Steps of adding a plant" })
@@ -441,6 +420,291 @@ test("a server time-zone refusal reopens the location step with focus on the zon
     await expect(page.getByLabel("Plant name", { exact: true })).toHaveValue(
         "West plant",
     );
+});
+
+test("new plants show only the location and plant steps", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockApi(page, { empty: true });
+    await openWizard(page);
+    const wizard = page.locator(".onboarding");
+    await expect(wizard.getByRole("listitem")).toHaveText([
+        "Location",
+        "Plant",
+    ]);
+    await expect(wizard.getByRole("textbox")).toHaveCount(3);
+    await expect(
+        wizard.getByLabel("Plant name", { exact: true }),
+    ).not.toHaveAttribute("placeholder");
+    await expect(wizard.getByLabel("Time zone")).toHaveCount(0);
+    await expect
+        .soft(page.getByText("Start with your first plant"))
+        .toHaveCount(0);
+    await expect
+        .soft(page.getByText("Add its location and technical details."))
+        .toHaveCount(0);
+    expect(await accessibilityViolations(page, ".onboarding")).toEqual([]);
+    for (const width of [320, 1440]) {
+        await page.setViewportSize({ width, height: 844 });
+        for (const font of [null, fallbackFont])
+            await withFont(page, font, async () => {
+                expect(
+                    await page.evaluate(
+                        () => document.documentElement.scrollWidth,
+                    ),
+                ).toBe(width);
+            });
+    }
+    const fieldY = (label: string) =>
+        wizard
+            .getByLabel(label, { exact: true })
+            .evaluate((field) => field.getBoundingClientRect().y);
+    const [name, latitude, longitude] = await Promise.all([
+        fieldY("Plant name"),
+        fieldY("Latitude (°)"),
+        fieldY("Longitude (°)"),
+    ]);
+    expect(name).toBeLessThan(latitude);
+    expect(latitude).toBe(longitude);
+});
+
+for (const status of ["pending", "rejected", "approved"] as const) {
+    test(`a stored ${status} location asks for the plant details in one step`, async ({
+        page,
+    }) => {
+        await mockApi(page);
+        await sites(page, [{ ...location, status }]);
+        await page.goto("/app/w/1/plants/13/forecast/");
+        const wizard = page.locator(".onboarding");
+        await expect(wizard).toBeVisible();
+        await expect(
+            wizard.getByRole("heading", {
+                name: "Finish adding plant",
+                level: 1,
+            }),
+        ).toBeVisible();
+        await expect(
+            wizard.getByRole("list", { name: "Steps of adding a plant" }),
+        ).toHaveCount(0);
+        await expect(
+            wizard.getByLabel("Plant name", { exact: true }),
+        ).toHaveValue("North location");
+        await expect(
+            wizard.getByRole("button", { name: "Back", exact: true }),
+        ).toHaveCount(0);
+        await expect(
+            wizard.getByRole("button", {
+                name:
+                    status === "pending"
+                        ? "Send for approval"
+                        : "Save technical details",
+                exact: true,
+            }),
+        ).toBeVisible();
+    });
+}
+
+test("the plant step with its mounting choice fits a phone width under the fallback font", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    await page.route("**/sites/location-check/", (route) =>
+        route.fulfill({ status: 204 }),
+    );
+    await openWizard(page);
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect(
+        page.getByRole("radio", { name: "Single-axis tracking" }),
+    ).toBeVisible();
+    for (const width of [320, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        for (const font of [null, fallbackFont])
+            await withFont(page, font, async () => {
+                expect(
+                    await page.evaluate(
+                        () => document.documentElement.scrollWidth,
+                    ),
+                ).toBe(width);
+            });
+    }
+});
+
+test("Continue checks an available point once before any save", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    const checked: unknown[] = [];
+    await page.route("**/sites/location-check/", (route) => {
+        checked.push(route.request().postDataJSON());
+        return route.fulfill({ status: 204 });
+    });
+    await openWizard(page);
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect(page.getByLabel("Panel capacity (MWp)")).toBeVisible();
+    expect(checked).toEqual([{ latitude: 37, longitude: 31 }]);
+});
+
+test("a duplicate location check offers the existing plant until a coordinate changes", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    await page.route("**/sites/location-check/", (route) =>
+        route.fulfill({
+            status: 400,
+            json: {
+                ...errorBody(
+                    "location_already_exists",
+                    "A plant already exists here.",
+                ),
+                region_id: 11,
+            },
+        }),
+    );
+    await openWizard(page);
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    const existing = page.getByRole("button", { name: "Open existing plant" });
+    await expect(existing).toBeFocused();
+    await page.getByLabel(/^Latitude/).fill("38");
+    await expect(existing).toHaveCount(0);
+});
+
+test("network and throttle refusals during the location check can be tried again", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    let checks = 0;
+    await page.route("**/sites/location-check/", (route) => {
+        checks++;
+        if (checks === 1) return route.abort("failed");
+        if (checks === 2)
+            return route.fulfill({
+                status: 429,
+                json: errorBody("throttled", "Wait."),
+            });
+        return route.fulfill({ status: 204 });
+    });
+    await openWizard(page);
+    const next = page.getByRole("button", { name: "Continue", exact: true });
+    const failure = page.getByText("The location could not be checked.");
+    await next.click();
+    await expect(failure).toBeVisible();
+    await next.click();
+    await expect(failure).toBeVisible();
+    await next.click();
+    await expect(page.getByLabel("Panel capacity (MWp)")).toBeVisible();
+    expect(checks).toBe(3);
+});
+
+test("Continue waits for the recycle bin and checks only after declining restore", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    const trash = Promise.withResolvers<void>();
+    let checks = 0;
+    await page.route("**/trash/regions/", async (route) => {
+        await trash.promise;
+        await route.fulfill({
+            json: paged([binned(15, "Old plant", "2026-11-10T12:00:00Z")]),
+        });
+    });
+    await page.route("**/sites/location-check/", (route) => {
+        checks++;
+        return route.fulfill({ status: 204 });
+    });
+    await openWizard(page);
+    try {
+        await page
+            .getByRole("button", { name: "Continue", exact: true })
+            .click();
+        await expect(
+            page.getByRole("button", { name: "Checking location…" }),
+        ).toBeDisabled();
+    } finally {
+        trash.resolve();
+    }
+    const offer = page.getByRole("button", { name: "Add a new plant here" });
+    await expect(offer).toBeVisible();
+    expect(checks).toBe(0);
+    await offer.click();
+    await expect(page.getByLabel("Panel capacity (MWp)")).toBeVisible();
+    expect(checks).toBe(1);
+});
+
+for (const result of ["binned", "unavailable"] as const) {
+    test(`Continue uses a fresh recycle-bin result when the list was cached (${result})`, async ({
+        page,
+    }) => {
+        await mockApi(page, { empty: true });
+        let cached = false;
+        let checks = 0;
+        await page.route("**/trash/regions/", (route) => {
+            if (!cached) return route.fulfill({ json: paged([]) });
+            return result === "binned"
+                ? route.fulfill({
+                      json: paged([
+                          binned(15, "Old plant", "2026-11-10T12:00:00Z"),
+                      ]),
+                  })
+                : route.fulfill({
+                      status: 503,
+                      json: errorBody(
+                          "busy",
+                          "The recycle bin is unavailable.",
+                      ),
+                  });
+        });
+        await page.route("**/sites/location-check/", (route) => {
+            checks++;
+            return route.fulfill({ status: 204 });
+        });
+        await openWizard(page);
+        const next = page.getByRole("button", {
+            name: "Continue",
+            exact: true,
+        });
+        await next.click();
+        await page.getByRole("button", { name: "Back", exact: true }).click();
+        cached = true;
+        checks = 0;
+        await next.click();
+        if (result === "binned")
+            await expect(
+                page.getByRole("button", { name: "Restore Old plant" }),
+            ).toBeVisible();
+        else
+            await expect(
+                page.getByText("The location could not be checked.", {
+                    exact: true,
+                }),
+            ).toBeVisible();
+        expect(checks).toBe(0);
+    });
+}
+
+test("an answer for coordinates that changed cannot advance the wizard", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    const check = Promise.withResolvers<void>();
+    await page.route("**/sites/location-check/", async (route) => {
+        await check.promise;
+        await route.fulfill({ status: 204 });
+    });
+    await openWizard(page);
+    const latitude = page.getByLabel(/^Latitude/);
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    try {
+        await expect(
+            page.getByRole("button", { name: "Checking location…" }),
+        ).toBeDisabled();
+        await latitude.fill("38");
+    } finally {
+        check.resolve();
+    }
+    await expect(
+        page.getByRole("button", { name: "Continue", exact: true }),
+    ).toBeEnabled();
+    await expect(latitude).toHaveValue("38");
+    await expect(page.getByLabel("Panel capacity (MWp)")).toBeHidden();
 });
 
 test("an open wizard keeps its input while a site refresh fails", async ({
@@ -478,9 +742,7 @@ test("Cancel waits while the plant is submitted", async ({ page }) => {
         return route.fallback();
     });
     await openWizard(page);
-    await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await page.getByLabel("Panel capacity (MWp)").fill("5");
-    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await fillNewDeclaration(page);
     await page.getByRole("button", { name: "Send for approval" }).click();
     await expect(
         page.getByRole("button", { name: "Cancel", exact: true }),
@@ -517,22 +779,6 @@ test("pasting a coordinate pair into latitude fills both fields", async ({
     expect(pasted).toBe(true);
     await expect(latitude).toHaveValue("41.0082");
     await expect(page.getByLabel("Longitude (°)")).toHaveValue("28.9784");
-});
-
-test("the zone list is prefilled from the device and offers the available zones", async ({
-    page,
-}) => {
-    await mockApi(page, { empty: true });
-    await page.goto("/app/");
-    await page.getByRole("button", { name: "Add plant", exact: true }).click();
-    const zone = page.getByLabel("Time zone");
-    await expect(zone).toHaveValue(
-        await page.evaluate(
-            () => Intl.DateTimeFormat().resolvedOptions().timeZone,
-        ),
-    );
-    await zone.selectOption("Asia/Tokyo");
-    await expect(zone).toHaveValue("Asia/Tokyo");
 });
 
 test("a plant in the recycle bin at the entered location is offered for restore first", async ({
@@ -574,7 +820,7 @@ test("a plant in the recycle bin at the entered location is offered for restore 
     await expect(
         offer.getByRole("button", { name: "Restore Old plant" }),
     ).toBeFocused();
-    await offer.getByRole("button", { name: "Add plant" }).click();
+    await offer.getByRole("button", { name: "Add a new plant here" }).click();
     await expect(page.getByLabel("Panel capacity (MWp)")).toBeVisible();
     await page.getByRole("button", { name: "Back", exact: true }).click();
     await page.getByRole("button", { name: "Continue", exact: true }).click();
@@ -584,13 +830,19 @@ test("a plant in the recycle bin at the entered location is offered for restore 
         .click();
     await expect(page).toHaveURL("/app/w/1/plants/15/forecast/");
     expect(restored).toBe(true);
-    expect(posts).toEqual(["/api/tenants/1/regions/15/restore/"]);
+    expect(posts).toEqual([
+        "/api/tenants/1/sites/location-check/",
+        "/api/tenants/1/regions/15/restore/",
+    ]);
 });
 
 test("a refused duplicate location offers to open the plant that holds it", async ({
     page,
 }) => {
     await mockApi(page, { empty: true });
+    await page.route("**/sites/location-check/", (route) =>
+        route.fulfill({ status: 204 }),
+    );
     await page.route("**/api/tenants/1/sites/", (route) =>
         route.request().method() === "POST"
             ? route.fulfill({
@@ -607,10 +859,17 @@ test("a refused duplicate location offers to open the plant that holds it", asyn
     );
     await openWizard(page);
     await page.getByRole("button", { name: "Continue", exact: true }).click();
+    const mounting = page.getByRole("radio", { name: "Single-axis tracking" });
+    await expect(mounting).toBeVisible();
+    await mounting.check();
     await page.getByLabel("Panel capacity (MWp)").fill("5");
-    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await page.getByLabel("Grid export limit (MW)", { exact: true }).fill("4");
+    await page.getByLabel("Production start date").fill("2025-10-01");
     await page.getByRole("button", { name: "Send for approval" }).click();
-    await page.getByRole("button", { name: "Open existing plant" }).click();
+    const existing = page.getByRole("button", { name: "Open existing plant" });
+    await expect(existing).toBeFocused();
+    await expect(page.getByLabel("Latitude (°)")).toBeVisible();
+    await existing.click();
     await expect(page).toHaveURL("/app/w/1/plants/11/forecast/");
 });
 
@@ -635,7 +894,8 @@ test("a suspended plant shows its technical details read-only with the reason", 
     await expect(
         page.getByRole("button", { name: "Save technical details" }),
     ).toHaveCount(0);
-    await expect(page.getByLabel("Panel capacity (MWp)")).toBeDisabled();
+    await expect(page.getByLabel("Plant name")).toHaveCount(0);
+    await expect(page.getByText("Panel capacity 5 MWp")).toBeVisible();
 });
 
 test("the plant CSV is offered with the technical details", async ({
@@ -657,7 +917,7 @@ test("the plant CSV is offered with the technical details", async ({
         .split("\r\n");
     expect(header).toContain('"Panel capacity (MWp)"');
     expect(row).toContain('"East array"');
-    expect(row).toContain(",5,4,,");
+    expect(row).toContain(",5,4,4,");
     await page.getByRole("button", { name: "Location", exact: true }).click();
     await expect(page.getByText("Current location:")).toBeVisible();
     await expect(
@@ -694,22 +954,16 @@ for (const role of ["admin", "viewer"] as const)
         ).toHaveCount(0);
     });
 
-test("a location request offers the available zones with the current one chosen", async ({
-    page,
-}) => {
-    await mockApi(page);
-    await page.goto("/app/w/1/plants/11/settings/?view=location");
-    await page.getByText("Change location").click();
-    const zone = page.getByLabel("Time zone");
-    await expect(zone).toHaveValue("Europe/Istanbul");
-    await zone.selectOption("Asia/Tokyo");
-    await expect(zone).toHaveValue("Asia/Tokyo");
-});
+async function fillDeclaration(root: Page | Locator) {
+    await root.getByRole("radio", { name: "Single-axis tracking" }).check();
+    await root.getByLabel("Panel capacity (MWp)").fill("5");
+    await root.getByLabel("Grid export limit (MW)", { exact: true }).fill("4");
+    await root.getByLabel("Production start date").fill("2025-10-01");
+}
 
-async function toReview(page: Page) {
+async function fillNewDeclaration(page: Page) {
     await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await page.getByLabel("Panel capacity (MWp)").fill("5");
-    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await fillDeclaration(page);
 }
 
 function refuse(page: Page, fields: Record<string, string>) {
@@ -766,21 +1020,21 @@ test("a refusal of fields on two steps opens the earlier step on its refused fie
     await mockApi(page, { empty: true });
     await refuse(page, {
         dc_capacity_mw: "Enter a positive capacity.",
-        timezone: "Choose a time zone.",
+        latitude: "Check the latitude.",
     });
     await openWizard(page);
-    await toReview(page);
+    await fillNewDeclaration(page);
     await page.getByRole("button", { name: "Send for approval" }).click();
-    await expect(page.getByLabel("Time zone")).toBeFocused();
+    await expect(page.getByLabel("Latitude (°)")).toBeFocused();
 });
 
-test("a refused field no step holds stays on the review with its message", async ({
+test("a refused field no step holds stays on the plant step with its message", async ({
     page,
 }) => {
     await mockApi(page, { empty: true });
     await refuse(page, { "plant.serial": "The serial number is unknown." });
     await openWizard(page);
-    await toReview(page);
+    await fillNewDeclaration(page);
     await page.getByRole("button", { name: "Send for approval" }).click();
     await expect(
         page
@@ -809,7 +1063,7 @@ test("a second submit before the first answer sends one request", async ({
         return route.fallback();
     });
     await openWizard(page);
-    await toReview(page);
+    await fillNewDeclaration(page);
     const form = page
         .locator("form")
         .filter({ has: page.getByLabel("Panel capacity (MWp)") });
@@ -849,7 +1103,7 @@ test("a restore through the wizard holds the form and goes nowhere once the wiza
         page.getByRole("button", { name: "Cancel", exact: true }),
     ).toBeDisabled();
     await expect(
-        page.getByRole("button", { name: "Continue", exact: true }),
+        page.getByRole("button", { name: "Restoring…" }),
     ).toBeDisabled();
     await expect(page.getByLabel("Latitude (°)")).toBeDisabled();
     await page.getByRole("button", { name: "Recycle bin" }).click();
@@ -903,46 +1157,6 @@ test("a blocked location without a plant is opened, not offered for setup", asyn
     );
     await expect(card).toContainText("Open plant");
     await expect(card).not.toContainText("Finish adding plant");
-});
-
-test("the zone list offers UTC and no empty choice", async ({ page }) => {
-    await mockApi(page, { empty: true });
-    await page.goto("/app/");
-    await page.getByRole("button", { name: "Add plant", exact: true }).click();
-    const zone = page.getByLabel("Time zone");
-    await zone.selectOption("UTC");
-    await expect(zone).toHaveValue("UTC");
-    await expect(zone.locator('option[value=""]')).toHaveCount(0);
-});
-
-test("a browser without a zone list asks for the zone as text", async ({
-    page,
-}) => {
-    await page.addInitScript(() => {
-        Reflect.deleteProperty(Intl, "supportedValuesOf");
-    });
-    await mockApi(page, { empty: true });
-    await page.goto("/app/");
-    await page.getByRole("button", { name: "Add plant", exact: true }).click();
-    await expect(page.getByRole("textbox", { name: "Time zone" })).toHaveValue(
-        await page.evaluate(
-            () => Intl.DateTimeFormat().resolvedOptions().timeZone,
-        ),
-    );
-});
-
-test("a location request without a browser zone list asks for the zone as text", async ({
-    page,
-}) => {
-    await page.addInitScript(() => {
-        Reflect.deleteProperty(Intl, "supportedValuesOf");
-    });
-    await mockApi(page);
-    await page.goto("/app/w/1/plants/11/settings/?view=location");
-    await page.getByText("Change location").click();
-    await expect(page.getByRole("textbox", { name: "Time zone" })).toHaveValue(
-        "Europe/Istanbul",
-    );
 });
 
 const blockedSettings = {
@@ -1068,7 +1282,9 @@ const labels = {
         continue: "Continue",
         capacity: "Panel capacity (MWp)",
         submit: "Send for approval",
-        review: "41.0082°, 17.5°",
+        mounting: "Single-axis tracking",
+        limit: "Grid export limit (MW)",
+        start: "Production start date",
         requestChange: "Change location",
         submitRequest: "Send location change to Pyracast",
     },
@@ -1080,7 +1296,9 @@ const labels = {
         continue: "Devam et",
         capacity: "Panel kurulu gücü (MWp)",
         submit: "Onaya gönder",
-        review: "41,0082°, 17,5°",
+        mounting: "Tek eksenli takip",
+        limit: "Şebekeye veriş sınırı (MW)",
+        start: "Üretime başlama tarihi",
         requestChange: "Konumu değiştir",
         submitRequest: "Konum değişikliğini Pyracast'e gönder",
     },
@@ -1131,16 +1349,14 @@ for (const language of ["en", "tr"] as const)
                             exact: true,
                         })
                         .click();
+                    await page
+                        .getByRole("radio", { name: text.mounting })
+                        .check();
                     await page.getByLabel(text.capacity).fill("5");
                     await page
-                        .getByRole("button", {
-                            name: text.continue,
-                            exact: true,
-                        })
-                        .click();
-                    await expect(
-                        page.getByText(text.review, { exact: true }),
-                    ).toBeVisible();
+                        .getByLabel(text.limit, { exact: true })
+                        .fill("4");
+                    await page.getByLabel(text.start).fill("2025-10-01");
                     await page
                         .getByRole("button", { name: text.submit })
                         .click();
@@ -1326,7 +1542,7 @@ test("a submit refused without a field to go to moves focus to its message", asy
             : route.fallback(),
     );
     await openWizard(page);
-    await toReview(page);
+    await fillNewDeclaration(page);
     await page.getByRole("button", { name: "Send for approval" }).click();
     await expect(
         page
@@ -1356,7 +1572,7 @@ test("a refused field whose message repeats the general message shows it once", 
             : route.fallback(),
     );
     await openWizard(page);
-    await toReview(page);
+    await fillNewDeclaration(page);
     await page.getByRole("button", { name: "Send for approval" }).click();
     const alert = page
         .getByRole("alert")
