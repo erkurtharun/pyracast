@@ -11,6 +11,7 @@ from django.views.decorators.http import require_http_methods, require_POST
 
 from pyracast.accounts.language import save_user_language, set_language_cookie
 from pyracast.accounts.processes import confirmation
+from pyracast.accounts.security import CONFIRMATION, has_passkey_evidence, holds_passkey
 from pyracast.languages import explicit_language
 from pyracast.platform_admin.forms import ConfirmationForm
 from pyracast.platform_admin.navigation import console_destination
@@ -44,6 +45,13 @@ def language(request: HttpRequest) -> HttpResponse:
 def confirm(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
     data = request.POST if request.method == "POST" else request.GET
     destination = console_destination(request, data.get("next"))
+    if holds_passkey(request.user):
+        if request.method == "POST":
+            if data.get("passkey") == "1" and has_passkey_evidence(request, within=CONFIRMATION):
+                messages.success(request, _("Confirmed with your passkey."))
+                return redirect(destination)
+            return site.confirmation(request, None, destination, status=400)
+        return site.confirmation(request, None, destination, status=200)
     form = ConfirmationForm(request.POST if request.method == "POST" else None, user=request.user)
     if request.method == "POST":
         with confirmation(request):

@@ -3,13 +3,13 @@ from collections.abc import Callable
 from allauth.account.auth_backends import AuthenticationBackend as AllauthAuthenticationBackend
 from allauth.account.models import EmailAddress
 from allauth.core import context
-from allauth.mfa.models import Authenticator
 from django.contrib.auth.models import User
 from django.db.models import Exists, OuterRef
 
 from pyracast.accounts.audit import SecurityEvent, record_security_event
 from pyracast.accounts.authorization import requires_admin_mfa
 from pyracast.accounts.processes import identifying, lock_account
+from pyracast.accounts.security import holds_operator_factor
 
 
 def holders(email: str) -> tuple[list[User], list[User]]:
@@ -64,10 +64,7 @@ def recovery_identity(email: str) -> User | None:
 def password_sign_in_refusal(user: User) -> str | None:
     if not user.is_active:
         return "inactive"
-    if (
-        requires_admin_mfa(user)
-        and not Authenticator.objects.filter(user=user, type=Authenticator.Type.TOTP).exists()
-    ):
+    if requires_admin_mfa(user) and not holds_operator_factor(user):
         return "mfa_not_provisioned"
     return None
 

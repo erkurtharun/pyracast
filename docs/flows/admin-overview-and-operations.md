@@ -1,6 +1,12 @@
 # Console overview, plant list and operations health
 
-A platform administrator (active superuser with live TOTP or recovery-code proof) opens the server-rendered console at `/admin/` to see plant counts by review status, connections needing attention, plants with a schedule step waiting for them, the location-change queue, recent audit activity, and service health. The console also provides a searchable plant list and an Operations view with dispatch, queue and provider-request status and the latest collection, email, EPİAŞ and calibration jobs. The pages write no domain record and make no provider or mail call. Operations reads the message broker's queue state, and shared middleware touches session rows.
+A platform administrator with [live MFA proof](admin-console-access.md) opens the console at
+`/admin/` to see plant counts by review status, connections needing attention, plants with a
+schedule step waiting for them, the location-change queue, recent audit activity and service
+health. The console also provides a searchable plant list and an Operations view with dispatch,
+queue and provider-request status and the latest collection, email, EPİAŞ and calibration jobs.
+The pages write no domain record and make no provider or mail call. Operations reads the message
+broker's queue state, and shared middleware touches session rows.
 
 ## Entry points
 

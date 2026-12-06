@@ -61,7 +61,7 @@ sequenceDiagram
 
 - No authentication. CSRF is enforced on both POSTs by `CsrfViewMiddleware` (token from `/api/session/`). The code exists only in the requesting session, so another browser gets 409.
 - Eligibility is decided at request time in `RequestPasswordResetInput.clean_email` via `pyracast.accounts.authentication.recovery_identity`: either exactly one account owns the verified address and it is active, or none does and the lowest-id active account whose only address is this primary is chosen.
-- `ACCOUNT_RATE_LIMITS` `reset_password` (`spent` before the account is locked, consumed after input validation) and `reset_password_from_key` (before anything else), consumed inside the allauth views. `SessionRequestSerialization` holds a per-session advisory lock whenever a session cookie exists, so parallel attempts cannot lose counts. No MFA at reset; TOTP is still required at the next login, and staff without TOTP cannot sign in (`AuthenticationBackend`).
+- `ACCOUNT_RATE_LIMITS` `reset_password` (`spent` before the account is locked, consumed after input validation) and `reset_password_from_key` (before anything else), consumed inside the allauth views. `SessionRequestSerialization` holds a per-session advisory lock whenever a session cookie exists, so parallel attempts cannot lose counts. Password reset leaves the MFA requirements for the next [sign-in](sign-in-and-sign-out.md) in place.
 
 ## Failure paths
 

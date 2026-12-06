@@ -37,9 +37,10 @@ def test_session_and_password_cannot_read_or_replace_recovery_codes(
         submit(client, AUTH + "auth/reauthenticate", {"password": TEST_PASSWORD}).status_code == 403
     )
     response = client.get(RECOVERY) if method == "get" else submit(client, RECOVERY, {})
-    assert response.status_code == 401
-    assert response.json()["errors"][0]["code"] == "mfa_reauthentication_required"
-    assert response.json()["meta"]["is_authenticated"]
+    assert response.status_code == (403 if privileged else 401)
+    if not privileged:
+        assert response.json()["errors"][0]["code"] == "mfa_reauthentication_required"
+        assert response.json()["meta"]["is_authenticated"]
     assert "no-store" in response.headers["Cache-Control"]
     recovery.refresh_from_db()
     assert recovery.data == original
@@ -63,7 +64,15 @@ def test_fresh_mfa_reauthentication_allows_recovery_code_rotation(
         format_hotp_value(hotp_value(secret, int(now) // 30)) if factor == "totp" else original[0]
     )
     assert submit(client, AUTH + "auth/2fa/reauthenticate", {"code": code}).status_code == 200
+    recovery.instance.refresh_from_db()
+    before_rotation = recovery.instance.data.copy()
     response = submit(client, RECOVERY, {})
+    if privileged:
+        assert response.status_code == 403
+        assert client.get(RECOVERY).status_code == 403
+        recovery.instance.refresh_from_db()
+        assert recovery.instance.data == before_rotation
+        return
     assert response.status_code == 200
     assert response.json()["data"]["unused_codes"] != original
     viewed = client.get(RECOVERY)

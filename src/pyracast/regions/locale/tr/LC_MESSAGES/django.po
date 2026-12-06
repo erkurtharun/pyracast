@@ -3944,3 +3944,96 @@ msgid "%(counter)s visit"
 msgid_plural "%(counter)s visits"
 msgstr[0] "%(counter)s ziyaret"
 msgstr[1] "%(counter)s ziyaret"
+
+msgid "Passkeys"
+msgstr "Geçiş anahtarları"
+
+msgid "Protect the console with a passkey."
+msgstr "Konsolu bir geçiş anahtarıyla koruyun."
+
+msgid "Add a passkey"
+msgstr "Geçiş anahtarı ekle"
+
+msgid "No passkeys yet."
+msgstr "Henüz geçiş anahtarı yok."
+
+msgid "Add a second passkey on another device in case you lose this one."
+msgstr "Bunu kaybetme ihtimaline karşı başka bir cihaza ikinci bir geçiş anahtarı ekleyin."
+
+msgid "Added %(date)s"
+msgstr "Eklendi: %(date)s"
+
+msgid "Last used %(date)s"
+msgstr "Son kullanım: %(date)s"
+
+msgid "Not used yet"
+msgstr "Henüz kullanılmadı"
+
+msgid "Remove"
+msgstr "Kaldır"
+
+msgid "Name (optional)"
+msgstr "Ad (isteğe bağlı)"
+
+msgid "Passkey %(number)s"
+msgstr "Geçiş anahtarı %(number)s"
+
+msgid "After this, your authenticator app and recovery codes no longer work."
+msgstr "Bundan sonra doğrulama uygulamanız ve kurtarma kodlarınız çalışmaz."
+
+msgid "Create passkey"
+msgstr "Geçiş anahtarı oluştur"
+
+msgid "Use the new passkey once to finish."
+msgstr "Bitirmek için yeni geçiş anahtarını bir kez kullanın."
+
+msgid "Use passkey"
+msgstr "Geçiş anahtarını kullan"
+
+msgid "Passkey added."
+msgstr "Geçiş anahtarı eklendi."
+
+msgid "Remove “%(name)s”?"
+msgstr "“%(name)s” kaldırılsın mı?"
+
+msgid "Remove passkey"
+msgstr "Geçiş anahtarını kaldır"
+
+msgid "Passkey removed."
+msgstr "Geçiş anahtarı kaldırıldı."
+
+msgid "Add another passkey first."
+msgstr "Önce başka bir geçiş anahtarı ekleyin."
+
+msgid "Confirm with a passkey you're keeping."
+msgstr "Sizde kalacak bir geçiş anahtarıyla onaylayın."
+
+msgid "Confirm with your passkey"
+msgstr "Geçiş anahtarınızla onaylayın"
+
+msgid "Changes in the console need a recent confirmation with your passkey."
+msgstr "Konsoldaki değişiklikler, geçiş anahtarınızla yakın zamanda verilmiş bir onay gerektirir."
+
+msgid "Nothing was saved. Confirm with your passkey, then submit the change again."
+msgstr "Hiçbir şey kaydedilmedi. Geçiş anahtarınızla onaylayın, ardından değişikliği yeniden gönderin."
+
+msgid "Changes need a recent confirmation with your passkey."
+msgstr "Değişiklikler, geçiş anahtarınızla yakın zamanda verilmiş bir onay gerektirir."
+
+msgid "Confirmed with your passkey."
+msgstr "Geçiş anahtarınızla onaylandı."
+
+msgid "No passkey was used. Try again."
+msgstr "Geçiş anahtarı kullanılmadı. Tekrar deneyin."
+
+msgid "The passkey could not be confirmed. Try again."
+msgstr "Geçiş anahtarı doğrulanamadı. Tekrar deneyin."
+
+msgid "This device already has a passkey for this account. Add it on another device."
+msgstr "Bu cihazda bu hesabın geçiş anahtarı zaten var. Başka bir cihazda ekleyin."
+
+msgid "This browser cannot use passkeys. Use another supported browser."
+msgstr "Bu tarayıcı geçiş anahtarlarını desteklemiyor. Destekleyen başka bir tarayıcı kullanın."
+
+msgid "Confirm with your passkey, then start the visit again."
+msgstr "Geçiş anahtarınızla onaylayın, ardından ziyareti yeniden başlatın."

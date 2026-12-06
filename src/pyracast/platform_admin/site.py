@@ -7,7 +7,7 @@ from django.contrib.auth import REDIRECT_FIELD_NAME
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import redirect
 from django.template.response import TemplateResponse
-from django.urls import URLPattern, URLResolver, path
+from django.urls import URLPattern, URLResolver, path, reverse
 from django.utils.decorators import method_decorator
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
@@ -17,11 +17,12 @@ from django.views.generic import RedirectView
 
 from pyracast.accounts.audit import SecurityEvent, record_refusal
 from pyracast.accounts.authorization import has_platform_admin_session
-from pyracast.accounts.security import CONFIRMATION, CONSOLE_PROOF, has_mfa_evidence
+from pyracast.accounts.security import CONFIRMATION, CONSOLE_PROOF, has_mfa_evidence, holds_passkey
 from pyracast.errors import ErrorCode
 from pyracast.platform_admin import (
     access,
     pages,
+    passkeys,
     plant_review,
     provider_accounts,
     tenant_views,
@@ -113,6 +114,8 @@ class PlatformAdminSite(admin.AdminSite):
         return {
             **super().each_context(request),
             "confirmation_needed": not has_mfa_evidence(request, within=CONFIRMATION),
+            "passkey": holds_passkey(request.user),
+            "passkey_confirm_url": reverse("passkey_reauthenticate"),
         }
 
     def get_urls(self) -> list[URLPattern | URLResolver]:
@@ -121,6 +124,7 @@ class PlatformAdminSite(admin.AdminSite):
             ("operations/", partial(pages.operations, site=self), "workspace_operations"),
             ("settings/", partial(pages.settings, site=self), "workspace_settings"),
             ("language/", access.language, "workspace_language"),
+            ("passkeys/", partial(passkeys.index, site=self), "workspace_passkeys"),
             (PLANT, partial(plant_review.plant, site=self), "workspace_plant"),
             (f"{PLANT}decision/", plant_review.decision, "workspace_decision"),
             (f"{PLANT}details/", partial(plant_details_page, site=self), "workspace_plant_details"),
@@ -225,6 +229,21 @@ class PlatformAdminSite(admin.AdminSite):
                 ),
                 name="workspace_support_open",
             ),
+            path(
+                "passkeys/new/",
+                self.admin_view(partial(passkeys.new, site=self), needs_confirmation=False),
+                name="workspace_passkey_new",
+            ),
+            path(
+                "passkeys/new/verify/",
+                self.admin_view(partial(passkeys.verify, site=self), needs_confirmation=False),
+                name="workspace_passkey_verify",
+            ),
+            path(
+                "passkeys/<int:authenticator_id>/removal/",
+                self.admin_view(partial(passkeys.removal, site=self), needs_confirmation=False),
+                name="workspace_passkey_removal",
+            ),
             *[path(route, self.admin_view(view), name=name) for route, view, name in console],
             *[
                 url
@@ -271,7 +290,7 @@ class PlatformAdminSite(admin.AdminSite):
     def confirmation(
         self,
         request: HttpRequest,
-        form: ConfirmationForm,
+        form: ConfirmationForm | None,
         destination: str,
         *,
         status: int,
@@ -281,9 +300,11 @@ class PlatformAdminSite(admin.AdminSite):
         return self.workspace_response(
             request,
             "confirm",
-            _("Confirm with your authenticator"),
+            _("Confirm with your passkey")
+            if holds_passkey(request.user)
+            else _("Confirm with your authenticator"),
             {
-                "form": form,
+                "form": form if form is not None else ConfirmationForm(user=request.user),
                 "next": destination,
                 "cancel": destination if opens else APPLICATION,
                 "refused": refused,

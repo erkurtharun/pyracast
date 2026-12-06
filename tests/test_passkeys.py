@@ -1,95 +1,20 @@
-import secrets
 from typing import Any
 
 import pytest
 from allauth.mfa.models import Authenticator
 from allauth.mfa.webauthn.internal.auth import STATE_SESSION_KEY
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import ec
-from django.contrib.auth.models import User
 from django.core.exceptions import PermissionDenied
 from django.test import Client, override_settings
-from fido2.cose import CoseKey
-from fido2.utils import sha256, websafe_decode
-from fido2.webauthn import (
-    Aaguid,
-    AttestationObject,
-    AttestedCredentialData,
-    AuthenticationResponse,
-    AuthenticatorAssertionResponse,
-    AuthenticatorAttestationResponse,
-    AuthenticatorData,
-    CollectedClientData,
-    RegistrationResponse,
-)
+from fido2.webauthn import CollectedClientData
 
 from pyracast.accounts.mfa import MFAAdapter
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.accounts.passkey_views import AUTOFILL_STATE
-from tests.support.account_sessions import account, browser, session_user, signed_in, with_totp
+from tests.support.account_sessions import account, browser, session_user, signed_in
 from tests.support.auth_lifecycle import AUTH, PASSWORD, submit
+from tests.support.passkeys import CONFIRM, LOGIN, MANAGE, SECOND, PasskeyDevice
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
-
-MANAGE = "account/authenticators/webauthn"
-LOGIN = "auth/webauthn/login"
-SECOND = "auth/webauthn/authenticate"
-CONFIRM = "auth/webauthn/reauthenticate"
-ORIGIN = "https://testserver"
-
-
-class PasskeyDevice:
-    def __init__(self) -> None:
-        self.key = ec.generate_private_key(ec.SECP256R1())
-        self.identifier = secrets.token_bytes(32)
-        self.user_handle = b""
-
-    def enroll(self, client: Client) -> Any:
-        options = client.get(AUTH + MANAGE).json()["data"]["creation_options"]["publicKey"]
-        assert options["authenticatorSelection"]["residentKey"] == "required"
-        assert options["authenticatorSelection"]["userVerification"] == "required"
-        self.user_handle = websafe_decode(options["user"]["id"])
-        public_key = CoseKey.for_name("ES256").from_cryptography_key(self.key.public_key())
-        attested = AttestedCredentialData.create(Aaguid.NONE, self.identifier, public_key)
-        data = AuthenticatorData.create(
-            sha256(options["rp"]["id"].encode()),
-            AuthenticatorData.FLAG.UP | AuthenticatorData.FLAG.UV | AuthenticatorData.FLAG.AT,
-            0,
-            attested,
-        )
-        credential = RegistrationResponse(
-            raw_id=self.identifier,
-            response=AuthenticatorAttestationResponse(
-                client_data=CollectedClientData.create(
-                    "webauthn.create", options["challenge"], ORIGIN
-                ),
-                attestation_object=AttestationObject.create("none", data, {}),
-            ),
-        )
-        return submit(client, MANAGE, {"name": "My phone", "credential": dict(credential)})
-
-    def verify(self, client: Client, path: str) -> Any:
-        options = client.get(AUTH + path).json()["data"]["request_options"]["publicKey"]
-        return submit(client, path, {"credential": self.assertion(options)})
-
-    def assertion(self, options: dict[str, Any]) -> dict[str, Any]:
-        assert options["userVerification"] == "required"
-        client_data = CollectedClientData.create("webauthn.get", options["challenge"], ORIGIN)
-        data = AuthenticatorData.create(
-            sha256(options["rpId"].encode()),
-            AuthenticatorData.FLAG.UP | AuthenticatorData.FLAG.UV,
-            0,
-        )
-        credential = AuthenticationResponse(
-            raw_id=self.identifier,
-            response=AuthenticatorAssertionResponse(
-                client_data=client_data,
-                authenticator_data=data,
-                user_handle=self.user_handle,
-                signature=self.key.sign(data + client_data.hash, ec.ECDSA(hashes.SHA256())),
-            ),
-        )
-        return dict(credential)
 
 
 def remove(client: Client, key_id: int) -> Any:
@@ -160,25 +85,23 @@ def test_passkeys_require_fresh_proof_and_verified_customer_and_never_open_conso
     )
     recovery_code = enrolled.json()["meta"]["recovery_codes"][0]
     assert submit(recovered, "auth/2fa/authenticate", {"code": recovery_code}).status_code == 200
-    User.objects.filter(pk=user.pk).update(is_staff=True, is_superuser=True)
-    assert not recovered.get("/api/session/").json()["user"]["can_admin"]
-    assert device.verify(browser(), LOGIN).status_code == 400
-    assert not client.get("/api/session/").json()["user"]["can_admin"]
-    assert client.get(AUTH + CONFIRM).status_code == 403
-    with_totp(user)
+    assert session_user(recovered) == user.pk
     assert not passkey_session.get("/api/session/").json()["user"]["can_admin"]
-    admin = browser()
-    assert (
-        submit(admin, "auth/login", {"email": user.email, "password": PASSWORD}).status_code == 401
-    )
-    assert admin.get(AUTH + SECOND).status_code == 403
-    client.force_login(User.objects.get(pk=user.pk))
-    assert client.get(AUTH + MANAGE).status_code == 403
+    assert not recovered.get("/api/session/").json()["user"]["can_admin"]
 
     unverified = account("unverified", verified=False)
     client.force_login(unverified)
     assert client.get(AUTH + MANAGE).status_code == 403
     assert not Authenticator.objects.filter(user=unverified).exists()
+
+
+def test_customer_registration_without_an_open_challenge_leaves_authenticators_unchanged() -> None:
+    user = account("customer")
+    client = signed_in(user, reauthenticated=True)
+    refused = submit(client, MANAGE, {})
+    assert refused.status_code == 409
+    assert not Authenticator.objects.filter(user=user).exists()
+    assert PasskeyDevice().enroll(client).status_code == 200
 
 
 def test_autofill_and_explicit_login_challenges_are_independent_and_single_use() -> None:

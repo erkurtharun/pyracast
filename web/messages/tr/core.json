@@ -76,7 +76,7 @@
     "Passkeys": {
         "title": "Geçiş anahtarları",
         "loading": "Geçiş anahtarları yükleniyor…",
-        "staffPolicy": "Geçiş anahtarları müşteri hesapları içindir. Bu platform personeli hesabında operatörünüzün kurduğu doğrulama uygulamasını kullanın.",
+        "manage": "Geçiş anahtarlarını yönet",
         "signIn": "Geçiş anahtarıyla giriş yap",
         "verify": "Geçiş anahtarıyla doğrula",
         "verifyOptions": "Geçiş anahtarıyla veya doğrulama koduyla onaylayın",
@@ -122,9 +122,6 @@
         "retry": "Tekrar dene",
         "statusEnabled": "Etkin",
         "statusDisabled": "Doğrulama uygulaması kurulmadı",
-        "statusRequired": "Zorunlu",
-        "policyRequiredNote": "Bu hesap için iki adımlı doğrulama zorunludur.",
-        "policySetupUnavailable": "Bu hesap için iki adımlı doğrulama zorunludur. Pyracast'e yazın: {contact}",
         "setupTitle": "Doğrulama uygulaması kur",
         "setupStepScan": "QR kodunu doğrulama uygulamanızla okutun.",
         "qrCodeLabel": "İki adımlı doğrulama QR kodu",

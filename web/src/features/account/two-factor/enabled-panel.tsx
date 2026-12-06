@@ -6,13 +6,11 @@ import type { Facts } from "./model";
 
 export function EnabledPanel({
     facts,
-    mfaRequired,
     busy,
     onReplace,
     onRemove,
 }: {
     facts: Facts;
-    mfaRequired: boolean;
     busy: boolean;
     onReplace: () => void;
     onRemove: () => void;
@@ -49,7 +47,6 @@ export function EnabledPanel({
                         : t("recoveryLowWarning")}
                 </div>
             )}
-            {mfaRequired && <p className="fine">{t("policyRequiredNote")}</p>}
             <div className="button-group mfa-actions">
                 <button
                     className="button secondary"
@@ -59,16 +56,14 @@ export function EnabledPanel({
                 >
                     {recovery ? t("replaceRecovery") : t("generateRecovery")}
                 </button>
-                {!mfaRequired && (
-                    <button
-                        className="text-button"
-                        type="button"
-                        disabled={busy}
-                        onClick={onRemove}
-                    >
-                        {t("removeAuthenticator")}
-                    </button>
-                )}
+                <button
+                    className="text-button"
+                    type="button"
+                    disabled={busy}
+                    onClick={onRemove}
+                >
+                    {t("removeAuthenticator")}
+                </button>
             </div>
         </div>
     );
