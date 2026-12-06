@@ -1001,8 +1001,7 @@ function refused(
         return invalid("address_roles");
     if (
         submitted.expected_revision !== store.revision ||
-        (submitted.expected_member_set !== undefined &&
-            submitted.expected_member_set !== memberSetOf(read(persons)))
+        submitted.expected_member_set !== memberSetOf(read(persons))
     )
         return { status: 409, code: "reminder_schedule_changed" };
     if (repeated(recipients.map(identity)))

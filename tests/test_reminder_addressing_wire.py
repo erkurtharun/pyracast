@@ -47,6 +47,7 @@ from tests.support.notifications import (
     confirmed_put,
     links,
     mailboxes,
+    member_bound,
     moved,
     parsed,
     smtp_wire,
@@ -195,7 +196,9 @@ def request(system: System, suffix: str = "", **changes: Any) -> Any:
     if not suffix:
         return confirmed_put(client, url(system), body_of(system, **changes))
     return client.post(
-        url(system, suffix), body_of(system, **changes), content_type="application/json"
+        url(system, suffix),
+        member_bound(client, url(system), body_of(system, **changes)),
+        content_type="application/json",
     )
 
 

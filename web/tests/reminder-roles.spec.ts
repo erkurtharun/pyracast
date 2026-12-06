@@ -269,26 +269,40 @@ async function speak(page: Page, language: "en" | "tr") {
     ).toBeVisible();
 }
 
+// A write without a member token carries the one of a fresh read, as the form does after opening.
 function caller(page: Page) {
     const url = "/api/tenants/1/regions/1/reminders/";
     return (method: string, body?: object, path = "") =>
         page.evaluate(
-            async ({ url, method, body }) => {
-                const response = await fetch(url, {
+            async ({ url, path, method, body }) => {
+                const bound =
+                    body && !("expected_member_set" in body)
+                        ? {
+                              ...body,
+                              expected_member_set:
+                                  (await (await fetch(url)).json())
+                                      .member_set ?? undefined,
+                          }
+                        : body;
+                const response = await fetch(url + path, {
                     method,
                     headers: { "content-type": "application/json" },
-                    body: body && JSON.stringify(body),
+                    body: bound && JSON.stringify(bound),
                 });
                 return { status: response.status, json: await response.json() };
             },
-            { url: url + path, method, body },
+            { url, path, method, body },
         );
 }
 
 async function saveElsewhere(page: Page, body: object) {
     const call = caller(page);
-    const revision = (await call("GET")).json.revision;
-    const current = { ...body, expected_revision: revision };
+    const read = (await call("GET")).json;
+    const current = {
+        expected_member_set: read.member_set ?? undefined,
+        ...body,
+        expected_revision: read.revision,
+    };
     const preview = await call("POST", current, "preview/");
     expect(preview.status).toBe(200);
     const stored = await call("PUT", {
@@ -1334,6 +1348,7 @@ for (const reviewing of [false, true])
         await asRole(page, () => "admin");
         await trackReads(page, reminders);
         await openReminders(page);
+        const token = (await caller(page)("GET")).json.member_set;
         const enabled = page.getByLabel("Send forecast email for this plant");
         const language = page.getByLabel("Language", { exact: true });
         await time(page, 1).fill("09:00");
@@ -1351,7 +1366,11 @@ for (const reviewing of [false, true])
             await refetch(page);
             await expectEmailOff(page);
             await expect(typedFields(page)).toHaveCount(0);
-            await saveElsewhere(page, { ...SAVED, times: ["10:00"] });
+            await saveElsewhere(page, {
+                ...SAVED,
+                times: ["10:00"],
+                expected_member_set: token,
+            });
             await replacement;
             await readsApplied(page, reminders);
             revoked = false;

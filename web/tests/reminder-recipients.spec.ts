@@ -626,25 +626,26 @@ async function changeElsewhere(page: Page, recipients: string[]) {
     await expect(
         page.getByLabel("Email address 1", { exact: true }),
     ).toHaveValue(user.email);
-    const answer = await page.evaluate(
-        async (recipients) =>
-            (
-                await fetch("/api/tenants/1/regions/1/reminders/", {
-                    method: "PUT",
-                    headers: { "content-type": "application/json" },
-                    body: JSON.stringify({
-                        enabled: false,
-                        include_workspace_members: false,
-                        language: "en",
-                        recipients,
-                        times: ["08:00"],
-                        expected_revision: 0,
-                        hide_recipients: true,
-                    }),
-                })
-            ).status,
-        recipients,
-    );
+    const answer = await page.evaluate(async (recipients) => {
+        const url = "/api/tenants/1/regions/1/reminders/";
+        const { member_set } = await (await fetch(url)).json();
+        return (
+            await fetch(url, {
+                method: "PUT",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({
+                    enabled: false,
+                    include_workspace_members: false,
+                    language: "en",
+                    recipients,
+                    times: ["08:00"],
+                    expected_revision: 0,
+                    expected_member_set: member_set,
+                    hide_recipients: true,
+                }),
+            })
+        ).status;
+    }, recipients);
     expect(answer).toBe(200);
 }
 

@@ -48,6 +48,7 @@ from tests.support.notifications import (
     candidates,
     configured,
     freeze,
+    member_bound,
     ready,
     reminder_schedule_payload,
     saved,
@@ -584,14 +585,18 @@ def test_api_shares_region_reads_and_restricts_writes_to_admin() -> None:
     client.force_authenticate(system.member)
     response = client.put(
         url,
-        {
-            "enabled": True,
-            "include_workspace_members": False,
-            "recipients": ["override@example.com"],
-            "times": ["11:00"],
-            "language": "en",
-            "expected_revision": 1,
-        },
+        member_bound(
+            client,
+            url,
+            {
+                "enabled": True,
+                "include_workspace_members": False,
+                "recipients": ["override@example.com"],
+                "times": ["11:00"],
+                "language": "en",
+                "expected_revision": 1,
+            },
+        ),
         format="json",
     )
     assert response.status_code == 200
@@ -644,16 +649,16 @@ def test_recipient_api_accepts_five_and_admin_limit_changes_apply_immediately() 
         "language": "en",
         "expected_revision": 1,
     }
-    response = client.put(url, data, format="json")
+    response = client.put(url, member_bound(client, url, data), format="json")
     assert response.status_code == 200
     assert response.json()["addresses"]["recipients"] == recipients[:5]
     assert response.json()["recipient_count"] == 5
     assert response.json()["recipient_limit"] == 5
     assert response.json()["recipient_limit_exceeded"] is False
     data["recipients"], data["expected_revision"] = recipients, 2
-    assert client.put(url, data, format="json").status_code == 400
+    assert client.put(url, member_bound(client, url, data), format="json").status_code == 400
     NotificationSettings.objects.filter(pk=1).update(max_recipients=6)
-    assert client.put(url, data, format="json").status_code == 200
+    assert client.put(url, member_bound(client, url, data), format="json").status_code == 200
     NotificationSettings.objects.filter(pk=1).update(max_recipients=2)
     response = client.get(url)
     assert response.json()["addresses"]["recipients"] == recipients

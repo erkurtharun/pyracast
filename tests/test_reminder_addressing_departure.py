@@ -40,6 +40,7 @@ from tests.support.notifications import (
     chosen,
     confirmed_put,
     disclosed,
+    member_bound,
     moved,
     pending_address_change,
     store,
@@ -102,7 +103,11 @@ def save(system: System, suffix: str = "", **changes: Any) -> Any:
         "hide_recipients": False,
     } | changes
     response = (
-        client.post(url(system, suffix), body, content_type="application/json")
+        client.post(
+            url(system, suffix),
+            member_bound(client, url(system), body),
+            content_type="application/json",
+        )
         if suffix
         else confirmed_put(client, url(system), body)
     )
@@ -956,7 +961,11 @@ def test_a_save_previewed_while_a_typed_address_was_a_members_is_refused_after_t
         "hide_recipients": False,
         "expected_revision": schedule_of(system).revision,
     }
-    preview = client.post(url(system, "preview/"), body, content_type="application/json")
+    preview = client.post(
+        url(system, "preview/"),
+        member_bound(client, url(system), body),
+        content_type="application/json",
+    )
     assert preview.status_code == 200
     revision = schedule_of(system).revision
 
@@ -965,7 +974,7 @@ def test_a_save_previewed_while_a_typed_address_was_a_members_is_refused_after_t
     assert schedule_of(system).revision == revision
     response = client.put(
         url(system),
-        body | {"disclosure": preview.json()["disclosure"]},
+        member_bound(client, url(system), body | {"disclosure": preview.json()["disclosure"]}),
         content_type="application/json",
     )
     assert response.status_code == 409
@@ -1003,8 +1012,8 @@ def test_a_draft_opened_before_the_members_changed_is_refused_and_a_reopened_one
     assert schedule_of(system).revision == opened["revision"]
     preview = client.post(url(system, "preview/"), body, content_type="application/json")
     assert (preview.status_code, preview.json()["code"]) == (409, "reminder_schedule_changed")
-    unbound = {key: value for key, value in body.items() if key != "expected_member_set"}
-    digest = client.post(url(system, "preview/"), unbound, content_type="application/json")
+    current = body | {"expected_member_set": answer(system, system.member)["member_set"]}
+    digest = client.post(url(system, "preview/"), current, content_type="application/json")
     stale = client.put(
         url(system),
         body | {"disclosure": digest.json()["disclosure"]},
@@ -1026,6 +1035,43 @@ def test_a_draft_opened_before_the_members_changed_is_refused_and_a_reopened_one
     assert saved.json()["addresses"]["recipients"] == [EXT]
 
 
+@pytest.mark.parametrize("hidden", [True, False], ids=["hidden", "visible"])
+def test_a_preview_or_save_without_the_member_token_is_refused_and_stores_nothing(
+    hidden: bool,
+) -> None:
+    system, alice, _ = workspace()
+    save(system, include_workspace_members=False, recipients=[EXT], hide_recipients=hidden)
+    opened = answer(system, system.member)
+    body = {
+        "enabled": True,
+        "recipients": [EXT, ALICE],
+        "include_workspace_members": False,
+        "times": ["10:00"],
+        "language": "en",
+        "hide_recipients": hidden,
+        "expected_revision": opened["revision"],
+    }
+    client = Client()
+    client.force_login(system.member)
+    assert remove(system, alice)
+
+    preview = client.post(url(system, "preview/"), body, content_type="application/json")
+    assert (preview.status_code, preview.json()["code"]) == (409, "reminder_schedule_changed")
+    current = body | {"expected_member_set": answer(system, system.member)["member_set"]}
+    disclosure = client.post(url(system, "preview/"), current, content_type="application/json")
+    assert disclosure.status_code == 200, disclosure.content
+    digest = disclosure.json()["disclosure"]
+    saved = client.put(
+        url(system),
+        body | ({"disclosure": digest} if digest else {}),
+        content_type="application/json",
+    )
+    assert (saved.status_code, saved.json()["code"]) == (409, "reminder_schedule_changed")
+    stored = answer(system, system.member)
+    assert (stored["revision"], stored["addresses"]["recipients"]) == (opened["revision"], [EXT])
+    assert not ReminderRecipient.objects.filter(key=ALICE).exists()
+
+
 @pytest.mark.parametrize("departure", DEPARTURES)
 @pytest.mark.parametrize("typed", [False, True], ids=["disclosure", "revision"])
 def test_a_save_refuses_a_changed_disclosure_or_a_deleted_typed_row(
@@ -1045,14 +1091,18 @@ def test_a_save_refuses_a_changed_disclosure_or_a_deleted_typed_row(
         "hide_recipients": False,
         "expected_revision": schedule_of(system).revision,
     }
-    preview = client.post(url(system, "preview/"), body, content_type="application/json")
+    preview = client.post(
+        url(system, "preview/"),
+        member_bound(client, url(system), body),
+        content_type="application/json",
+    )
     assert preview.status_code == 200
 
     assert departure(system, alice)
 
     response = client.put(
         url(system),
-        body | {"disclosure": preview.json()["disclosure"]},
+        member_bound(client, url(system), body | {"disclosure": preview.json()["disclosure"]}),
         content_type="application/json",
     )
     assert response.status_code == 409

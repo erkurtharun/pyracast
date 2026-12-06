@@ -207,8 +207,18 @@ def ready() -> NotificationDelivery:
     return NotificationDelivery.objects.get(pk=ids[0])
 
 
+def member_bound(client: Client, url: str, body: dict[str, Any]) -> dict[str, Any]:
+    """`body` with the member token of a fresh read of the reminders `url`, as the form sends
+    it after opening; a token already in `body` is kept."""
+    if "expected_member_set" in body:
+        return body
+    token = client.get(url.removesuffix("preview/")).json().get("member_set")
+    return body if token is None else body | {"expected_member_set": token}
+
+
 def confirmed_put(client: Client, url: str, body: dict[str, Any]) -> Any:
     """The screen's save: the draft is previewed and saved with the preview's `disclosure`."""
+    body = member_bound(client, url, body)
     if "disclosure" not in body:
         preview = client.post(f"{url}preview/", body, content_type="application/json")
         if preview.status_code == 200:

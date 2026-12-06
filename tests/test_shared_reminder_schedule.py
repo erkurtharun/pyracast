@@ -16,7 +16,7 @@ from pyracast.notifications.operations import configure_reminders, get_reminder_
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.regions.models import Region
 from tests.support.domain import NOW, make_system, member_access
-from tests.support.notifications import candidates, schedule_addresses
+from tests.support.notifications import candidates, member_bound, schedule_addresses
 
 pytestmark = pytest.mark.django_db(transaction=True)
 SLOT = NOW + timedelta(days=1, hours=-6)
@@ -77,7 +77,9 @@ def test_transfer_preserves_one_shared_schedule_and_its_deliveries(
     assert process_notification(delivery.pk, SLOT)
     assert len(mail.outbox) == 1
     assert RequestAttempt.objects.count() == before
-    response = new_client.put(url, values, content_type="application/json")
+    response = new_client.put(
+        url, member_bound(new_client, url, values), content_type="application/json"
+    )
     assert response.status_code == 200, response.content
     schedule.refresh_from_db()
     assert ReminderSchedule.objects.filter(region=system.region).count() == 1

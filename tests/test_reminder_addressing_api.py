@@ -49,6 +49,7 @@ from tests.support.notifications import (
     chosen,
     confirmed_put,
     disclosed,
+    member_bound,
     moved,
     pending_address_change,
     ties,
@@ -461,10 +462,9 @@ def test_a_reassignment_waits_for_a_save_and_its_answer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, alice, bob = workspace()
-    body = put_body(system, visible_changes(alice, bob))
-    previewed = client_for(system.member).post(
-        f"{url(system)}preview/", body, content_type="application/json"
-    )
+    client = client_for(system.member)
+    body = member_bound(client, url(system), put_body(system, visible_changes(alice, bob)))
+    previewed = client.post(f"{url(system)}preview/", body, content_type="application/json")
     body["disclosure"] = previewed.json()["disclosure"]
 
     def save() -> tuple[int, list[str]]:
@@ -1271,8 +1271,11 @@ def placed(rows: list[dict[str, Any]]) -> list[tuple[str, Any, str]]:
 
 
 def preview(system: System, **changes: Any) -> Any:
-    return client_for(system.member).post(
-        url(system) + "preview/", put_body(system, changes), content_type="application/json"
+    client = client_for(system.member)
+    return client.post(
+        url(system) + "preview/",
+        member_bound(client, url(system), put_body(system, changes)),
+        content_type="application/json",
     )
 
 

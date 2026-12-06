@@ -33,7 +33,7 @@ from tests.support.domain import NOW, System, make_system
 from tests.support.metering import connect, connected
 from tests.support.notification_groups import group, member
 from tests.support.notification_transmission import replying
-from tests.support.notifications import SLOT, chosen, disclosed
+from tests.support.notifications import SLOT, chosen, disclosed, member_bound
 from tests.support.plant_operations import request_run
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -395,6 +395,7 @@ def reminder_preview(system: System) -> Callable[[], object]:
     alice = Membership.objects.get(user__username="alice@example.com").pk
     client = Client()
     client.force_login(system.member)
+    url = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/reminders/"
     body = {
         "enabled": True,
         "include_workspace_members": True,
@@ -406,13 +407,10 @@ def reminder_preview(system: System) -> Callable[[], object]:
         "address_roles": [{"address": "ops@example.com", "role": "to", "memberships": []}],
         "member_roles": [{"memberships": [alice], "address": "alice@example.com", "role": "bcc"}],
     }
+    bound = member_bound(client, url, body)
 
     def previewed() -> object:
-        response = client.post(
-            f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/reminders/preview/",
-            body,
-            content_type="application/json",
-        )
+        response = client.post(f"{url}preview/", bound, content_type="application/json")
         assert response.status_code == 200, response.content
         return response
 

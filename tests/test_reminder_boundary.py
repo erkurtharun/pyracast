@@ -22,7 +22,7 @@ from pyracast.regions.models import Region
 from pyracast.regions.operations import submit_region
 from pyracast.trash import trash_region
 from tests.support.domain import NOW, System, make_system
-from tests.support.notifications import schedule_addresses, store
+from tests.support.notifications import member_bound, schedule_addresses, store
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -71,10 +71,10 @@ def put(system: System, **changes: Any) -> Any:
     revision = ReminderSchedule.objects.filter(region=system.region).values_list(
         "revision", flat=True
     )
-    return client_for(system.member).put(
-        url(system),
-        submission(expected_revision=revision.first() or 0) | changes,
-        content_type="application/json",
+    client = client_for(system.member)
+    values = submission(expected_revision=revision.first() or 0) | changes
+    return client.put(
+        url(system), member_bound(client, url(system), values), content_type="application/json"
     )
 
 
@@ -234,8 +234,11 @@ def test_turning_reminders_on_needs_an_approved_plant() -> None:
     pending_url = f"/api/tenants/{system.tenant.pk}/regions/{pending.pk}/reminders/"
     ProviderAccount.objects.filter(pk=system.account.pk).update(enabled=False)
 
-    refused = client_for(system.member).put(
-        pending_url, submission(), content_type="application/json"
+    client = client_for(system.member)
+    refused = client.put(
+        pending_url,
+        member_bound(client, pending_url, submission()),
+        content_type="application/json",
     )
     allowed = put(system)
 
