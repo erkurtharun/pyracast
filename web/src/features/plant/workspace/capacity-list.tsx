@@ -34,6 +34,7 @@ import {
     canDeleteCapacity,
     capacityDeleteResult,
     sameCapacity,
+    sameDeletion,
     type Capacity,
     type CapacityRow,
 } from "./capacity-rows";
@@ -44,7 +45,7 @@ type Edits = Partial<CapacityValues>;
 type Target = {
     row?: CapacityRow;
     day: string;
-    revision: number;
+    shown: Capacity;
     edits: Edits;
 };
 type Focus = "add" | "heading" | number;
@@ -96,7 +97,7 @@ export function CapacityList({
         setReceipt(undefined);
         setTarget({
             row,
-            revision: capacity.revision,
+            shown: capacity,
             day: row?.first_day ?? plantDay(timezone),
             edits,
         });
@@ -248,14 +249,39 @@ type Draft = Target & {
 type Deletion = {
     base: Capacity;
     row: CapacityRow;
+    opened: number;
     error?: unknown;
     changed?: "row" | "nearby";
 };
+type Confirming = Deletion & { kind: "confirm" };
 type DeleteState =
     | { kind: "idle" }
     | { kind: "refused"; message: string }
-    | (Deletion & { kind: "confirm" })
+    | Confirming
     | (Deletion & { kind: "sending"; submission: Submission });
+
+function deletionOf(base: Capacity, row: CapacityRow, opened: number) {
+    return { kind: "confirm", base, row, opened } as const;
+}
+
+// The preview and the revision sent always come from one list: a poll that changes the result
+// while the question is open replaces both, but never under an unanswered delete, which repeats.
+function following(deletion: Confirming, live: Capacity): Confirming {
+    if (
+        live.revision === deletion.opened ||
+        deletion.error instanceof UnconfirmedError
+    )
+        return deletion;
+    const row = live.rows.find(
+        (candidate) => candidate.entry === deletion.row.entry,
+    );
+    if (!row || sameDeletion(deletion.base.rows, deletion.row, live.rows, row))
+        return deletion;
+    return {
+        ...deletionOf(live, row, live.revision),
+        changed: sameCapacity(deletion.row, row) ? "nearby" : "row",
+    };
+}
 
 function capacityConflict(error: unknown, plantId: number): Plant | undefined {
     if (!(error instanceof ApiError) || error.code !== "capacity_entry_changed")
@@ -296,9 +322,14 @@ function CapacityEditor({
     const heading = useRef<HTMLHeadingElement>(null);
     const deleteButton = useRef<HTMLButtonElement>(null);
     const restoreDeleteFocus = useRef(false);
-    const { row, revision, day, edits, conflict, dayEdited } = draft;
+    const { row, shown, day, edits, conflict, dayEdited } = draft;
+    const { revision } = shown;
+    const question =
+        deletion.kind === "confirm"
+            ? following(deletion, plant.capacity)
+            : deletion;
     const confirming =
-        deletion.kind === "confirm" || deletion.kind === "sending";
+        question.kind === "confirm" || question.kind === "sending";
 
     useEffect(() => heading.current?.focus(), []);
     useEffect(() => {
@@ -354,17 +385,26 @@ function CapacityEditor({
             (candidate) => candidate.entry === previous.entry,
         );
         update(current);
-        setDraft({
-            ...draft,
-            revision: current.capacity.revision,
-            row: next,
-            day: next && !dayEdited ? next.first_day : day,
-            conflict: !next
-                ? "deleted"
-                : sameCapacity(previous, next)
-                  ? "nearby"
-                  : { previous, current: next },
-        });
+        setAttempt(undefined);
+        // A changed row leaves nothing of the superseded draft that could be saved against it.
+        setDraft(
+            next && !sameCapacity(previous, next)
+                ? {
+                      row: next,
+                      shown: current.capacity,
+                      day: next.first_day,
+                      edits: {},
+                      dayEdited: false,
+                      conflict: { previous, current: next },
+                  }
+                : {
+                      ...draft,
+                      shown: current.capacity,
+                      row: next,
+                      day: next && !dayEdited ? next.first_day : day,
+                      conflict: next ? "nearby" : "deleted",
+                  },
+        );
         return next;
     }
 
@@ -389,17 +429,17 @@ function CapacityEditor({
     }
 
     async function remove() {
-        if (deletion.kind !== "confirm" || deleteRunning.current) return;
+        if (question.kind !== "confirm" || deleteRunning.current) return;
         deleteRunning.current = true;
         const own = submission();
-        setDeletion({ ...deletion, kind: "sending", submission: own });
+        setDeletion({ ...question, kind: "sending", submission: own });
         try {
             const answer = await api.post(capacityPath, {
                 path: scope,
                 body: {
                     operation: "delete",
-                    revision: deletion.base.revision,
-                    entry: deletion.row.entry,
+                    revision: question.base.revision,
+                    entry: question.row.entry,
                 },
             });
             own.confirm();
@@ -407,16 +447,18 @@ function CapacityEditor({
         } catch (error) {
             const current = capacityConflict(error, plant.id);
             if (current) {
-                const seen = row ?? deletion.row;
+                const seen = row ?? question.row;
                 const next = rebase(current, seen);
                 if (!next) {
                     own.confirm();
                     saved(current);
                 } else if (canDeleteCapacity(current.capacity.rows, next)) {
                     setDeletion({
-                        kind: "confirm",
-                        base: current.capacity,
-                        row: next,
+                        ...deletionOf(
+                            current.capacity,
+                            next,
+                            current.capacity.revision,
+                        ),
                         changed: sameCapacity(seen, next) ? "nearby" : "row",
                     });
                 } else {
@@ -429,7 +471,7 @@ function CapacityEditor({
                 await onChanged();
                 setDeletion({ kind: "refused", message: error.fields.entry });
             } else {
-                setDeletion({ ...deletion, error });
+                setDeletion({ ...question, error });
             }
         } finally {
             deleteRunning.current = false;
@@ -478,16 +520,16 @@ function CapacityEditor({
             </h3>
             {confirming ? (
                 <ConfirmAction
-                    key={deletion.base.revision}
+                    key={question.base.revision}
                     label={t("deleteQuestion")}
                     cancel={t("cancel")}
                     confirm={
-                        deletion.error instanceof UnconfirmedError
+                        question.error instanceof UnconfirmedError
                             ? t("sendAgain")
                             : t("delete")
                     }
                     confirming={t("deleting")}
-                    pending={deletion.kind === "sending"}
+                    pending={question.kind === "sending"}
                     onCancel={() => {
                         restoreDeleteFocus.current = true;
                         setDeletion({ kind: "idle" });
@@ -495,19 +537,19 @@ function CapacityEditor({
                     onConfirm={() => void remove()}
                 >
                     <p>{t("deleteQuestion")}</p>
-                    {deletion.changed && (
+                    {question.changed && (
                         <p>
                             {t(
-                                deletion.changed === "row"
+                                question.changed === "row"
                                     ? "deleteChanged"
                                     : "deleteNearby",
                             )}
                         </p>
                     )}
-                    {deletion.error !== undefined && (
-                        <WriteFailure error={deletion.error} />
+                    {question.error !== undefined && (
+                        <WriteFailure error={question.error} />
                     )}
-                    <DeleteResult base={deletion.base} row={deletion.row} />
+                    <DeleteResult base={question.base} row={question.row} />
                 </ConfirmAction>
             ) : (
                 <ActionForm
@@ -527,20 +569,19 @@ function CapacityEditor({
                             >
                                 {t("cancel")}
                             </button>
-                            {deleteAllowed && (
+                            {deleteAllowed && row && (
                                 <button
                                     ref={deleteButton}
                                     type="button"
                                     className="button secondary"
                                     onClick={() =>
-                                        setDeletion({
-                                            kind: "confirm",
-                                            base: {
-                                                ...plant.capacity,
-                                                revision,
-                                            },
-                                            row: shownRow,
-                                        })
+                                        setDeletion(
+                                            deletionOf(
+                                                shown,
+                                                row,
+                                                plant.capacity.revision,
+                                            ),
+                                        )
                                     }
                                 >
                                     {t("delete")}

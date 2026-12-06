@@ -109,12 +109,14 @@ sequenceDiagram
   force on the selected day. Correction starts with the selected row's values. Date changes
   and polls preserve typed values, and polls preserve focus and field errors. An occupied day
   links to its correction and transfers only typed values.
-- A correction conflict refreshes the list and focuses the notice. If the row was deleted,
-  the form switches to Add with only the typed values; if only a nearby row changed, the
-  notice says so and the typed values stay. Delete previews the preceding values or resulting
-  gap and names any row merged with its neighbor. A delete conflict refreshes the list, says
-  whether the row itself or a nearby row was edited, and asks for confirmation again if
-  deletion is still allowed.
+- A correction or delete conflict refreshes the list and focuses the notice. If the row itself
+  changed, every field takes the server's value and any unanswered attempt is dropped; if the
+  row was deleted, the form switches to Add with only the typed values; if only a nearby row
+  changed, the notice says so and the typed day and values stay. Delete previews the preceding
+  values or resulting gap of the list the correction shows and names any row merged with its
+  neighbor; a poll that changes the row or a neighbor while the question is open shows the new
+  result and confirms against that list. A delete conflict says whether the row itself or a
+  nearby row was edited and asks for confirmation again if deletion is still allowed.
 - An operation uses the revision from when it was opened or confirmed. Send again repeats the
   original request body after a lost answer. Capacity and technical details each retain their
   newest revision across saves and polls. The portfolio and technical CSV use the current row.
