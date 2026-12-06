@@ -29,6 +29,7 @@ from pyracast.orchestration import dispatcher
 from pyracast.retention import RETENTION, SWEEP_BATCH, Retention
 from tests.support.concurrency import paused_in
 from tests.support.domain import NOW, make_system
+from tests.support.method_email import TODAY, TOMORROW, enroll_reminder, issue
 from tests.support.notifications import ready
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -242,6 +243,34 @@ def test_rendered_reminder_mail_of_ended_deliveries_is_trimmed_oldest_first_in_b
         trimmed.prepared_message,
     ) == ("sent", "saved_partial", False, sent.prepared_at, None)
     assert DeliveryRecipient.objects.filter(delivery=trimmed).count() == 1
+
+
+def test_trimming_a_sent_forecast_keeps_both_issues_and_the_forecast_kind(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.notifications.scheduler import enqueue_due
+    from tests.support.notifications import SLOT, configured
+
+    system, _ = configured()
+    facts = enroll_reminder(system, monkeypatch)
+    today = issue(facts, TODAY, SLOT - timedelta(days=1), 40)
+    tomorrow = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50)
+    (delivery_id,) = enqueue_due(SLOT)
+    template = NotificationDelivery.objects.get(pk=delivery_id)
+    sent = delivery_at(
+        template,
+        CUTOFF - timedelta(hours=1),
+        NotificationDeliveryStatus.SENT,
+        today_issue=today,
+        method_issue=tomorrow,
+    )
+
+    assert trim_rendered_mail(CUTOFF, 1) == 1
+    sent.refresh_from_db()
+    assert sent.prepared_message is None
+    assert sent.today_issue_id == today.pk
+    assert sent.method_issue_id == tomorrow.pk
+    assert sent.forecast_kind == "saved_partial"
 
 
 def test_finished_mail_leaves_oldest_first_in_bounded_runs() -> None:

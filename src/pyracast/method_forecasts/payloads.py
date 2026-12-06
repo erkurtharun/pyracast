@@ -83,6 +83,7 @@ def figures(
     return {
         "payloads": payloads,
         "outage_scenarios": _json(scenarios),
+        "stages": _json(asdict(day.stages)) if day.stages is not None else None,
         "steps": [
             {
                 **asdict(step),

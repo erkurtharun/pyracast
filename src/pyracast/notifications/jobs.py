@@ -213,6 +213,7 @@ def _claim(
             log_failure(logger, "notification_preparation_failed", error, delivery_id=delivery.pk)
             delivery.snapshot_id, delivery.prepared_at = None, now
             delivery.method_issue_id = None
+            delivery.today_issue_id = None
             if frozen:
                 delivery.snapshot_id = frozen_snapshot_id
                 delivery.method_issue_id = frozen_issue_id

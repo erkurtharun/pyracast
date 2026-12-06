@@ -83,12 +83,18 @@ def issue(
     status: str = "issued",
     origin: MethodIssueOrigin = MethodIssueOrigin.LIVE,
     continuous_daylight: bool = False,
+    polar_night: bool = False,
     cutoff_at: datetime | None = None,
     reference: datetime | None = None,
+    stages: dict[str, object] | None = None,
 ) -> MethodIssue:
     start, end = local_day_bounds(day, "Europe/Istanbul")
     daylight_start = start if continuous_daylight else start + 9 * HOUR
     daylight_end = end if continuous_daylight else daylight_start + 2 * HOUR
+    daylight_status = "polar_day" if continuous_daylight else "normal"
+    if polar_night:
+        daylight_end = daylight_start
+        daylight_status = "polar_night"
     energy = ((daylight_end - daylight_start) / HOUR) * power
     rows = []
     steps = []
@@ -105,13 +111,13 @@ def issue(
         "complete": True,
         "energy_mwh": energy,
         "daylight": {
-            "windows": [window],
-            "complete": True,
-            "energy_mwh": energy,
-            "coverage_fraction": 1.0,
-            "status": "polar_day" if continuous_daylight else "normal",
-            "sunrise": None if continuous_daylight else window["start"],
-            "sunset": None if continuous_daylight else window["end"],
+            "windows": [] if polar_night else [window],
+            "complete": not polar_night,
+            "energy_mwh": None if polar_night else energy,
+            "coverage_fraction": None if polar_night else 1.0,
+            "status": daylight_status,
+            "sunrise": None if continuous_daylight or polar_night else window["start"],
+            "sunset": None if continuous_daylight or polar_night else window["end"],
         },
         "provenance": {"series": METHOD.value},
         "limit_mw": 100.0,
@@ -137,6 +143,7 @@ def issue(
         payloads={"60": normal} if status == "issued" else None,
         outage_scenarios={} if status == "issued" else None,
         steps=steps if status == "issued" else None,
+        **({"stages": stages} if stages is not None else {}),
     )
 
 

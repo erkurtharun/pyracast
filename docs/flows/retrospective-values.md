@@ -60,7 +60,7 @@ sequenceDiagram
 | --- | --- |
 | `method_forecasts_retrospectiverequest` | Plant, pinned facts and capacity revisions, actor, dates, update times, creation vintage and completion. One open request per plant. |
 | `method_forecasts_retrospectiveunit` | A target day and slot, dispatch reservation timestamp, lease, attempt count, outcome and refusal reason. |
-| `plants_methodissue` | Immutable successful values and their recorded inputs, under the shared plant, version, slot and day key. |
+| `plants_methodissue` | Immutable successful values, hourly calculation stages and recorded inputs, under the shared plant, version, slot and day key. |
 
 ## Authorization
 

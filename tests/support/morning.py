@@ -35,6 +35,7 @@ from tests.support.method_issues import (
     fake_version,
     neutral_plant,
     recorded_access,
+    sample_stages,
     weather_transport,
 )
 from tests.support.notifications import LOCAL_MAIL, member_set
@@ -203,6 +204,7 @@ def morning_version(scenario: Morning, *, before_return: Callable[[], None] | No
                     members_used=used,
                     status=status,
                     hours=day.hours if status == "issued" else (),
+                    stages=day.stages if status == "issued" else sample_stages(0),
                 )
             )
         return replace(output, days=tuple(days))

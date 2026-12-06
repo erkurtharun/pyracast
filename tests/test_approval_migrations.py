@@ -52,8 +52,9 @@ def _legacy_delivery(apps: Apps, schedule_id: int, binding_id: int, when: dateti
 
 def _before_declaration_cutover() -> None:
     migrate(
-        *(node for node in leaf_nodes() if node[0] != "plants"),
+        *(node for node in leaf_nodes() if node[0] not in {"plants", "notifications"}),
         ("plants", "0018_capacity_only_in_list"),
+        ("notifications", "0017_drop_reminder_departure_mark"),
     )
 
 

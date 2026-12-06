@@ -15,7 +15,7 @@ from .contract import (
     ChainMatrices,
     DayDiagnostics,
     DayForecast,
-    DayStatus,
+    DayStages,
     FloatArray,
     HourForecast,
     Member,
@@ -23,6 +23,8 @@ from .contract import (
     TimeArray,
 )
 from .levels import METER_LAG_DAYS, fit_levels
+
+EMPTY_STAGES = DayStages((), (), (), (), (), (), ())
 
 
 @dataclass(frozen=True)
@@ -125,6 +127,44 @@ def _day_hours(
     return tuple(hours)
 
 
+def _finite_hour_values(values: FloatArray) -> tuple[float | None, ...]:
+    return tuple(float(value) if np.isfinite(value) else None for value in values)
+
+
+def _stages(
+    world: World,
+    chains: Mapping[Member, ChainMatrices],
+    used: tuple[Member, ...],
+    target: BoolArray,
+    hard: FloatArray,
+    analog: AnalogDay,
+) -> DayStages:
+    target_chains = {
+        member: ChainMatrices(chains[member].power_mw[target], chains[member].clear_mw[target])
+        for member in used
+    }
+    unity = blend_members(
+        target_chains,
+        dict.fromkeys(used, np.ones(len(world.days))),
+        world.day_index[target],
+        world.cap_mw[target],
+    )
+    low_sun = ~analog.usable & np.isfinite(analog.p50_mw)
+    corrected = np.where(low_sun, analog.low_sun_corrected_mw, np.nan)
+    floored = np.maximum(corrected, 0.0)
+    corrected[analog.usable] = analog.corrected_substeps_mw.mean(axis=1)
+    floored[analog.usable] = np.maximum(analog.corrected_substeps_mw, 0.0).mean(axis=1)
+    return DayStages(
+        daylight=tuple(map(bool, world.daylight[target])),
+        unity_mw=_finite_hour_values(unity.hard_mw),
+        blend_mw=_finite_hour_values(hard),
+        pooled_mw=_finite_hour_values(analog.pooled_mw[target]),
+        uncapped_mw=_finite_hour_values(analog.uncapped_mw[target]),
+        corrected_mw=_finite_hour_values(corrected),
+        floored_mw=_finite_hour_values(floored),
+    )
+
+
 def issue_day(world: World, chains: Mapping[Member, ChainMatrices], day: date) -> DayForecast:
     day_index = world.days.index(day)
     target = world.day_index == day_index
@@ -146,9 +186,9 @@ def issue_day(world: World, chains: Mapping[Member, ChainMatrices], day: date) -
         meter_days,
     )
     if len(present) < MIN_MEMBERS:
-        return DayForecast(day, "too_few_members", used, (), diagnostics)
+        return DayForecast(day, "too_few_members", used, (), diagnostics, EMPTY_STAGES)
     if len(used) < MIN_MEMBERS:
-        return DayForecast(day, "short_meter_history", used, (), diagnostics)
+        return DayForecast(day, "short_meter_history", used, (), diagnostics, EMPTY_STAGES)
 
     blend = blend_members(chains, levels, world.day_index, world.cap_mw)
     analog = analog_day(world, blend, target, meter)
@@ -161,9 +201,12 @@ def issue_day(world: World, chains: Mapping[Member, ChainMatrices], day: date) -
         analog_history_hours=analog.history_hours,
     )
     if not analog.ready:
-        return DayForecast(day, "short_analog_history", used, (), diagnostics)
+        return DayForecast(day, "short_analog_history", used, (), diagnostics, EMPTY_STAGES)
     hours = _day_hours(world.starts[target], daylight, hard, analog)
-    status: DayStatus = (
-        "missing_hours" if any(hour.power_mw is None for hour in hours) else "issued"
-    )
-    return DayForecast(day, status, used, hours, diagnostics)
+    if any(hour.power_mw is None for hour in hours):
+        return DayForecast(day, "missing_hours", used, hours, diagnostics, None)
+    try:
+        stages = _stages(world, chains, used, target, hard, analog)
+    except Exception as error:
+        return DayForecast(day, "issued", used, hours, diagnostics, None, stages_error=error)
+    return DayForecast(day, "issued", used, hours, diagnostics, stages)

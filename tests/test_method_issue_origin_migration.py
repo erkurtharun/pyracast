@@ -90,6 +90,7 @@ def test_the_upgrade_preserves_existing_issued_and_failed_rows_as_live() -> None
         assert "origin" in after
         assert after.pop("origin") == "live"
         assert after.pop("reference_at") == original["slot_at"]
+        assert after.pop("stages") is None
         assert PlantCapacity.objects.filter(
             pk=after.pop("capacity_id"), plant_id=after["plant_id"], revision=1
         ).exists()

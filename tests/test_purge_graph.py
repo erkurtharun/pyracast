@@ -96,6 +96,7 @@ FOREIGN_KEYS = {
     ("notifications.NotificationDelivery", "method_issue"): ORDERED,
     ("notifications.NotificationDelivery", "schedule"): ORDERED,
     ("notifications.NotificationDelivery", "snapshot"): ORDERED,
+    ("notifications.NotificationDelivery", "today_issue"): ORDERED,
     ("notifications.ReminderMemberRole", "schedule"): ORDERED,
     ("notifications.ReminderRecipient", "schedule"): ORDERED,
     ("notifications.ReminderRecipientTie", "recipient"): ORDERED,
@@ -226,7 +227,10 @@ def _recording(
 def test_every_purge_statement_keeps_the_stated_references_consistent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from pyracast.notifications.models import NotificationDelivery
     from pyracast.plants.models import PublishedSeries
+    from tests.support.method_email import TODAY, TOMORROW
+    from tests.support.method_email import issue as held_issue
 
     system, plant = make_plant(monkeypatch)
     publication = PublishedSeries.objects.create(
@@ -280,7 +284,12 @@ def test_every_purge_statement_keeps_the_stated_references_consistent(
     holder = member(system, "holder@example.com")
     schedule = group(system, ["holder@example.com", "external@example.com"])
     chosen(schedule, holder, RecipientRole.BCC)
-    assert enqueue_due(SLOT)
+    today = held_issue(facts, TODAY, SLOT - timedelta(days=1), 40)
+    tomorrow = held_issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50)
+    (delivery_id,) = enqueue_due(SLOT)
+    NotificationDelivery.objects.filter(pk=delivery_id).update(
+        today_issue=today, method_issue=tomorrow
+    )
     trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     events: list[tuple[str, str, frozenset[str]]] = []
     for name, kind in (
@@ -301,6 +310,8 @@ def test_every_purge_statement_keeps_the_stated_references_consistent(
 
     assert trash.purge_expired(NOW + RETENTION) == {"regions": 1, "plants": 1}
     assert not MethodIssue.objects.filter(pk=issue.pk).exists()
+    assert not MethodIssue.objects.filter(pk__in=(today.pk, tomorrow.pk)).exists()
+    assert not NotificationDelivery.objects.filter(pk=delivery_id).exists()
     assert not MethodCheck.objects.filter(pk=check.pk).exists()
     assert not MethodSlotJob.objects.filter(pk=job.pk).exists()
     assert not type(unit).objects.filter(pk=unit.pk).exists()

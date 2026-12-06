@@ -140,6 +140,14 @@ def _version_rows(
     rows = []
     capacity = capacity_rows(site.capacity)
     for day in output.days:
+        if day.stages_error is not None:
+            log_failure(
+                logger,
+                "method_stages_unrecorded",
+                day.stages_error,
+                plant_id=site.facts.plant_id,
+                day=day.day,
+            )
         values = (
             figures(
                 day,
