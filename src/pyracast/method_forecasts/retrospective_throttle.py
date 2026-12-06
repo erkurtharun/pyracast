@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 
 from django.db.models import Q
 
@@ -10,47 +10,18 @@ from pyracast.metering.jobs import due_epias_jobs
 from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
 from pyracast.plants.models import CalibrationRun, CalibrationStatus
 from pyracast.plants.training import pending_calibration_ids
-from pyracast.update_clock import MORNING_UTC
+from pyracast.update_clock import in_update_window
 
-from .models import MethodSlotJob, RetrospectiveUnit, SlotStatus, UnitStatus
-from .scheduler import due_slot_jobs
+from .models import RetrospectiveUnit, UnitStatus
+from .slots import method_slot_open
 
-QUIET_BEFORE = timedelta(minutes=10)
-QUIET_AFTER = timedelta(minutes=30)
 LIVE_WORK_LOOKAHEAD = ACTORS["compute_retrospective_unit"].longest_run
-
-
-def update_times(now: datetime, *, through: datetime | None = None) -> tuple[datetime, ...]:
-    today = now.astimezone(UTC).date()
-    last = (through or now).astimezone(UTC).date()
-    return tuple(
-        datetime.combine(today + timedelta(days=offset), MORNING_UTC)
-        for offset in range(-1, (last - today).days + 2)
-    )
-
-
-def in_update_window(now: datetime) -> bool:
-    return any(slot - QUIET_BEFORE <= now <= slot + QUIET_AFTER for slot in update_times(now))
-
-
-def update_windows(now: datetime, horizon: timedelta) -> tuple[tuple[datetime, datetime], ...]:
-    end = now + horizon
-    windows: list[tuple[datetime, datetime]] = []
-    for slot in update_times(now, through=end):
-        first, last = max(now, slot - QUIET_BEFORE), min(end, slot + QUIET_AFTER)
-        if first <= last:
-            windows.append((first, last))
-    return tuple(windows)
 
 
 def live_work_open(now: datetime) -> bool:
     lookahead = now + LIVE_WORK_LOOKAHEAD
     return (
-        MethodSlotJob.objects.filter(
-            holding(SlotStatus.RUNNING, now)
-            | Q(pk__in=due_slot_jobs(now).values("pk"))
-            | Q(pk__in=due_slot_jobs(lookahead).values("pk"))
-        ).exists()
+        method_slot_open(now, lookahead)
         or CollectionJob.objects.filter(
             holding(CollectionJobStatus.RUNNING, now)
             | Q(pk__in=ready_jobs(now).values("pk"))

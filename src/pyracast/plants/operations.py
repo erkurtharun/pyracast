@@ -115,6 +115,13 @@ def current_configuration(plant: Plant) -> PlantConfiguration:
 def _save_configuration(
     actor: User, plant: Plant, region: Region, parameters: PlantParameters
 ) -> None:
+    _activate_configuration(actor, plant, region, parameters)
+    _enqueue_initial_metering(plant)
+
+
+def _activate_configuration(
+    actor: User, plant: Plant, region: Region, parameters: PlantParameters
+) -> None:
     revision = 1
     if plant.current_configuration_id is not None:
         revision = PlantConfiguration.objects.get(pk=plant.current_configuration_id).revision + 1
@@ -140,6 +147,9 @@ def _save_configuration(
         action=PlantEventAction.CONFIGURATION_CREATED,
         details={"configuration_id": configuration.pk},
     )
+
+
+def _enqueue_initial_metering(plant: Plant) -> None:
     from pyracast.metering.models import EpiasConnection
     from pyracast.metering.scheduler import enqueue_connection
 

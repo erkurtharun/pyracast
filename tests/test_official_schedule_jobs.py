@@ -22,6 +22,7 @@ from pyracast.epias import (
 )
 from pyracast.metering import official_schedules
 from pyracast.metering.jobs import claim_epias_job, pending_epias_ids, run_epias_job
+from pyracast.metering.market_admission import SOURCE_LOCK
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnectionRevision,
@@ -37,7 +38,6 @@ from pyracast.metering.official_schedule_discovery import (
     dispatch_official_schedule_discovery,
     run_official_schedule_discovery,
 )
-from pyracast.metering.official_schedule_gate import SOURCE_LOCK
 from pyracast.metering.official_schedule_runtime import (
     claim_official_schedule,
     dispatch_official_schedule,

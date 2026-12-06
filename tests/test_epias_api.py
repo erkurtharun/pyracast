@@ -24,6 +24,7 @@ from pyracast.metering.models import (
     EpiasSnapshot,
     EpiasSourceKind,
 )
+from pyracast.metering.status import get_epias_status
 from pyracast.plants.models import Plant, ProductionObservation
 from pyracast.regions.models import Region
 from tests.support.api import verified_admin
@@ -126,7 +127,7 @@ def test_connection_status_reports_archived_settlement_dates() -> None:
     connection = connected_source()
     archive_source(connection, "realtime_generation", {8: "20"})
     archive_source(connection, "settlement_injection", {8: "19"})
-    status = operations.get_epias_status(
+    status = get_epias_status(
         connection.plant_id,
         access=Member(connection.connected_by),
     )

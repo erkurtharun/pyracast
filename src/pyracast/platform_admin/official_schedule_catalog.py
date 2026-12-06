@@ -26,6 +26,44 @@ class ScheduleCatalog:
     has_more: bool
 
 
+def _catalog_options(
+    units: tuple[EpiasScheduleUnit, ...], selector: int | str | None
+) -> list[EpiasScheduleUnit]:
+    counts = Counter(unit.eic for unit in units)
+    return sorted(
+        (
+            unit
+            for unit in units
+            if unit.eic is not None
+            and is_eic(unit.eic)
+            and counts[unit.eic] == 1
+            and (unit.name is None or len(unit.name) <= 300)
+            and (selector is None or selector in (unit.id, unit.eic))
+        ),
+        key=lambda unit: unit.id,
+    )
+
+
+def _read_catalog(
+    organization_id: int,
+    effective_date: date,
+    selector: int | str | None,
+    *,
+    client: EpiasClient | None,
+) -> ScheduleCatalog:
+    provider = client or get_epias_client()
+    units = provider.schedule_units(
+        organization_id, effective_date, deadline=monotonic() + CATALOG_SECONDS
+    )
+    options = _catalog_options(units, selector)
+    return ScheduleCatalog(
+        organization_id,
+        effective_date,
+        tuple(options[:MAX_CATALOG_OPTIONS]),
+        len(options) > MAX_CATALOG_OPTIONS,
+    )
+
+
 class ScheduleCatalogForm(forms.Form):
     organization_id = forms.IntegerField(
         min_value=1,
@@ -69,26 +107,4 @@ class ScheduleCatalogForm(forms.Form):
         organization_id: int = self.cleaned_data["organization_id"]
         effective_date: date = self.cleaned_data["effective_date"]
         selector: str | int | None = self.cleaned_data["unit"]
-        provider = client or get_epias_client()
-        units = provider.schedule_units(
-            organization_id, effective_date, deadline=monotonic() + CATALOG_SECONDS
-        )
-        counts = Counter(unit.eic for unit in units)
-        options = sorted(
-            (
-                unit
-                for unit in units
-                if unit.eic is not None
-                and is_eic(unit.eic)
-                and counts[unit.eic] == 1
-                and (unit.name is None or len(unit.name) <= 300)
-                and (selector is None or selector in (unit.id, unit.eic))
-            ),
-            key=lambda unit: unit.id,
-        )
-        return ScheduleCatalog(
-            organization_id,
-            effective_date,
-            tuple(options[:MAX_CATALOG_OPTIONS]),
-            len(options) > MAX_CATALOG_OPTIONS,
-        )
+        return _read_catalog(organization_id, effective_date, selector, client=client)

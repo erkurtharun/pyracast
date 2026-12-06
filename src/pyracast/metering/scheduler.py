@@ -14,7 +14,7 @@ from django.utils import timezone
 
 from pyracast.background.failures import BACK_OFF, Deferrals, isolate, log_failure
 from pyracast.collection_window import nightly_window
-from pyracast.epias import EpiasError, EpiasPlant
+from pyracast.epias import EpiasError, EpiasPlant, matching_plants
 from pyracast.metering.client import get_epias_client
 from pyracast.metering.models import (
     EpiasCollectionJob,
@@ -62,6 +62,24 @@ def _provider_plant(connection: EpiasConnection, kind: str) -> dict[str, object]
     }
 
 
+def _prior_day(today: date, offset: int) -> date:
+    return today - timedelta(days=offset)
+
+
+def _recent_days(today: date, count: int) -> tuple[date, ...]:
+    return tuple(_prior_day(today, offset) for offset in range(1, count + 1))
+
+
+def _completed_month(today: date, offset: int) -> tuple[date, date]:
+    year, month_index = divmod(today.year * 12 + today.month - 1 - offset, 12)
+    month = month_index + 1
+    return date(year, month, 1), date(year, month, monthrange(year, month)[1])
+
+
+def _completed_months(today: date, count: int) -> tuple[tuple[date, date], ...]:
+    return tuple(_completed_month(today, offset) for offset in range(1, count + 1))
+
+
 def enqueue_connection(
     connection: EpiasConnection, now: datetime, *, initial: bool = False
 ) -> list[int]:
@@ -91,13 +109,14 @@ def enqueue_connection(
         scheduled_for = window[0]
         retry_until = window[1]
     today = scheduled_for.astimezone(MARKET_ZONE).date()
+    yesterday = _prior_day(today, 1)
     if not initial:
         existing_slot = (
             EpiasCollectionJob.objects.filter(
                 connection=connection,
                 connection_revision=connection.revision,
                 configuration=configuration,
-                target_date=today - timedelta(days=1),
+                target_date=yesterday,
                 source_kind=EpiasSourceKind.REALTIME_GENERATION,
                 scheduled_for__gte=scheduled_for,
                 scheduled_for__lt=retry_until,
@@ -110,24 +129,23 @@ def enqueue_connection(
         if existing_slot is not None:
             scheduled_for = existing_slot
     jobs = []
-    for offset in range(1, (HORIZON_DAYS if initial else ROLLING_DAYS) + 1):
+    for day in _recent_days(today, HORIZON_DAYS if initial else ROLLING_DAYS):
         job, _ = EpiasCollectionJob.objects.get_or_create(
             connection=connection,
             plant=plant,
             connection_revision=connection.revision,
             configuration=configuration,
-            target_date=today - timedelta(days=offset),
+            target_date=day,
             source_kind=EpiasSourceKind.REALTIME_GENERATION,
             scheduled_for=scheduled_for,
             defaults={
                 "provider_plant": _provider_plant(connection, EpiasSourceKind.REALTIME_GENERATION),
                 "available_at": now,
-                "retry_until": retry_until if not initial or offset == 1 else None,
+                "retry_until": retry_until if not initial or day == yesterday else None,
             },
         )
         jobs.append(job.pk)
     if connection.settlement_plant_id is not None:
-        month_end = today.replace(day=1) - timedelta(days=1)
         initial_settlement = not (
             EpiasCollectionJob.objects.filter(
                 connection=connection,
@@ -144,9 +162,7 @@ def enqueue_connection(
             if today.weekday() == 0
             else 2
         )
-        offset = 0
-        while offset < minimum_months:
-            month_start = month_end.replace(day=1)
+        for month_start, month_end in _completed_months(today, minimum_months):
             job, _ = EpiasCollectionJob.objects.get_or_create(
                 connection=connection,
                 plant=plant,
@@ -165,23 +181,19 @@ def enqueue_connection(
                 },
             )
             jobs.append(job.pk)
-            month_end = month_start - timedelta(days=1)
-            offset += 1
     return jobs
 
 
 def _horizon(connection: EpiasConnection, today: date) -> dict[tuple[str, date], date | None]:
     slots: dict[tuple[str, date], date | None] = {
-        (EpiasSourceKind.REALTIME_GENERATION, today - timedelta(days=offset)): None
-        for offset in range(ROLLING_DAYS + 1, HORIZON_DAYS + 1)
+        (EpiasSourceKind.REALTIME_GENERATION, day): None
+        for day in _recent_days(today, HORIZON_DAYS)[ROLLING_DAYS:]
     }
     if connection.settlement_plant_id is not None:
-        month_end = today.replace(day=1) - timedelta(days=1)
-        for offset in range(INITIAL_SETTLEMENT_MONTHS):
-            month_start = month_end.replace(day=1)
-            if offset >= ROLLING_MONTHS:
-                slots[(EpiasSourceKind.SETTLEMENT_INJECTION, month_start)] = month_end
-            month_end = month_start - timedelta(days=1)
+        for month_start, month_end in _completed_months(today, INITIAL_SETTLEMENT_MONTHS)[
+            ROLLING_MONTHS:
+        ]:
+            slots[(EpiasSourceKind.SETTLEMENT_INJECTION, month_start)] = month_end
     return slots
 
 
@@ -290,8 +302,8 @@ class _SettlementDirectory:
         plants = self._load()
         if plants is None:
             return None, self._now - SETTLEMENT_RECHECK + SETTLEMENT_RETRY
-        matches = [plant.id for plant in plants if plant.eic == eic]
-        return (matches[0] if len(matches) == 1 else None), self._now
+        matches = matching_plants(plants, eic)
+        return (matches[0].id if len(matches) == 1 else None), self._now
 
     def _load(self) -> tuple[EpiasPlant, ...] | None:
         if self._plants is None and not self._failed:
@@ -337,6 +349,22 @@ def _settlement_due(connection: EpiasConnection, now: datetime) -> bool:
     )
 
 
+def _apply_settlement_lookup(
+    current: EpiasConnection,
+    requested: EpiasConnection,
+    settlement_id: int | None,
+    checked_at: datetime,
+) -> None:
+    if (
+        current.revision == requested.revision
+        and current.eic == requested.eic
+        and current.settlement_plant_id is None
+    ):
+        current.settlement_plant_id = settlement_id
+        current.settlement_checked_at = checked_at
+        current.save(update_fields=("settlement_plant_id", "settlement_checked_at"))
+
+
 def _enqueue_due_connection(
     connection: EpiasConnection, now: datetime, directory: _SettlementDirectory
 ) -> list[int]:
@@ -353,24 +381,16 @@ def _enqueue_due_connection(
         current = EpiasConnection.objects.select_for_update().filter(pk=connection.pk).first()
         if current is None:
             return identifiers
-        if (
-            check_settlement
-            and current.revision == connection.revision
-            and current.eic == connection.eic
-            and current.settlement_plant_id is None
-        ):
-            current.settlement_plant_id = settlement_id
-            current.settlement_checked_at = checked_at
-            current.save(update_fields=("settlement_plant_id", "settlement_checked_at"))
+        if check_settlement:
+            _apply_settlement_lookup(current, connection, settlement_id, checked_at)
         configuration = plant.current_configuration
         if configuration is not None and current.enabled:
             initial_slot = max(current.updated_at, configuration.created_at)
             initial_day = initial_slot.astimezone(MARKET_ZONE).date()
-            oldest_day = initial_day - timedelta(days=90)
-            first_month = initial_day.year * 12 + initial_day.month - 1 - INITIAL_SETTLEMENT_MONTHS
-            year, month = divmod(first_month, 12)
-            oldest_month = date(year, month + 1, 1)
-            oldest_month_end = date(year, month + 1, monthrange(year, month + 1)[1])
+            oldest_day = _prior_day(initial_day, HORIZON_DAYS)
+            oldest_month, oldest_month_end = _completed_month(
+                initial_day, INITIAL_SETTLEMENT_MONTHS
+            )
             missing_settlement = (
                 connection.settlement_plant_id is not None
                 and not EpiasCollectionJob.objects.filter(

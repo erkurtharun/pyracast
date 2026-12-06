@@ -46,7 +46,6 @@ type PlanSource = Literal["epias_first_kgup", "company"]
 type PlanAvailability = Literal["available", "missing_mapping", "missing_plan", "not_applicable"]
 type PlanReplayVerifier = Callable[[int, set[int]], dict[int, bool]]
 PLAN_MODES = ("live", "historical", "automatic")
-PLAN_SOURCES = ("epias_first_kgup", "company")
 PLAN_AVAILABILITIES: tuple[str, ...] = get_args(PlanAvailability.__value__)
 HOUR = timedelta(hours=1)
 

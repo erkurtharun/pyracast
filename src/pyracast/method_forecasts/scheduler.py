@@ -43,10 +43,10 @@ from .assemble import slot_day
 from .fetching import LATE, RunOutcome
 from .gate import gate_run
 from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
+from .slots import WAITING, claimable_slots, issuable
 
 logger = logging.getLogger(__name__)
 DEFERRED = Deferrals(BACK_OFF)
-WAITING = (SlotStatus.PENDING, SlotStatus.RETRY)
 TOMORROW_DUE_AFTER = timedelta(minutes=20)
 LATE_MORNINGS_DAYS = 14
 LATE_MORNINGS_MINIMUM = 3
@@ -93,25 +93,6 @@ def _schedule_enrolled(now: datetime) -> None:
         name=lambda facts: str(facts.plant_id),
         back_off=lambda facts: DEFERRED.defer(facts.plant_id, now),
     )
-
-
-def issuable() -> Q:
-    return (
-        active_plant("plant__")
-        & approved_at_current_revision("plant__region__")
-        & Q(plant__region__timezone__in=QUALIFIED_ZONES)
-    )
-
-
-def _claimable_slots(now: datetime) -> QuerySet[MethodSlotJob]:
-    return MethodSlotJob.objects.filter(
-        Q(status__in=WAITING) | claimable(SlotStatus.RUNNING, now),
-        available_at__lte=now,
-    )
-
-
-def due_slot_jobs(now: datetime) -> QuerySet[MethodSlotJob]:
-    return _claimable_slots(now).filter(issuable())
 
 
 def awaiting_method_issue(now: datetime) -> Q:
@@ -276,7 +257,7 @@ def _pending(now: datetime) -> list[int]:
         Q(plant__region__status=RegionStatus.PENDING) | outside_update_zone
     )
     return list(
-        _claimable_slots(now)
+        claimable_slots(now)
         .filter(issuable() | changed_region)
         .order_by("available_at", "pk")
         .values_list("pk", flat=True)[:PUBLISH_BATCH]

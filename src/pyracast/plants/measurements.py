@@ -323,25 +323,37 @@ def select_plant_meter(
     )
     hours: dict[datetime, Measurement] = {}
     dropped = 0
-    hour_length = timedelta(hours=1)
     for configuration in configurations:
-        valid_hours: dict[datetime, Measurement] = {}
-        for row in selected[configuration.pk].effective:
-            start_at = row.starts_at.astimezone(UTC)
-            end_at = row.ends_at.astimezone(UTC)
-            first_hour = start_at.replace(minute=0, second=0, microsecond=0)
-            overlapping_hour = first_hour
-            while overlapping_hour < end_at:
-                hours.pop(overlapping_hour, None)
-                overlapping_hour += hour_length
-            if row.quality != "valid":
-                continue
-            if start_at != first_hour or end_at - start_at != hour_length:
-                dropped += 1
-                continue
-            valid_hours[start_at] = replace(row, starts_at=start_at, ends_at=end_at)
-        hours.update(valid_hours)
+        valid, overlapping, discarded = _configuration_hours(selected[configuration.pk].effective)
+        for hour in overlapping:
+            hours.pop(hour, None)
+        hours.update(valid)
+        dropped += discarded
     return [hours[start_at] for start_at in sorted(hours)], dropped
+
+
+def _configuration_hours(
+    rows: Sequence[Measurement],
+) -> tuple[dict[datetime, Measurement], set[datetime], int]:
+    hour_length = timedelta(hours=1)
+    valid_hours: dict[datetime, Measurement] = {}
+    overlapping: set[datetime] = set()
+    dropped = 0
+    for row in rows:
+        start_at = row.starts_at.astimezone(UTC)
+        end_at = row.ends_at.astimezone(UTC)
+        first_hour = start_at.replace(minute=0, second=0, microsecond=0)
+        hour = first_hour
+        while hour < end_at:
+            overlapping.add(hour)
+            hour += hour_length
+        if row.quality != "valid":
+            continue
+        if start_at != first_hour or end_at - start_at != hour_length:
+            dropped += 1
+            continue
+        valid_hours[start_at] = replace(row, starts_at=start_at, ends_at=end_at)
+    return valid_hours, overlapping, dropped
 
 
 def select_provider_measurements(

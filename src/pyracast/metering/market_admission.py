@@ -67,3 +67,9 @@ def due(now: datetime) -> Q:
         & (Q(dispatched_at__isnull=True) | Q(dispatched_at__lte=now - DISPATCH_RESERVATION))
         & Q(available_at__lte=now)
     )
+
+
+def refused_call(error: Exception | None) -> tuple[str, str]:
+    if isinstance(error, EpiasError) and error.call is not None:
+        return error.call, error.transport or str(error.http_status)
+    return "", ""

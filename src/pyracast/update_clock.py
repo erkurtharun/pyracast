@@ -7,6 +7,8 @@ WINDOW_CHECKS_UTC = tuple(time(5, minute, tzinfo=UTC) for minute in (40, 45, 50,
 CATCH_UP_CHECKS_UTC = tuple(
     time(hour, minute, tzinfo=UTC) for hour in (6, 7, 8) for minute in (25, 55)
 )
+QUIET_BEFORE = timedelta(minutes=10)
+QUIET_AFTER = timedelta(minutes=30)
 QUALIFIED_ZONES = frozenset({"Europe/Istanbul"})
 
 
@@ -42,3 +44,26 @@ def morning_clock(day: date, zone: str) -> str:
 
 def qualified_zone(name: str) -> bool:
     return name in QUALIFIED_ZONES
+
+
+def update_times(now: datetime, *, through: datetime | None = None) -> tuple[datetime, ...]:
+    today = now.astimezone(UTC).date()
+    last = (through or now).astimezone(UTC).date()
+    return tuple(
+        datetime.combine(today + timedelta(days=offset), MORNING_UTC)
+        for offset in range(-1, (last - today).days + 2)
+    )
+
+
+def in_update_window(now: datetime) -> bool:
+    return any(slot - QUIET_BEFORE <= now <= slot + QUIET_AFTER for slot in update_times(now))
+
+
+def update_windows(now: datetime, horizon: timedelta) -> tuple[tuple[datetime, datetime], ...]:
+    end = now + horizon
+    windows: list[tuple[datetime, datetime]] = []
+    for slot in update_times(now, through=end):
+        first, last = max(now, slot - QUIET_BEFORE), min(end, slot + QUIET_AFTER)
+        if first <= last:
+            windows.append((first, last))
+    return tuple(windows)

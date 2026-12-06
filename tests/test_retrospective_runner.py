@@ -30,7 +30,7 @@ from pyracast.metering.models import (
 from pyracast.method_forecasts import retrospective_runtime
 from pyracast.method_forecasts.models import RetrospectiveUnit
 from pyracast.method_forecasts.retrospective import due_units, start_retrospective
-from pyracast.method_forecasts.retrospective_throttle import live_priority, update_windows
+from pyracast.method_forecasts.retrospective_throttle import live_priority
 from pyracast.method_forecasts.scheduler import dispatch_method_issues
 from pyracast.orchestration import dispatcher
 from pyracast.orchestration.delivery_health import delivery_health
@@ -45,7 +45,7 @@ from pyracast.orchestration.kinds import (
 )
 from pyracast.plants.models import CalibrationRun, MethodIssue, MountingType, PlantConfiguration
 from pyracast.trash import trash_region
-from pyracast.update_clock import morning_of
+from pyracast.update_clock import morning_of, update_windows
 from tests.support.concurrency import committed_elsewhere, paused_in
 from tests.support.domain import System
 from tests.support.metering import FixtureClient, connect

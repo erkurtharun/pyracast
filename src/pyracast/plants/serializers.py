@@ -62,10 +62,10 @@ from pyracast.plants.parameters import (
 from pyracast.plants.plan_comparison import (
     PLAN_AVAILABILITIES,
     PLAN_MODES,
-    PLAN_SOURCES,
     PlanComparisonDay,
     PlanComparisonHour,
     PlanComparisonSummary,
+    PlanSource,
 )
 from pyracast.plants.plan_financial_scenario import PlanFinancialScenario
 from pyracast.plants.production_changes import PRODUCTION_BATCH_LIMIT, ROW_TIME_INVALID
@@ -421,6 +421,18 @@ class ForecastTimeField(SingleQueryValue, serializers.RegexField):
     pass
 
 
+_CUSTOMER_PLAN_SOURCES: dict[PlanSource, str] = {
+    "epias_first_kgup": "epias_first_kgup",
+    "company": "company",
+}
+_INTERNAL_PLAN_SOURCES = {public: internal for internal, public in _CUSTOMER_PLAN_SOURCES.items()}
+
+
+class _ComparisonSourceOutput(serializers.ChoiceField):
+    def to_representation(self, value: Any) -> Any:
+        return _CUSTOMER_PLAN_SOURCES.get(value, value)
+
+
 class PerformanceQuery(InputSerializer):
     start_date = serializers.DateField(required=False)
     end_date = serializers.DateField(required=False)
@@ -431,10 +443,13 @@ class PerformanceQuery(InputSerializer):
         error_messages={"invalid": UNKNOWN_FORECAST_TIME, "blank": UNKNOWN_FORECAST_TIME},
     )
     plan_mode = SingleChoice(choices=PLAN_MODES, default="live")
-    plan_source = SingleChoice(choices=PLAN_SOURCES, required=False)
+    plan_source = SingleChoice(choices=tuple(_INTERNAL_PLAN_SOURCES), required=False)
 
     def validate_forecast_time(self, value: str) -> time:
         return time.fromisoformat(value)
+
+    def validate_plan_source(self, value: str) -> PlanSource:
+        return _INTERNAL_PLAN_SOURCES[value]
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         if attrs["plan_mode"] == "automatic" and attrs.get("plan_source") == "company":
@@ -479,7 +494,7 @@ class PlanComparisonHourOutput(serializers.Serializer[PlanComparisonHour]):
 
 
 class PlanComparisonDayOutput(serializers.Serializer[PlanComparisonDay]):
-    source = serializers.ChoiceField(choices=PLAN_SOURCES)  # type: ignore[assignment]
+    source = _ComparisonSourceOutput(choices=tuple(_INTERNAL_PLAN_SOURCES))  # type: ignore[assignment]
     measurement_basis = serializers.ChoiceField(choices=MeasurementBasis.choices, allow_null=True)
     measurement_basis_matches = serializers.BooleanField()
     decision_at = serializers.DateTimeField(allow_null=True)
@@ -520,7 +535,7 @@ class PlanFinancialScenarioOutput(serializers.Serializer[PlanFinancialScenario])
 
 class PlanComparisonOutput(serializers.Serializer[PlanComparisonSummary]):
     mode = serializers.ChoiceField(choices=PLAN_MODES)
-    source = serializers.ChoiceField(choices=PLAN_SOURCES)  # type: ignore[assignment]
+    source = _ComparisonSourceOutput(choices=tuple(_INTERNAL_PLAN_SOURCES))  # type: ignore[assignment]
     availability = serializers.ChoiceField(choices=PLAN_AVAILABILITIES)
     live_forecast_days = serializers.IntegerField()
     historical_forecast_days = serializers.IntegerField()

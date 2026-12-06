@@ -12,6 +12,7 @@ from django.core.paginator import Page, Paginator
 from pyracast.background.lease import holding
 from pyracast.plants.models import MethodIssueStatus
 from pyracast.regions.models import RegionStatus
+from pyracast.update_clock import in_update_window, update_windows
 
 from .gate import DAY
 from .models import RequestStatus, RetrospectiveRequest, RetrospectiveUnit, UnitOutcome, UnitStatus
@@ -23,7 +24,7 @@ from .retrospective import (
     _selected_request,
     due_units,
 )
-from .retrospective_throttle import in_update_window, live_priority, live_work_open, update_windows
+from .retrospective_throttle import live_priority, live_work_open
 
 FAILURE_ORDER = (
     MethodIssueStatus.TOO_FEW_MEMBERS,

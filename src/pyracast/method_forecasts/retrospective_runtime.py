@@ -30,13 +30,14 @@ from pyracast.plants.models import (
 )
 from pyracast.provider_retry import next_retry_at
 from pyracast.regions.models import RegionStatus
+from pyracast.update_clock import in_update_window
 
 from . import issue
 from .assemble import horizons
 from .inputs import WeatherSite, prepare
 from .models import RequestStatus, RetrospectiveRequest, RetrospectiveUnit, UnitOutcome, UnitStatus
 from .retrospective import due_units, issue_keys
-from .retrospective_throttle import in_update_window, live_priority, quiet, unit_in_flight
+from .retrospective_throttle import live_priority, quiet, unit_in_flight
 from .runtime import lock_plant, plant_facts, refusal
 
 logger = logging.getLogger(__name__)

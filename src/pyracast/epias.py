@@ -74,6 +74,10 @@ class EpiasPlant:
     short_name: str
 
 
+def matching_plants(plants: tuple[EpiasPlant, ...], eic: str | None) -> tuple[EpiasPlant, ...]:
+    return tuple(plant for plant in plants if plant.eic == eic)
+
+
 @dataclass(frozen=True)
 class EpiasReading:
     timestamp: datetime
@@ -586,7 +590,7 @@ class EpiasClient:
         return self._list_plants("injection-quantity-powerplant-list")
 
     def resolve_settlement_plant(self, eic: str) -> EpiasPlant | None:
-        matches = [plant for plant in self.list_settlement_plants() if plant.eic == eic]
+        matches = matching_plants(self.list_settlement_plants(), eic)
         if len(matches) > 1:
             raise EpiasError("ambiguous_epias_eic")
         return matches[0] if matches else None

@@ -32,9 +32,9 @@ from pyracast.metering.models import (
 from pyracast.metering.operations import (
     connect_epias,
     disconnect_epias,
-    get_epias_status,
 )
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
+from pyracast.metering.status import get_epias_status
 from pyracast.plants.models import Plant, PlantEvent
 from pyracast.regions.models import Region
 from pyracast.trash import purge_expired

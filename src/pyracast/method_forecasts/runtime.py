@@ -53,7 +53,7 @@ from .checking import (
 from .fetching import COMPUTE_START_LIMIT, KEY_REFUSED, Fetches, RunCheck, RunOutcome, RunRecord
 from .inputs import WeatherSite, dated_facts, prepare, recorded_in_cell
 from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
-from .scheduler import WAITING
+from .slots import WAITING
 
 logger = logging.getLogger(__name__)
 

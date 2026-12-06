@@ -47,6 +47,14 @@ class EpiasLease:
     token: uuid.UUID
 
 
+@dataclass(frozen=True)
+class DailyProduction:
+    target_date: date
+    raw_payload: dict[str, object]
+    readings: list[dict[str, object]]
+    complete: bool
+
+
 def _locked_job(job_id: int) -> EpiasCollectionJob | None:
     hint = (
         EpiasCollectionJob.objects.filter(pk=job_id)
@@ -184,16 +192,15 @@ def _schedule_retry(job: EpiasCollectionJob, now: datetime, delay: timedelta) ->
         job.status = EpiasJobStatus.FAILED
 
 
-def _publish(lease: EpiasLease, data: EpiasDay, now: datetime) -> bool:
-    clock = Clock(now)
+def _daily_production(data: EpiasDay) -> list[DailyProduction]:
     raw = json.loads(data.raw_payload)
-    end_day = lease.job.period_end_day or lease.job.target_date
-    daily: list[tuple[date, dict[str, object], list[dict[str, object]], bool]] = []
-    for offset in range((end_day - lease.job.target_date).days + 1):
-        target_date = lease.job.target_date + timedelta(days=offset)
+    end_day = data.end_day or data.day
+    daily = []
+    for offset in range((end_day - data.day).days + 1):
+        target_date = data.day + timedelta(days=offset)
         rows = [row for row in data.readings if row.timestamp.date() == target_date]
         day_raw = raw
-        if lease.job.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION:
+        if data.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION:
             day_raw = {
                 "items": [
                     item
@@ -219,8 +226,14 @@ def _publish(lease: EpiasLease, data: EpiasDay, now: datetime) -> bool:
             and {row.hour for row in rows} == {f"{hour:02}:00" for hour in range(24)}
             and all(row.total is not None for row in rows)
         )
-        daily.append((target_date, day_raw, readings, complete))
-    complete = all(item[3] for item in daily)
+        daily.append(DailyProduction(target_date, day_raw, readings, complete))
+    return daily
+
+
+def _publish(lease: EpiasLease, data: EpiasDay, now: datetime) -> bool:
+    clock = Clock(now)
+    daily = _daily_production(data)
+    complete = all(day.complete for day in daily)
     with transaction.atomic():
         job = _locked_job(lease.job.pk)
         now = clock.now()
@@ -229,14 +242,14 @@ def _publish(lease: EpiasLease, data: EpiasDay, now: datetime) -> bool:
         if not _current(job):
             job.status = EpiasJobStatus.SUPERSEDED
         else:
-            for target_date, day_raw, readings, day_complete in daily:
+            for day in daily:
                 digest = hashlib.sha256(
-                    json.dumps(day_raw, sort_keys=True, separators=(",", ":")).encode()
+                    json.dumps(day.raw_payload, sort_keys=True, separators=(",", ":")).encode()
                 ).hexdigest()
                 EpiasSnapshot.objects.get_or_create(
                     job=job,
                     attempt=job.attempts,
-                    target_date=target_date,
+                    target_date=day.target_date,
                     defaults={
                         "connection_id": job.connection_id,
                         "configuration_id": job.configuration_id,
@@ -245,10 +258,10 @@ def _publish(lease: EpiasLease, data: EpiasDay, now: datetime) -> bool:
                         "endpoint": data.endpoint,
                         "collected_at": data.collected_at,
                         "available_at": now,
-                        "raw_payload": day_raw,
-                        "readings": readings,
+                        "raw_payload": day.raw_payload,
+                        "readings": day.readings,
                         "content_sha256": digest,
-                        "complete": day_complete,
+                        "complete": day.complete,
                     },
                 )
             if complete:

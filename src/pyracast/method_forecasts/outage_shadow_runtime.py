@@ -29,7 +29,6 @@ from pyracast.incidents.candidates import with_evidence_meter
 from pyracast.incidents.models import OutageCandidateEvidence
 from pyracast.method_forecasts.models import OutageShadowSample
 from pyracast.method_forecasts.outage_shadow import evaluate_outage_shadow, with_outage_scope
-from pyracast.method_forecasts.retrospective_throttle import update_windows
 from pyracast.plants.models import (
     MethodIssue,
     MethodIssueOrigin,
@@ -38,6 +37,7 @@ from pyracast.plants.models import (
     active_plant,
 )
 from pyracast.regions.models import RegionStatus
+from pyracast.update_clock import update_windows
 
 logger = logging.getLogger(__name__)
 BATCH = 20

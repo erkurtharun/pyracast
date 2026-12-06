@@ -11,6 +11,7 @@ from django.utils.translation import gettext as _
 
 from pyracast.accounts.authorization import require_platform_admin
 from pyracast.epias import TIMEZONE
+from pyracast.metering.market_admission import job_retry_at, shared_provider_pause_until
 from pyracast.metering.models import (
     EpiasJobError,
     EpiasJobStatus,
@@ -21,7 +22,6 @@ from pyracast.metering.models import (
     OfficialScheduleSource,
     ScheduleDiscoveryJob,
 )
-from pyracast.metering.official_schedule_gate import job_retry_at, shared_provider_pause_until
 from pyracast.metering.official_schedule_precedence import (
     preferred_schedule_days,
     preferred_schedule_mappings,

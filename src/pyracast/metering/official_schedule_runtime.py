@@ -17,6 +17,13 @@ from pyracast.background.failures import BACK_OFF, log_failure, publish_after
 from pyracast.background.lease import owns, release, take
 from pyracast.background.retry_policy import PROVIDER_JOB
 from pyracast.epias import CREDENTIALS_MISSING, EpiasCredentialsError, EpiasError
+from pyracast.metering.market_admission import (
+    due,
+    job_retry_at,
+    provider_available,
+    provider_cooldown,
+    refused_call,
+)
 from pyracast.metering.models import (
     EpiasJobError,
     EpiasJobStatus,
@@ -24,12 +31,6 @@ from pyracast.metering.models import (
     OfficialScheduleJob,
     OfficialScheduleSnapshot,
     ScheduleDiscoveryJob,
-)
-from pyracast.metering.official_schedule_gate import (
-    due,
-    job_retry_at,
-    provider_available,
-    provider_cooldown,
 )
 from pyracast.metering.official_schedule_precedence import preferred_schedule_mappings
 from pyracast.metering.official_schedule_scheduler import (
@@ -193,18 +194,12 @@ def _pending_reason(job: OfficialScheduleJob, now: datetime, reason: EpiasJobErr
     return reason
 
 
-def _failed_call(error: Exception | None) -> tuple[str, str]:
-    if isinstance(error, EpiasError) and error.call is not None:
-        return error.call, error.transport or str(error.http_status)
-    return "", ""
-
-
 @transaction.atomic
 def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collected: bool) -> bool:
     job = _lease_row(lease, now)
     if job is None:
         return False
-    job.last_call, job.last_call_status = _failed_call(error)
+    job.last_call, job.last_call_status = refused_call(error)
     job.provider_pause_until, rate_limited = provider_cooldown(now, error)
     job.attempts -= int(rate_limited)
     if not _available(job) or (
@@ -296,7 +291,7 @@ def run_official_schedule_job(job_id: int, *, now: datetime | None = None) -> bo
         )
     except Exception as failed:
         error = failed
-        call, status = _failed_call(failed)
+        call, status = refused_call(failed)
         log_failure(
             logger,
             "official_schedule_fetch_failed",

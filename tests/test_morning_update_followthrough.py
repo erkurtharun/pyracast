@@ -22,12 +22,12 @@ from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.operator import store_facts
 from pyracast.method_forecasts.retrospective import Slot, computable_period, requested_slots
-from pyracast.method_forecasts.retrospective_throttle import in_update_window
 from pyracast.method_forecasts.scheduler import regions_missing_tomorrow
 from pyracast.orchestration.delivery_health import Window, check, delivery_health, listed
 from pyracast.orchestration.dispatcher import record_dispatch_phase
 from pyracast.plants.models import MethodIssueOrigin, Plant, PlantMethodFacts
 from pyracast.regions.models import Region
+from pyracast.update_clock import in_update_window
 from tests.support.api import verified_admin
 from tests.support.delivery_health import answering_broker, recent_forecast, weather_issue
 from tests.support.domain import System

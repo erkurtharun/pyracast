@@ -35,7 +35,6 @@ from pyracast.method_forecasts.outage_sources import (
     satellite_request,
     solcast_hours,
 )
-from pyracast.method_forecasts.retrospective_throttle import update_windows
 from pyracast.openmeteo.access import configured_access
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.satellite import (
@@ -70,6 +69,7 @@ from pyracast.plants.outage_signals import (
 )
 from pyracast.plants.transfer import transfer_model
 from pyracast.regions.models import Region, approved_at_current_revision
+from pyracast.update_clock import update_windows
 
 logger = logging.getLogger(__name__)
 DAY = timedelta(days=1)
