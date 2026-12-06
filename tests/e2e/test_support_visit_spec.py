@@ -12,6 +12,7 @@ from pyracast.plants.parameters import PlantParameters
 from tests.support.browser import (
     Gateway,
     issue_forecast_days,
+    live_settings,
     run_spec,
     seed_accounts,
     seed_forecast_days,
@@ -47,17 +48,20 @@ def test_a_support_visit_opens_forecast_edits_with_a_passkey_and_leaves(
     assert energy > 0
     total = energy.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     other = seed_other_workspace()
-    run_spec(
-        "support-visit.spec.ts",
-        web_gateway,
-        BROWSER_CONSOLE_EMAIL=accounts.console.email,
-        BROWSER_ADMIN_PASSWORD=accounts.password,
-        BROWSER_CONSOLE_RECOVERY_CODES=accounts.console_codes,
-        BROWSER_SUPPORT_TENANT=str(accounts.system.tenant.pk),
-        BROWSER_SUPPORT_OTHER=str(other.tenant.pk),
-        BROWSER_DATE=days.target.isoformat(),
-        BROWSER_FORECAST_TOTAL=f"{total:,.2f} MWh",
-    )
+    origin = f"http://localhost:{web_gateway.server_port}"
+    with live_settings(origin):
+        run_spec(
+            "support-visit.spec.ts",
+            web_gateway,
+            origin=origin,
+            BROWSER_CONSOLE_EMAIL=accounts.console.email,
+            BROWSER_ADMIN_PASSWORD=accounts.password,
+            BROWSER_CONSOLE_RECOVERY_CODES=accounts.console_codes,
+            BROWSER_SUPPORT_TENANT=str(accounts.system.tenant.pk),
+            BROWSER_SUPPORT_OTHER=str(other.tenant.pk),
+            BROWSER_DATE=days.target.isoformat(),
+            BROWSER_FORECAST_TOTAL=f"{total:,.2f} MWh",
+        )
     assert SupportRead.objects.filter(
         visit__user=accounts.console,
         visit__tenant_id=system.tenant.pk,
