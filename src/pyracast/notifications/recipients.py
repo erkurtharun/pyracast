@@ -665,7 +665,7 @@ def erase_account_recipients(
         key__in=departure.exclusive_keys, delivery__schedule__region_id__in=region_ids
     ).values_list("pk", flat=True)
     changes[DeliveryRecipient._meta.label] += _apply_delivery_withdrawal(
-        _unauthorized_schedule_keys(schedule_keys, leaving=leaving),
+        _unauthorized_open_candidates(schedule_keys, leaving=leaving),
         remove_unmarked=True,
         exclusive=set(exclusive),
     )
@@ -692,44 +692,45 @@ def withdraw_open_candidates(
     leaving: Collection[int] = (),
 ) -> int:
     return _apply_delivery_withdrawal(
-        _unauthorized_schedule_keys(schedule_keys, leaving=leaving),
+        _unauthorized_open_candidates(schedule_keys, leaving=leaving),
         remove_unmarked=remove_unmarked,
     )
 
 
 def _apply_delivery_withdrawal(
-    unauthorized: Mapping[int, set[str]], *, remove_unmarked: bool, exclusive: Collection[int] = ()
+    unauthorized_by_delivery: Mapping[int, set[int]],
+    *,
+    remove_unmarked: bool,
+    exclusive: Collection[int] = (),
 ) -> int:
-    if not unauthorized and not exclusive:
+    if not unauthorized_by_delivery and not exclusive:
         return 0
     # Transport completion locks only the delivery itself and can finish while its region is locked.
-    open_deliveries = list(
+    open_deliveries = (
         NotificationDelivery.objects.filter(
-            schedule_id__in=unauthorized, status__in=OPEN_DELIVERIES
+            pk__in=unauthorized_by_delivery, status__in=OPEN_DELIVERIES
         )
         .select_for_update(of=("self",))
         .order_by("pk")
         .values_list("pk", flat=True)
     )
-    matches = Q(pk__in=exclusive)
-    if open_deliveries:
-        matching_keys = Q()
-        schedules_by_keys: dict[frozenset[str], set[int]] = defaultdict(set)
-        for schedule_id, schedule_keys in unauthorized.items():
-            schedules_by_keys[frozenset(schedule_keys)].add(schedule_id)
-        for keys, schedules in schedules_by_keys.items():
-            matching_keys |= Q(delivery__schedule_id__in=schedules, key__in=keys)
-        matches |= Q(delivery_id__in=open_deliveries) & matching_keys
-    candidates = (
-        DeliveryRecipient.objects.filter(matches)
+    candidate_ids = set(exclusive)
+    for delivery_id in open_deliveries:
+        candidate_ids.update(unauthorized_by_delivery[delivery_id])
+    locked_candidates = (
+        DeliveryRecipient.objects.filter(pk__in=candidate_ids)
         .select_for_update(of=("self",))
         .order_by("pk")
-        .values_list("pk", "revoked", "delivery__transmit_started_at")
     )
+    if not remove_unmarked:
+        unrevoked = locked_candidates.filter(revoked=False).values("pk")
+        return DeliveryRecipient.objects.filter(pk__in=unrevoked).update(revoked=True)
     remove: list[int] = []
     revoke: list[int] = []
-    for pk, revoked, marker in candidates:
-        if pk in exclusive or (remove_unmarked and marker is None):
+    for pk, revoked, marker in locked_candidates.values_list(
+        "pk", "revoked", "delivery__transmit_started_at"
+    ):
+        if pk in exclusive or marker is None:
             remove.append(pk)
         elif not revoked:
             revoke.append(pk)
@@ -737,24 +738,46 @@ def _apply_delivery_withdrawal(
     return deleted + DeliveryRecipient.objects.filter(pk__in=revoke).update(revoked=True)
 
 
-def _unauthorized_schedule_keys(
+def _unauthorized_open_candidates(
     schedule_keys: Mapping[int, Collection[str]], *, leaving: Collection[int] = ()
-) -> dict[int, set[str]]:
-    if not schedule_keys:
+) -> dict[int, set[int]]:
+    schedules_by_keys: dict[frozenset[str], set[int]] = defaultdict(set)
+    for schedule_id, keys in schedule_keys.items():
+        if keys:
+            schedules_by_keys[frozenset(keys)].add(schedule_id)
+    if not schedules_by_keys:
         return {}
-    schedules = list(
-        ReminderSchedule.objects.filter(pk__in=schedule_keys).values_list(
-            "pk", "region__tenant_id", "include_workspace_members"
+    matches = Q()
+    for keys, schedule_ids in schedules_by_keys.items():
+        matches |= Q(delivery__schedule_id__in=schedule_ids, key__in=keys)
+    candidates = list(
+        DeliveryRecipient.objects.filter(matches, delivery__status__in=OPEN_DELIVERIES)
+        .order_by()
+        .values_list(
+            "pk",
+            "key",
+            "delivery_id",
+            "delivery__schedule_id",
+            "delivery__schedule__region__tenant_id",
+            "delivery__schedule__include_workspace_members",
         )
     )
-    explicit = explicit_recipients(schedule_keys)
-    members = workspaces({tenant_id for _, tenant_id, _ in schedules}, leaving=leaving)
-    result: dict[int, set[str]] = {}
-    for schedule_id, tenant_id, include in schedules:
-        authorized = {
+    if not candidates:
+        return {}
+    schedules = {
+        schedule_id: (tenant_id, include) for _, _, _, schedule_id, tenant_id, include in candidates
+    }
+    explicit = explicit_recipients(schedules)
+    members = workspaces({tenant_id for tenant_id, _ in schedules.values()}, leaving=leaving)
+    authorized = {
+        schedule_id: {
             recipient_key(address)
             for address in effective(include, explicit.get(schedule_id, []), members[tenant_id])
         }
-        if unauthorized := set(schedule_keys[schedule_id]) - authorized:
-            result[schedule_id] = unauthorized
+        for schedule_id, (tenant_id, include) in schedules.items()
+    }
+    result: dict[int, set[int]] = defaultdict(set)
+    for candidate_id, key, delivery_id, schedule_id, _, _ in candidates:
+        if key not in authorized[schedule_id]:
+            result[delivery_id].add(candidate_id)
     return result
