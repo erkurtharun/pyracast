@@ -341,6 +341,19 @@ def test_workspace_lock_order(
             assert locked == [table for table in CALIBRATION_LOCK_ORDER if table in locked]
 
 
+def test_removing_an_account_that_is_no_member_of_the_workspace_locks_no_account() -> None:
+    system = make_system()
+    stranger = User.objects.create(username="stranger")
+    Membership.objects.create(user=stranger, tenant=Tenant.objects.create(name="Other workspace"))
+
+    with lock_order() as order:
+        assert remove_workspace_member(system.member, system.tenant.pk, stranger.pk) is False
+
+    assert PERSON not in order.locked
+    assert "accounts_tenant" in order.locked
+    assert order.late == []
+
+
 def reminder_save(system: System) -> Callable[[], object]:
     membership = Membership.objects.get(user=system.member).pk
     settings: dict[str, Any] = {

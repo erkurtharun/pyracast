@@ -290,3 +290,26 @@ def test_hosted_inputs_do_not_enter_customer_paths() -> None:
                     "openmeteo_fetch",
                     "method_forecasts",
                 }
+
+
+def platform_constructions() -> set[str]:
+    return {
+        module
+        for module, tree in _modules()
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and (
+            (isinstance(node.func, ast.Name) and node.func.id == "Platform")
+            or (isinstance(node.func, ast.Attribute) and node.func.attr == "Platform")
+        )
+    }
+
+
+def test_only_the_console_and_operator_commands_act_as_the_platform() -> None:
+    constructions = platform_constructions()
+    assert constructions
+    assert {
+        module
+        for module in constructions
+        if _layer(module) != "platform_admin" and ".management.commands." not in module
+    } == set()

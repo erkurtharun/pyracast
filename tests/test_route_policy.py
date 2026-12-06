@@ -1,13 +1,17 @@
+import inspect
 import json
 import re
 from collections.abc import Callable, Iterator
+from dataclasses import fields
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 import pytest
 from django.contrib.auth.models import User
+from django.db import transaction
+from django.http import HttpRequest
 from django.test import Client, override_settings
 from django.urls import URLPattern, URLResolver, get_resolver, path
 from django.utils import timezone
@@ -16,9 +20,19 @@ from rest_framework.response import Response
 from rest_framework.test import APIRequestFactory
 from rest_framework.views import APIView
 
-from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
+from pyracast.accounts import authorization
+from pyracast.accounts.models import Membership, SupportVisit, Tenant, WorkspaceRole
 from pyracast.api.permissions import ROUTE_POLICIES, Access, Policy, RoutePolicy
 from pyracast.api.session import SessionView
+from pyracast.change_requests.models import ChangeRequest
+from pyracast.change_requests.operations import (
+    mark_all_seen,
+    mark_seen,
+    submit_incident,
+    submit_production,
+    withdraw_request,
+)
+from pyracast.errors import ErrorCode, ForbiddenError
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from tests.support.api import verified_admin
@@ -27,15 +41,17 @@ from tests.support.support_visits import (
     open_path,
     operator_in_visit,
     operator_session,
+    reads,
     support_headers,
     visits,
 )
+from tests.support.workspace_screens import workspace_screens
 
 OPENAPI = Path(__file__).resolve().parents[1] / "web" / "openapi.json"
 TENANT = "api/tenants/<int:tenant_id>/"
 REGION = TENANT + "regions/<int:region_id>/"
 PLANT = REGION + "plants/<int:plant_id>/"
-PUBLIC, ACCOUNT, MEMBER, ADMIN = "public", "account", "member", "admin"
+PUBLIC, ACCOUNT, MEMBER, ADMIN, PERSONAL = "public", "account", "member", "admin", "personal"
 FORECAST, DAYS, IMPORT, SUBMISSION, INVITATION = (
     "forecast",
     "days",
@@ -55,9 +71,9 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     TENANT + "change-requests/<int:request_id>/": {"GET": (MEMBER, None)},
     TENANT + "change-requests/<int:request_id>/approve/": {"POST": (ADMIN, None)},
     TENANT + "change-requests/<int:request_id>/reject/": {"POST": (ADMIN, None)},
-    TENANT + "change-requests/<int:request_id>/seen/": {"POST": (MEMBER, None)},
-    TENANT + "change-requests/seen/": {"POST": (MEMBER, None)},
-    TENANT + "change-requests/<int:request_id>/withdraw/": {"POST": (MEMBER, None)},
+    TENANT + "change-requests/<int:request_id>/seen/": {"POST": (PERSONAL, None)},
+    TENANT + "change-requests/seen/": {"POST": (PERSONAL, None)},
+    TENANT + "change-requests/<int:request_id>/withdraw/": {"POST": (PERSONAL, None)},
     TENANT + "invitations/": {"GET": (ADMIN, None), "POST": (ADMIN, None)},
     TENANT + "invitations/<int:invitation_id>/": {"DELETE": (ADMIN, None)},
     TENANT + "invitations/<int:invitation_id>/resend/": {"POST": (ADMIN, None)},
@@ -77,8 +93,8 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     REGION + "restore/": {"POST": (ADMIN, SUBMISSION)},
     REGION + "resubmit/": {"POST": (ADMIN, SUBMISSION)},
     PLANT: {"PUT": (ADMIN, None)},
-    PLANT + "change-requests/incidents/": {"POST": (MEMBER, SUBMISSION)},
-    PLANT + "change-requests/production/": {"POST": (MEMBER, IMPORT)},
+    PLANT + "change-requests/incidents/": {"POST": (PERSONAL, SUBMISSION)},
+    PLANT + "change-requests/production/": {"POST": (PERSONAL, IMPORT)},
     PLANT + "days/": {"GET": (MEMBER, DAYS)},
     PLANT + "forecast/": {"GET": (MEMBER, FORECAST)},
     PLANT + "outage-candidates/": {"GET": (MEMBER, None)},
@@ -108,6 +124,7 @@ REFUSALS: dict[str, dict[str, tuple[int, str]]] = {
     PUBLIC: {},
     ACCOUNT: SIGNED_OUT,
     MEMBER: NOT_A_MEMBER,
+    PERSONAL: NOT_A_MEMBER,
     ADMIN: {**NOT_A_MEMBER, "viewer": (403, "workspace_admin_required")},
 }
 OK, NO_CONTENT = (200, None), (204, None)
@@ -399,112 +416,50 @@ def test_a_request_that_bypassed_the_url_resolver_is_refused() -> None:
     assert not RoutePolicy().has_permission(request, APIView())
 
 
-SUPPORT_DECISIONS = {
-    TENANT + "change-requests/": {"GET": "inbox"},
-    TENANT + "change-requests/<int:request_id>/": {"GET": "inbox"},
-    TENANT + "change-requests/<int:request_id>/approve/": {"POST": "closed"},
-    TENANT + "change-requests/<int:request_id>/reject/": {"POST": "closed"},
-    TENANT + "change-requests/<int:request_id>/seen/": {"POST": "closed"},
-    TENANT + "change-requests/seen/": {"POST": "closed"},
-    TENANT + "change-requests/<int:request_id>/withdraw/": {"POST": "closed"},
-    TENANT + "invitations/": {"GET": "members", "POST": "closed"},
-    TENANT + "invitations/<int:invitation_id>/": {"DELETE": "closed"},
-    TENANT + "invitations/<int:invitation_id>/resend/": {"POST": "closed"},
-    TENANT + "members/": {"GET": "members"},
-    TENANT + "members/<int:user_id>/": {"DELETE": "closed"},
-    TENANT + "sites/": {"GET": "portfolio", "POST": "closed"},
-    TENANT + "trash/regions/": {"GET": "trash"},
-    REGION: {"DELETE": "closed"},
-    REGION + "location-change-requests/": {"GET": "location", "POST": "closed"},
-    REGION + "location-change-requests/<int:request_id>/withdraw/": {"POST": "closed"},
-    REGION + "plants/": {"GET": "closed", "POST": "closed"},
-    REGION + "reminders/": {"GET": "email", "PUT": "closed"},
-    REGION + "reminders/preview/": {"POST": "closed"},
-    REGION + "restore/": {"POST": "closed"},
-    REGION + "resubmit/": {"POST": "closed"},
-    PLANT: {"PUT": "closed"},
-    PLANT + "change-requests/incidents/": {"POST": "closed"},
-    PLANT + "change-requests/production/": {"POST": "closed"},
-    PLANT + "days/": {"GET": "closed"},
-    PLANT + "forecast/": {"GET": "forecast"},
-    PLANT + "outage-candidates/": {"GET": "outages"},
-    PLANT + "outage-candidates/<int:candidate_id>/confirm/": {"POST": "closed"},
-    PLANT + "outage-candidates/<int:candidate_id>/link/": {"POST": "closed"},
-    PLANT + "outage-candidates/<int:candidate_id>/reject/": {"POST": "closed"},
-    PLANT + "outages/": {"GET": "outages", "POST": "closed"},
-    PLANT + "outages/<int:incident_id>/": {"PUT": "closed"},
-    PLANT + "outages/<int:incident_id>/cancel/": {"POST": "closed"},
-    PLANT + "outages/<int:incident_id>/resolve/": {"POST": "closed"},
-    PLANT + "performance/": {"GET": "comparison"},
-    PLANT + "performance/export/": {"GET": "closed"},
-    PLANT + "production-plan/": {"POST": "closed"},
-    PLANT + "production-source/": {"GET": "production"},
-    PLANT + "production/": {"GET": "production"},
-    PLANT + "production/changes/": {"POST": "closed"},
-    PLANT + "production/preview/": {"POST": "closed"},
+SAFE_METHODS = frozenset({"GET", "HEAD"})
+DENIED = (403, "permission_denied")
+PERSONAL_ROUTES = {
+    TENANT + "change-requests/<int:request_id>/seen/",
+    TENANT + "change-requests/seen/",
+    TENANT + "change-requests/<int:request_id>/withdraw/",
+    PLANT + "change-requests/incidents/",
+    PLANT + "change-requests/production/",
 }
+PROBE_MARKER = "Future route marker"
 
 
-def test_every_tenant_method_has_an_explicit_support_decision() -> None:
-    tenant_methods = {
-        route: {
-            method.upper()
-            for method in view.http_method_names
-            if method not in {"head", "options"} and hasattr(view, method)
-        }
-        for route, view in framework_views().items()
-        if route.startswith(TENANT)
-    }
-    assert {route: set(methods) for route, methods in SUPPORT_DECISIONS.items()} == tenant_methods
-    actual = {
-        route: {method: rule.support or "closed" for method, rule in methods.items()}
+def test_a_policy_holds_only_its_access_and_throttle() -> None:
+    assert [field.name for field in fields(Policy)] == ["access", "throttle"]
+
+
+def test_only_what_a_person_does_for_themself_is_personal() -> None:
+    assert {
+        route
         for route, methods in ROUTE_POLICIES.items()
-        if route.startswith(TENANT)
-    }
-    assert actual == SUPPORT_DECISIONS
-    assert {screen for methods in actual.values() for screen in methods.values()} == {
-        "closed",
-        "portfolio",
-        "forecast",
-        "comparison",
-        "production",
-        "outages",
-        "location",
-        "email",
-        "inbox",
-        "members",
-        "trash",
-    }
+        if any(policy.access == PERSONAL for policy in methods.values())
+    } == PERSONAL_ROUTES
 
 
-@pytest.mark.django_db(transaction=True)
-def test_a_tenant_route_with_no_support_screen_is_closed_by_default(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system = make_system()
-    client, visit = operator_in_visit(system.tenant)
-    route = TENANT + "future-read/"
-    policies = dict(ROUTE_POLICIES)
-    policies[route] = {"GET": Policy(Access.MEMBER)}
-    monkeypatch.setattr("pyracast.api.permissions.ROUTE_POLICIES", policies)
-    urls = ModuleType("support_default_urlconf")
-    vars(urls)["urlpatterns"] = [path(route, UnlistedView.as_view()), *get_resolver().url_patterns]
-    url = concrete(route, {"tenant_id": system.tenant.pk})
-    member = Client()
-    member.force_login(system.member)
-    with override_settings(ROOT_URLCONF=urls):
-        assert member.get(url).status_code == 200
-        response = client.get(url, headers=support_headers(client, visit))
-        assert (response.status_code, response.json()["code"]) == (403, "permission_denied")
+def visit_answer(route: str, method: str) -> tuple[int, str | None]:
+    if method == "HEAD":
+        return ANSWERS[route]["GET"][0], None
+    if method not in SAFE_METHODS or POLICIES[route][method][0] == PERSONAL:
+        return DENIED
+    return ANSWERS[route][method]
 
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(
     ("route", "method"),
-    [(route, method) for route, methods in SUPPORT_DECISIONS.items() for method in methods]
+    [
+        (route, method)
+        for route, methods in ROUTE_POLICIES.items()
+        if route.startswith(TENANT)
+        for method in methods
+    ]
     + [(PLANT + "performance/export/", "HEAD")],
 )
-def test_support_visit_routes_are_read_only_and_bound_to_their_document(
+def test_a_visit_reads_every_tenant_route_as_the_administrator_and_changes_nothing(
     route: str,
     method: str,
     monkeypatch: pytest.MonkeyPatch,
@@ -536,10 +491,9 @@ def test_support_visit_routes_are_read_only_and_bound_to_their_document(
         code = response.json()["code"] if method != "HEAD" and response.status_code >= 400 else None
         return response.status_code, code
 
-    denied = (403, None if method == "HEAD" else "permission_denied")
     ended = (403, None if method == "HEAD" else "support_ended")
-    decision = SUPPORT_DECISIONS[route]["GET" if method == "HEAD" else method]
-    assert call(client, headers) == (denied if decision == "closed" else ANSWERS[route][method])
+    assert call(client, headers) == visit_answer(route, method)
+    recorded = reads().objects.count()
     second = operator_session(visit.user)
     assert call(second, support_headers(second, visit)) == ended
     with monkeypatch.context() as clock:
@@ -572,7 +526,107 @@ def test_support_visit_routes_are_read_only_and_bound_to_their_document(
         == 204
     )
     assert call(client, support_headers(client, current)) == ended
+    assert reads().objects.count() == recorded
 
     if method != "HEAD":
         access = POLICIES[route][method][0]
         assert call(client, {}) == REFUSALS[access]["platform_admin"]
+
+
+class FutureProbeView(APIView):
+    def get(self, request: Request, tenant_id: int) -> Response:
+        authority = authorization.authorize(authorization.access_of(request._request), tenant_id)
+        return Response({"administrator": authority.administrator})
+
+    def post(self, request: Request, tenant_id: int) -> Response:
+        with transaction.atomic():
+            authorization.authorize_change(authorization.access_of(request._request), tenant_id)
+            Tenant.objects.create(name=PROBE_MARKER)
+        return Response({"written": True})
+
+
+def answered(response: Any) -> tuple[int, Any]:
+    body = response.json()
+    return response.status_code, body["code"] if response.status_code >= 400 else body
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_route_added_later_is_read_in_a_visit_and_refuses_its_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system = make_system()
+    admin = Client()
+    admin.force_login(system.member)
+    client, visit = operator_in_visit(system.tenant)
+    headers = support_headers(client, visit)
+    future, unlisted = TENANT + "future-probe/", TENANT + "unlisted-probe/"
+    policies = dict(ROUTE_POLICIES)
+    policies[future] = {"GET": Policy(Access.ADMIN), "POST": Policy(Access.ADMIN)}
+    monkeypatch.setattr("pyracast.api.permissions.ROUTE_POLICIES", policies)
+    urls = ModuleType("future_route_urlconf")
+    vars(urls)["urlpatterns"] = [
+        path(future, FutureProbeView.as_view()),
+        path(unlisted, UnlistedView.as_view()),
+        *get_resolver().url_patterns,
+    ]
+    url = concrete(future, {"tenant_id": system.tenant.pk})
+    unlisted_url = concrete(unlisted, {"tenant_id": system.tenant.pk})
+    markers = Tenant.objects.filter(name=PROBE_MARKER)
+    with override_settings(ROOT_URLCONF=urls):
+        assert answered(client.get(url, headers=headers)) == (200, {"administrator": True})
+        assert answered(admin.get(url)) == (200, {"administrator": True})
+        assert list(reads().objects.values_list("visit_id", "resource", "site_id")) == [
+            (visit.pk, "future-probe", None)
+        ]
+        refused = client.post(url, {}, content_type="application/json", headers=headers)
+        assert answered(refused) == DENIED
+        assert not markers.exists()
+        written = admin.post(url, {}, content_type="application/json")
+        assert answered(written) == (200, {"written": True})
+        assert markers.count() == 1
+        for actor, current in ((admin, {}), (client, headers)):
+            assert answered(actor.get(unlisted_url, headers=current)) == DENIED
+    assert reads().objects.count() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_visit_refuses_what_a_person_does_for_themself_and_changes_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    screens = workspace_screens(monkeypatch)
+    client, visit = operator_in_visit(screens.tenant)
+    headers = support_headers(client, visit)
+    plant = screens.plant_path
+    personal = (
+        screens.base + f"change-requests/{screens.decided.pk}/seen/",
+        screens.base + "change-requests/seen/",
+        screens.base + f"change-requests/{screens.proposal.pk}/withdraw/",
+        plant + "change-requests/incidents/",
+        plant + "change-requests/production/",
+    )
+    requests = ChangeRequest.objects.order_by("pk").values_list("pk", "status", "outcome_seen_at")
+    before = list(requests)
+    assert any(seen is None for _, _, seen in before)
+    for url in personal:
+        response = client.post(url, {}, content_type="application/json", headers=headers)
+        assert answered(response) == DENIED, url
+    assert list(requests) == before
+
+
+def test_member_of_gives_the_member_and_refuses_a_visit() -> None:
+    request = cast(authorization.WorkspaceRequest, HttpRequest())
+    request.workspace_access = authorization.Support(SupportVisit(pk=1))
+    with pytest.raises(ForbiddenError) as refused:
+        authorization.member_of(request)
+    assert refused.value.code == ErrorCode.PERMISSION_DENIED
+    member = authorization.Member(User(username="person"))
+    request.workspace_access = member
+    assert authorization.member_of(request) is member
+
+
+@pytest.mark.parametrize(
+    "operation", [submit_production, submit_incident, withdraw_request, mark_all_seen, mark_seen]
+)
+def test_what_a_person_does_for_themself_takes_a_member(operation: Callable[..., Any]) -> None:
+    first, *_ = inspect.signature(operation, eval_str=True).parameters.values()
+    assert (first.name, first.annotation) == ("member", authorization.Member)
