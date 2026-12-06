@@ -5,12 +5,11 @@ from math import isfinite
 from typing import cast
 from zoneinfo import ZoneInfo
 
-from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 
-from pyracast.accounts.authorization import authorize_workspace_admin
+from pyracast.accounts.authorization import Platform, authorize_change
 from pyracast.accounts.models import Tenant
 from pyracast.background.failures import isolate, log_failure
 from pyracast.plants.activation import (
@@ -47,10 +46,10 @@ logger = logging.getLogger(__name__)
 
 
 def set_calibration_automation(
-    actor: User, tenant_id: int, region_id: int, plant_id: int, *, enabled: bool
+    access: Platform, tenant_id: int, region_id: int, plant_id: int, *, enabled: bool
 ) -> Plant:
     with transaction.atomic():
-        authorize_workspace_admin(actor, tenant_id, platform=True)
+        actor = authorize_change(access, tenant_id).user
         region = Region.objects.active().select_for_update().get(pk=region_id, tenant_id=tenant_id)
         plant = Plant.objects.select_for_update().get(pk=plant_id, region=region)
         if enabled:

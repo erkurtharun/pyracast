@@ -37,7 +37,7 @@ from django.utils.http import int_to_base36
 
 from pyracast import erasure
 from pyracast.accounts import retention as account_retention
-from pyracast.accounts.authorization import is_platform_admin
+from pyracast.accounts.authorization import Member, is_platform_admin
 from pyracast.accounts.invitations import invite_workspace_member
 from pyracast.accounts.models import (
     AuthenticationCacheEntry,
@@ -326,7 +326,7 @@ def seeded(monkeypatch: pytest.MonkeyPatch) -> Seeded:
         {PROVIDER_SIGNUP_SESSION_KEY: {"user": {"first_name": FIRST_NAME, "last_name": LAST_NAME}}},
     )
     schedule = configure_reminders(
-        person,
+        Member(person),
         system.tenant.pk,
         system.region.pk,
         expected_member_set=member_set(system.tenant.pk),
@@ -351,7 +351,7 @@ def seeded(monkeypatch: pytest.MonkeyPatch) -> Seeded:
     ReminderRecipientTie.objects.create(recipient=tied, membership_id=membership.pk)
     assert plant.current_configuration_id is not None
     change_request = submit_production(
-        person,
+        Member(person),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -414,7 +414,7 @@ def seeded(monkeypatch: pytest.MonkeyPatch) -> Seeded:
         object_repr=other.name,
         action_flag=CHANGE,
     )
-    invite_workspace_member(inviter, other.pk, SECONDARY)
+    invite_workspace_member(Member(inviter), other.pk, SECONDARY)
     joined = Tenant.objects.create(name="Joined workspace")
     Membership.objects.create(tenant=joined, user=person)
     invitations = (
@@ -1443,7 +1443,7 @@ def test_erasure_reaching_an_invitation_mail_a_mail_worker_holds_waits_for_the_w
 ) -> None:
     person = person_with("invitee@example.com")
     tenant, inviter = administered_workspace()
-    invitation = invite_workspace_member(inviter, tenant.pk, "invitee@example.com")
+    invitation = invite_workspace_member(Member(inviter), tenant.pk, "invitee@example.com")
     held = OutboundMail.objects.get(invitation=invitation)
 
     with override_settings(MAILERS=LOCMEM):
@@ -1543,7 +1543,7 @@ def test_a_reminder_change_to_a_region_erasure_is_clearing_waits_for_it(
 
     def configure(recipients: list[str], revision: int | None = None) -> ReminderSchedule:
         return configure_reminders(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             expected_member_set=member_set(system.tenant.pk),

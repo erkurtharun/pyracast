@@ -12,6 +12,7 @@ from _pytest.mark import ParameterSet
 from django.db import DataError, IntegrityError, connection, models, transaction
 from django.db.models import F
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import OutboundMail, WorkspaceAdminChange, WorkspaceInvitation
 from pyracast.change_requests.models import ChangeRequest, IncidentChange
 from pyracast.change_requests.operations import reject_request
@@ -273,7 +274,9 @@ def administrator_change(monkeypatch: pytest.MonkeyPatch) -> Write:
 def rejected_request(monkeypatch: pytest.MonkeyPatch) -> Rows:
     case = make_request_case(monkeypatch)
     request = production_request(case)
-    reject_request(case.system.member, case.system.tenant.pk, request.pk, reason="Wrong meter")
+    reject_request(
+        Member(case.system.member), case.system.tenant.pk, request.pk, reason="Wrong meter"
+    )
     return ChangeRequest.objects.filter(pk=request.pk)
 
 

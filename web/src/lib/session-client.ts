@@ -12,6 +12,7 @@ import {
 } from "./api/lane";
 import { ApiError, NotSentError } from "./api/errors";
 import { authRequest, authUrl, type AuthResult } from "./auth-api";
+import { isWorkspaceAddress } from "./routes";
 import { browserErrors } from "@/i18n/browser";
 import { deadline, type Deadline } from "./saved/deadline";
 import { SAVED_FIGURES } from "./saved/feature";
@@ -626,11 +627,6 @@ async function adoptHandedOver(
     return "handed";
 }
 
-function showsWorkspace(visit: SupportVisit, pathname: string) {
-    const workspace = `/app/w/${visit.tenant_id}`;
-    return pathname === workspace || pathname.startsWith(`${workspace}/`);
-}
-
 // A request asked after the deadline ends the visit even before the timer runs.
 function bindSupportVisit(visit: SupportVisit) {
     const endsAt = Date.parse(visit.ends_at);
@@ -652,7 +648,8 @@ function applySession(session: Session, sentAt?: number) {
         const ended = previousEnd(owner);
         const visit = session.support;
         const supportVisit =
-            visit && showsWorkspace(visit, window.location.pathname)
+            visit &&
+            isWorkspaceAddress(visit.tenant_id, window.location.pathname)
                 ? visit
                 : undefined;
         setSupportVisit(supportVisit && bindSupportVisit(supportVisit));

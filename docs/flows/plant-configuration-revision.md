@@ -56,7 +56,7 @@ sequenceDiagram
 
 | Table | R/W | What |
 | --- | --- | --- |
-| `accounts_tenant`, `accounts_membership`, `regions_region` | R | Tenant then region locked; membership read by the route policy and `authorize_workspace_admin`; region status controls suspension and the approved revision controls configuration currency |
+| `accounts_tenant`, `accounts_membership`, `regions_region` | R | Tenant then region locked; membership read by the route policy and `authorize_change`; region status controls suspension and the approved revision controls configuration currency |
 | `plants_plant` | R/W | Locked; `name`, `parameters_revision` and `current_configuration` |
 | `plants_plantsubmission` | W | Upserted while the region is pending or rejected, with `base_configuration` = the configuration current then; it is the declaration while that base is still current (`parameters.declaration`) |
 | `plants_plantconfiguration`, `plants_plantevent`, `plants_calibrationrun` | R/W, W, W | Each new row stores the approved region revision, latitude, longitude, time zone and optional site. The configuration revision increments by one. events `submission_saved`, `configuration_created`, `plant_renamed` (old and new name); `pending` and `running` runs become `superseded` (reason `configuration_changed`) with one `calibration_completed` event each |
@@ -67,7 +67,7 @@ sequenceDiagram
 
 - DRF: `RoutePolicy` (`api/permissions.py`, `ROUTE_POLICIES`) lists the plant route as `PUT` admin only; it refuses before the view runs and session authentication enforces CSRF.
 - View: `ScopedView.plant_queryset` requires a live region and plant of that tenant (404).
-- Operation: `authorize_workspace_admin` repeats the administrator check under the tenant lock; the only check for the command. The console passes `platform=True` and requires a platform administrator instead. UI: `ActionForm` disables the fieldset and hides Save without `useCanManageWorkspace` or while `Site.edit_blocked_reason` is set (cosmetic). Database: check constraints on capacities and mounting; unique `(plant, revision)`.
+- Operation: `authorize_change` repeats the administrator check under the tenant lock; the only check for the command. The console passes `Platform(user)` and requires a platform administrator instead. UI: `ActionForm` disables the fieldset and hides Save without `useCanManageWorkspace` or while `Site.edit_blocked_reason` is set (cosmetic). Database: check constraints on capacities and mounting; unique `(plant, revision)`.
 
 ## Failure paths
 

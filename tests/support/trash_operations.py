@@ -3,6 +3,7 @@ from datetime import timedelta
 from django.apps import apps
 from django.db.models import Q
 
+from pyracast.accounts.authorization import Member
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.models import RequestAttempt
 from pyracast.irradiance import local_day_bounds
@@ -105,7 +106,7 @@ def sibling(system: System) -> tuple[Region, SiteBinding]:
 def sibling_plant(system: System) -> Plant:
     region, _ = sibling(system)
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         region.pk,
         PlantParameters(

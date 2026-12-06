@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from pyracast.accounts.authorization import Member
 from pyracast.forecasts.models import CollectionJob
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant, active_plant
@@ -36,14 +37,14 @@ def test_active_rows_exclude_trashed_regions_and_everything_under_them(
     system, plant = make_plant(monkeypatch)
     job = snapshot_for(system, NOW.date()).job
     kept = submit_region(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         name="Kept",
         latitude=41,
         longitude=30,
     )
     kept_plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         kept.pk,
         PlantParameters(production_start=plant_today(), mounting_type="fixed", name="Kept"),

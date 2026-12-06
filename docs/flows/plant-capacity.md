@@ -70,8 +70,9 @@ sequenceDiagram
 
 - Active workspace members can read capacity. The capacity API requires the workspace
   administrator and rechecks the role while holding the workspace lock.
-- A support visit reads capacity with the plant list (`sites/` GET); the capacity route is
-  closed to it, so Settings shows the rows as plain text without Add or corrections.
+- A support visit reads capacity with the plant list (`sites/` GET) as the administrator; the
+  capacity route refuses it like every change of a visit (`permission_denied`), so Settings
+  shows the rows as plain text without Add or corrections.
 - The platform administrator uses the MFA-gated console to read capacity, declare it on Add
   plant and correct the earliest row before first approval. After approval the console shows
   capacity read-only.

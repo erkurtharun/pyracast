@@ -10,6 +10,7 @@ from django.core.exceptions import ValidationError
 from django.core.management import CommandError, call_command
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership, Tenant
 from pyracast.incidents.candidates import (
     RejectCandidate,
@@ -305,12 +306,12 @@ def test_verified_meter_identity_limits_the_decision_and_respects_plant_purge(
     assert verified.start_day == first_complete_day
     assert (
         request_outage_rescan(
-            system.admin, plant.pk, reason="Corrected meter readings", now=approved_at
+            Platform(system.admin), plant.pk, reason="Corrected meter readings", now=approved_at
         )
         == first_complete_day
     )
 
-    trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     assert purge_expired(approved_at + RETENTION + DAY)["plants"] == 1
     assert not OutageReferenceDecision.objects.exists()
 
@@ -399,7 +400,7 @@ def test_switch_rescans_and_isolates_older_source_evidence(
     prior = OutageCandidate.objects.get(starts_at=begin)
     reviewed = OutageCandidate.objects.get(starts_at=begin + DAY)
     reviewed = review_candidate(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,

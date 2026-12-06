@@ -12,6 +12,7 @@ from django.utils import timezone
 from dramatiq import Message
 from dramatiq.brokers.stub import StubBroker
 
+from pyracast.accounts.authorization import Member
 from pyracast.background import clock as monotonic_clock
 from pyracast.background.deadlines import LAST_REQUEST_START, QUEUE_DEPTH_LIMIT
 from pyracast.background.failures import PhaseOutcome
@@ -696,12 +697,12 @@ def test_a_key_replaced_while_a_site_was_refused_starts_no_further_plant() -> No
 
 def trashed_plant(system: System) -> SiteBinding:
     binding = second_plant(system, "Trashed site", 31)
-    trash_region(system.member, system.tenant.pk, binding.region_id)
+    trash_region(Member(system.member), system.tenant.pk, binding.region_id)
     return binding
 
 
 def restore(system: System, binding: SiteBinding) -> None:
-    restore_region(system.member, system.tenant.pk, binding.region_id)
+    restore_region(Member(system.member), system.tenant.pk, binding.region_id)
 
 
 def revision(binding: SiteBinding) -> int:
@@ -728,7 +729,7 @@ def test_a_plant_restored_before_its_approval_queues_no_revalidation() -> None:
     system = make_system(approved=True)
     pending = second_plant(system, "Pending site", 31)
     Region.objects.filter(pk=pending.region_id).update(status="pending", approved_binding=None)
-    trash_region(system.member, system.tenant.pk, pending.region_id)
+    trash_region(Member(system.member), system.tenant.pk, pending.region_id)
     replaced(system)
     assert revalidate(system, adapters(FakeAdapter())) == RevalidationOutcome.DONE
 

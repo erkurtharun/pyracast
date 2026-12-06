@@ -2,6 +2,7 @@ from django.core.exceptions import ValidationError
 from django.core.management import BaseCommand, CommandError, CommandParser
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Platform
 from pyracast.method_forecasts.operator import operator
 from pyracast.method_forecasts.outage_runtime import request_outage_rescan
 from pyracast.plants.models import Plant
@@ -20,7 +21,9 @@ class Command(BaseCommand):
     ) -> None:
         actor = operator(username)
         try:
-            first = request_outage_rescan(actor, plant_id, reason=reason, now=timezone.now())
+            first = request_outage_rescan(
+                Platform(actor), plant_id, reason=reason, now=timezone.now()
+            )
         except Plant.DoesNotExist as error:
             raise CommandError("No active approved plant matches that ID.") from error
         except ValidationError as error:

@@ -26,7 +26,7 @@ ACTIONS = [
 
 
 class Migration(migrations.Migration):
-    dependencies: ClassVar = [("plants", "0019_declaration")]
+    dependencies: ClassVar = [("plants", "0020_method_issue_stages")]
     operations: ClassVar[list[Operation]] = [
         migrations.RemoveConstraint(model_name="plantevent", name="plantevent_action_chk"),
         migrations.AlterField(

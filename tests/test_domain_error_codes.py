@@ -7,6 +7,7 @@ from django.contrib.auth.models import User
 from django.test import Client
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.errors import DomainError
 from pyracast.incidents.operations import finish_incident, save_incident
@@ -37,7 +38,7 @@ def post(client: Client, path: str, data: dict[str, Any], language: str = "en") 
 def test_outage_rules_answer_their_own_codes_and_fields() -> None:
     system = make_system(approved=True)
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(production_start=plant_today(), mounting_type="fixed", name="PV"),
@@ -252,13 +253,13 @@ def test_workspace_refusals_answer_their_own_codes() -> None:
 def test_outage_operations_key_each_invalid_value_by_field() -> None:
     system = make_system(approved=True)
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(production_start=plant_today(), mounting_type="fixed", name="PV"),
         Values(1, 1),
     )
-    scope = (system.member, system.tenant.pk, system.region.pk, plant.pk)
+    scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
     start = timezone.now() - timedelta(hours=2)
     values: dict[str, Any] = {
         "kind": "other",

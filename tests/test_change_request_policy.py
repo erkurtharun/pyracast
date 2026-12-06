@@ -8,7 +8,7 @@ import pytest
 from django.contrib.auth.models import User
 from django.test import Client
 
-from pyracast.accounts.authorization import Reader, tenant_membership
+from pyracast.accounts.authorization import Member, authorize
 from pyracast.accounts.models import Membership
 from pyracast.accounts.operations import remove_workspace_member
 from pyracast.change_requests import queries
@@ -124,7 +124,7 @@ def test_a_submission_replayed_after_the_location_was_trashed_returns_its_stored
     member = client_for(case.proposer)
     payload = production_payload(case)
     first = member.post(production_path(case), payload, content_type="application/json")
-    trash_region(case.system.member, case.system.tenant.pk, case.system.region.pk)
+    trash_region(Member(case.system.member), case.system.tenant.pk, case.system.region.pk)
 
     replay = member.post(production_path(case), payload, content_type="application/json")
 
@@ -148,7 +148,9 @@ def test_the_detail_describes_one_read_of_the_request(monkeypatch: pytest.Monkey
     proposal = production_request(case)
 
     def closed_meanwhile(request: ChangeRequest) -> list[dict[str, Any]]:
-        reject_request(case.system.member, case.system.tenant.pk, proposal.pk, reason="Late")
+        reject_request(
+            Member(case.system.member), case.system.tenant.pk, proposal.pk, reason="Late"
+        )
         return production_context(request)
 
     monkeypatch.setattr(queries, "production_context", closed_meanwhile)
@@ -191,26 +193,29 @@ def test_visibility_pending_and_unread_rules_follow_the_membership(
     proposal = production_request(case)
     outage = incident_request(case)
     approve(case, proposal)
-    administrator = tenant_membership(case.system.member, case.system.tenant.pk)
-    proposer = tenant_membership(case.proposer, case.system.tenant.pk)
-    colleague_user = User.objects.create_user(username="colleague")
-    colleague = Membership.objects.create(user=colleague_user, tenant=case.system.tenant)
+    tenant_id = case.system.tenant.pk
+    administrator = Membership.objects.get(user=case.system.member, tenant_id=tenant_id)
+    proposer = Membership.objects.get(user=case.proposer, tenant_id=tenant_id)
+    colleague = User.objects.create_user(username="colleague")
+    Membership.objects.create(user=colleague, tenant=case.system.tenant)
+    as_administrator = authorize(Member(case.system.member), tenant_id)
+    as_proposer = authorize(Member(case.proposer), tenant_id)
 
-    assert set(policy.visible_requests(Reader.for_member(administrator))) == {proposal, outage}
-    assert set(policy.visible_requests(Reader.for_member(proposer))) == {proposal, outage}
-    assert set(policy.visible_requests(Reader.for_member(colleague))) == set()
-    assert policy.is_author(proposal, Reader.for_member(proposer))
-    assert not policy.is_author(proposal, Reader.for_member(administrator))
+    assert set(policy.visible_requests(as_administrator)) == {proposal, outage}
+    assert set(policy.visible_requests(as_proposer)) == {proposal, outage}
+    assert set(policy.visible_requests(authorize(Member(colleague), tenant_id))) == set()
+    assert policy.is_author(proposal, as_proposer)
+    assert not policy.is_author(proposal, as_administrator)
     assert policy.workspace_counters(case.system.member, [administrator]) == {
         case.system.tenant.pk: (1, 0)
     }
     assert policy.workspace_counters(case.proposer, [proposer]) == {
         case.system.tenant.pk: (None, 1)
     }
-    remove_workspace_member(case.system.member, case.system.tenant.pk, case.proposer.pk)
+    remove_workspace_member(Member(case.system.member), case.system.tenant.pk, case.proposer.pk)
     rejoined = Membership.objects.create(user=case.proposer, tenant=case.system.tenant)
 
-    assert set(policy.visible_requests(Reader.for_member(rejoined))) == set()
+    assert set(policy.visible_requests(authorize(Member(case.proposer), tenant_id))) == set()
     assert policy.workspace_counters(case.proposer, [rejoined]) == {
         case.system.tenant.pk: (None, 0)
     }
@@ -221,7 +226,7 @@ def test_the_workspace_counters_leave_out_requests_of_a_trashed_location(
 ) -> None:
     case = make_request_case(monkeypatch)
     production_request(case)
-    trash_region(case.system.member, case.system.tenant.pk, case.system.region.pk)
+    trash_region(Member(case.system.member), case.system.tenant.pk, case.system.region.pk)
 
     rows = client_for(case.system.member).get("/api/tenants/").json()["results"]
 

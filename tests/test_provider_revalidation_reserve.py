@@ -10,6 +10,7 @@ from uuid import uuid4
 import pytest
 from django.db import connections
 
+from pyracast.accounts.authorization import Member
 from pyracast.connections.contracts import ProviderError
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.connections.recovery import clear_provider_cooldown
@@ -55,7 +56,7 @@ LATER_DAY = DAY + timedelta(days=1)
 
 def another_plant(system: System, name: str, *, approved: bool) -> SiteBinding:
     region = submit_region(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         name=name,
         latitude=41,

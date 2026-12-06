@@ -6,6 +6,7 @@ from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
 from django.core import mail
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership
 from pyracast.accounts.operations import remove_workspace_member
 from pyracast.notifications.jobs import process_notification
@@ -44,7 +45,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 def tied_elsewhere(system: System, address: str, membership_id: int) -> ReminderSchedule:
     region = submit_region(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         name="Alias evidence",
         latitude=41,
@@ -66,7 +67,7 @@ def test_an_old_tie_elsewhere_goes_and_the_same_address_typed_untied_here_stays(
     user.save(update_fields=["email"])
     EmailAddress.objects.filter(user=user).delete()
     EmailAddress.objects.create(user=user, email=user.email, verified=True)
-    remove_workspace_member(system.member, system.tenant.pk, user.pk)
+    remove_workspace_member(Member(system.member), system.tenant.pk, user.pk)
     assert schedule_addresses(first) == ["OLD@example.com", "retained@example.com"]
     assert effective_recipients(first) == ["OLD@example.com", "retained@example.com"]
     assert schedule_addresses(evidence) == []
@@ -83,7 +84,7 @@ def test_an_address_tied_elsewhere_to_a_removed_member_still_reaches_the_member_
     current = member(system, "shared@example.com")
     current_membership = Membership.objects.get(tenant=system.tenant, user=current)
     schedule = configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         expected_member_set=member_set(system.tenant.pk),
@@ -106,7 +107,7 @@ def test_an_address_tied_elsewhere_to_a_removed_member_still_reaches_the_member_
     )
     freeze(historical, [current.email, former.email])
 
-    remove_workspace_member(system.member, system.tenant.pk, former.pk)
+    remove_workspace_member(Member(system.member), system.tenant.pk, former.pk)
 
     assert schedule_addresses(evidence) == []
     assert ties(schedule) == (
@@ -125,7 +126,7 @@ def test_a_member_without_an_address_removes_no_blank_recipient() -> None:
     Membership.objects.create(tenant=system.tenant, user=blank)
     revision = ReminderSchedule.objects.get(pk=schedule.pk).revision
 
-    remove_workspace_member(system.member, system.tenant.pk, blank.pk)
+    remove_workspace_member(Member(system.member), system.tenant.pk, blank.pk)
 
     assert schedule_addresses(schedule) == ["", "default@example.com"]
     assert ReminderSchedule.objects.get(pk=schedule.pk).revision == revision
@@ -145,7 +146,7 @@ def test_an_address_of_two_members_counts_once() -> None:
     two_members_with_one_address(system)
     NotificationSettings.objects.update_or_create(pk=1, defaults={"max_recipients": 1})
     schedule = configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         expected_member_set=member_set(system.tenant.pk),

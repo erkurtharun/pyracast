@@ -6,6 +6,7 @@ from django.db import connection, models
 from django.db.migrations.executor import MigrationExecutor
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Platform
 from pyracast.connections.models import BindingHealth, ProviderAccount, SiteBinding
 from pyracast.errors import ConflictError, ErrorCode
 from pyracast.forecasts.models import CollectionEndpoint, CollectionJob
@@ -51,8 +52,9 @@ def _legacy_delivery(apps: Apps, schedule_id: int, binding_id: int, when: dateti
 
 def _before_declaration_cutover() -> None:
     migrate(
-        *(node for node in leaf_nodes() if node[0] != "plants"),
+        *(node for node in leaf_nodes() if node[0] not in {"plants", "notifications"}),
         ("plants", "0018_capacity_only_in_list"),
+        ("notifications", "0017_drop_reminder_departure_mark"),
     )
 
 
@@ -69,7 +71,7 @@ def test_upgrade_keeps_the_live_approval_slot_and_each_historical_location(
     approve_region(system.admin, region_id, system.binding.pk, old_approval)
 
     correct_location(
-        system.admin,
+        Platform(system.admin),
         region_id,
         expected_revision=1,
         latitude=39,

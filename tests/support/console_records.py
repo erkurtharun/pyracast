@@ -5,6 +5,7 @@ from uuid import uuid4
 import pytest
 
 from pyracast.accounts.adapters import AccountAdapter
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import (
     OutboundMail,
     OutboundMailKind,
@@ -158,7 +159,7 @@ def console_records(monkeypatch: pytest.MonkeyPatch) -> ConsoleRecords:
         timezone=system.region.timezone,
     )
     configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         expected_member_set=member_set(system.tenant.pk),

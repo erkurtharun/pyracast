@@ -13,7 +13,7 @@ from django.db.models import F, Q, QuerySet
 from django.utils import timezone
 from dramatiq import Actor
 
-from pyracast.accounts.authorization import require_platform_admin
+from pyracast.accounts.authorization import Platform, require_platform_admin
 from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.background.failures import log_failure, queue_full
 from pyracast.incidents.candidates import sync_signals
@@ -290,8 +290,9 @@ def _history_start(configuration: PlantConfiguration, now: datetime) -> tuple[da
 
 
 @transaction.atomic
-def request_outage_rescan(actor: User, plant_id: int, *, reason: str, now: datetime) -> date:
-    require_platform_admin(User.objects.select_for_update(no_key=True).get(pk=actor.pk))
+def request_outage_rescan(access: Platform, plant_id: int, *, reason: str, now: datetime) -> date:
+    actor = User.objects.select_for_update(no_key=True).get(pk=access.user.pk)
+    require_platform_admin(actor)
     if not reason.strip():
         raise ValidationError("A reason is required.")
     plant = _eligible_plants().select_for_update(of=("self",)).get(pk=plant_id)

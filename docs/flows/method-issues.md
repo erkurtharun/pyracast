@@ -75,7 +75,7 @@ facts and configuration.
 | `method_forecasts_methodslotjob` | Unique plant and morning reference, phase, lease, attempts, next check, request cooldown, refused-key flag and observations awaiting check completion |
 | `method_forecasts_methodcheck` | One immutable record per completed check with queue timing, per-day run outcomes, commits and fallbacks, late-arrival days and yesterday's meter coverage |
 | `hosted_weather_hostedrun` | Immutable, credential-free weather acquisitions keyed by point, model, kind, first hour, mode and version |
-| `plants_methodissue` | Unique plant, version, slot and target day. Stores the morning reference, pinned facts and capacity revisions, status, input digests, target run ids and SHA-256 digests, and issued figures with frozen outage scenarios. Origin is `live` or `retrospective`. A retrospective row requires `issued` status and a calculation time at or after its day's cutoff. |
+| `plants_methodissue` | Unique plant, version, slot and target day. Stores the morning reference, pinned facts and capacity revisions, status, input digests, target run ids and SHA-256 digests, and issued figures with frozen outage scenarios. The immutable `stages` object stores hourly calculation checkpoints for issued days and is NULL when unrecorded. Origin is `live` or `retrospective`. A retrospective row requires `issued` status and a calculation time at or after its day's cutoff. |
 
 ## Authorization
 
@@ -171,6 +171,9 @@ or writing an issue.
   25-hour days, using daylight at the plant's region point. The scenario uses the median steps
   already capped at the export limit.
   A DC derating scales the capped power and can give a slightly low result near the export limit.
+- The issue insert also stores the hourly stage values from the issuing calculation. If collection
+  of the stage values fails, the worker logs `method_stages_unrecorded` and issues the figures with
+  `stages` NULL.
 
 ## Paired outage shadow evaluation
 

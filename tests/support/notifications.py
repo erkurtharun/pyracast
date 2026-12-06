@@ -15,9 +15,10 @@ from django.contrib.auth.models import User
 from django.core.mail import EmailMessage
 from django.db import connection, transaction
 from django.test import Client, override_settings
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.worksheet.worksheet import Worksheet
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership
 from pyracast.calculation import calculate
 from pyracast.connections.contracts import ProviderData
@@ -118,14 +119,18 @@ def freeze(delivery: NotificationDelivery, stored: list[str]) -> None:
     )
 
 
-def attached_sheet(message: EmailMessage) -> Worksheet:
+def attached_workbook(message: EmailMessage) -> Workbook:
     assert len(message.attachments) == 1
     filename, content, mimetype = message.attachments[0]
     assert isinstance(filename, str)
     assert filename.endswith(".xlsx")
     assert mimetype == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     assert isinstance(content, bytes)
-    sheet = load_workbook(BytesIO(content), data_only=True).active
+    return load_workbook(BytesIO(content), data_only=True)
+
+
+def attached_sheet(message: EmailMessage) -> Worksheet:
+    sheet = attached_workbook(message).active
     assert isinstance(sheet, Worksheet)
     return sheet
 
@@ -135,7 +140,7 @@ def configured() -> tuple[System, ReminderSchedule]:
     system.member.email = "default@example.com"
     system.member.save()
     schedule = configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         expected_member_set=member_set(system.tenant.pk),
@@ -241,7 +246,7 @@ def disclosed(actor: User, tenant_id: int, region_id: int, **settings: Any) -> s
     """The `disclosure` the preview of these settings answers."""
     with transaction.atomic():
         schedule = configure_reminders(
-            actor, tenant_id, region_id, preview=True, **_member_bound(tenant_id, settings)
+            Member(actor), tenant_id, region_id, preview=True, **_member_bound(tenant_id, settings)
         )
         digest = reminder_overview(schedule, settings["now"], administrator=True).disclosure
         transaction.set_rollback(True)
@@ -255,7 +260,7 @@ def confirmed_save(
     """`configure_reminders` with the `disclosure` its preview answers."""
     digest = disclosed(actor, tenant_id, region_id, **settings)
     return configure_reminders(
-        actor, tenant_id, region_id, disclosure=digest, **_member_bound(tenant_id, settings)
+        Member(actor), tenant_id, region_id, disclosure=digest, **_member_bound(tenant_id, settings)
     )
 
 

@@ -10,12 +10,15 @@ from typing import Any
 
 import pytest
 from django.contrib.auth.models import User
+from django.core import mail
+from django.core.mail import EmailMultiAlternatives
 from django.core.management import call_command
 from django.test import Client
 from django.urls import URLPattern, URLResolver, get_resolver
 from django.utils import timezone
 from openpyxl import load_workbook
 
+from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.models import Membership
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.connections.secrets import encrypt_secret
@@ -30,8 +33,16 @@ from pyracast.incidents.candidates import sync_signals
 from pyracast.incidents.detection_state import OutageReferenceSource
 from pyracast.incidents.models import OutageCandidate
 from pyracast.irradiance import local_day_bounds
+from pyracast.notifications.jobs import process_notification
+from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.openmeteo.series import Model
-from pyracast.plants.models import CalibrationRun, ForecastSeries, MeasurementBasis
+from pyracast.plants.models import (
+    CalibrationRun,
+    ForecastSeries,
+    MeasurementBasis,
+    Plant,
+    PlantMethodFacts,
+)
 from pyracast.plants.outage_signals import DERATING_ALGORITHM, STOP_ALGORITHM, OutageSignal
 from pyracast.plants.production_changes import ProductionChange, change_production
 from tests.support.change_request_boundaries import (
@@ -39,7 +50,10 @@ from tests.support.change_request_boundaries import (
     make_request_case,
     production_request,
 )
-from tests.support.domain import NOW, make_system
+from tests.support.domain import NOW, System, make_system
+from tests.support.method_email import TODAY, TOMORROW, issue
+from tests.support.method_email import method_email as method_email
+from tests.support.notifications import LOCAL_MAIL, SLOT, attached_workbook
 from tests.support.provisional_measurements import DAY
 from tests.support.series_reads import (
     HOUR,
@@ -405,6 +419,7 @@ CUSTOMER_FIELDS = {
     "workspace_recipients",
 }
 PRIVATE_VALUES = (
+    "987654.321",
     "private-account-k05",
     "private-site-k05",
     "private-authorization-k05",
@@ -428,6 +443,9 @@ PRIVATE_KEYS = {
     "source_binding_id",
     "source_name",
     "source_reference",
+    "stages",
+    "today_issue",
+    "today_issue_id",
 }
 COMPARISON_EXPORT_ROUTE = (
     "api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/performance/export/"
@@ -740,8 +758,8 @@ def _workbook_strings(content: bytes, disposition: str, automatic: bool) -> set[
             strings.add(sheet.title)
             for row in sheet.iter_rows():
                 for cell in row:
-                    if isinstance(cell.value, str):
-                        strings.add(cell.value)
+                    if cell.value is not None:
+                        strings.add(str(cell.value))
                     if cell.comment is not None:
                         strings.update((cell.comment.text, cell.comment.author))
     finally:
@@ -758,6 +776,18 @@ def _confidentiality_hits(
     )
 
 
+def _private_stages() -> dict[str, object]:
+    return {
+        "daylight": [True] * 24,
+        "unity_mw": [987654.321] * 24,
+        "blend_mw": [1.0] * 24,
+        "pooled_mw": [1.0] * 24,
+        "uncapped_mw": [1.0] * 24,
+        "corrected_mw": [None] * 24,
+        "floored_mw": [None] * 24,
+    }
+
+
 @pytest.mark.django_db(transaction=True)
 def test_customer_surfaces_never_name_a_weather_source(series_reads: SeriesReads) -> None:
     read = series_reads
@@ -767,10 +797,27 @@ def test_customer_surfaces_never_name_a_weather_source(series_reads: SeriesReads
     request = production_request(RequestCase(system, read.plant, proposer))
     _store_provider_records(read)
     read.seed_readings()
-    read.issue(-1, issued_at=plan_day_start(read, -1) - 13 * HOUR)
-    read.issue(1)
-    retrospective_plan_issue(read, -1, time(8))
-    retrospective_plan_issue(read, -2, time(8))
+    stages = _private_stages()
+    read.issue(-1, issued_at=plan_day_start(read, -1) - 13 * HOUR, stages=stages)
+    today = read.issue(0, stages=stages)
+    tomorrow = read.issue(1, stages=stages)
+    retrospective_plan_issue(read, -1, time(8), stages=stages)
+    retrospective_plan_issue(read, -2, time(8), stages=stages)
+    schedule = ReminderSchedule.objects.create(region=system.region, effective_from=NOW - HOUR)
+    delivery = NotificationDelivery.objects.create(
+        schedule=schedule,
+        region_revision=system.region.revision,
+        scheduled_for=NOW,
+        available_at=NOW,
+        preparation_deadline=NOW + timedelta(minutes=15),
+        prepared_at=NOW,
+        forecast_kind="saved_complete",
+        forecast_complete=True,
+        sent_at=NOW,
+        status="sent",
+        method_issue=tomorrow,
+        today_issue=today,
+    )
     mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
     for offset in (-1, -2):
         official_day(read, mapping, offset)
@@ -815,6 +862,13 @@ def test_customer_surfaces_never_name_a_weather_source(series_reads: SeriesReads
                         assert day["status"] == "matched"
                         assert day["plan_comparison"]["hours"]
                         assert data["plan_comparison"]["matched_hours"] > 0
+                    elif route.endswith("/reminders/"):
+                        [sent] = data["deliveries"]
+                        assert sent["id"] == delivery.pk
+                        assert sent["status"] == "sent"
+                    elif route.endswith("/sites/"):
+                        [site] = [row for row in data["results"] if row["id"] == system.region.pk]
+                        assert site["reminder"]["last_delivery"]["status"] == "sent"
                     content = response.content.decode()
                     keys = set(_keys(data))
                     strings = set(_json_strings(data))
@@ -836,6 +890,45 @@ def test_customer_surfaces_never_name_a_weather_source(series_reads: SeriesReads
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_calculation_stages_and_issue_links_are_private_in_forecast_mail(
+    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
+    language: str,
+    settings: Any,
+) -> None:
+    _, _, delivery, facts = method_email
+    settings.MAILERS = LOCAL_MAIL
+    delivery.language = language
+    delivery.save(update_fields=("language",))
+    today = issue(facts, TODAY, SLOT - timedelta(days=1), 40, stages=_private_stages())
+    tomorrow = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50, stages=_private_stages())
+
+    assert process_notification(delivery.pk, SLOT)
+    delivery.refresh_from_db()
+    assert delivery.status == "sent"
+    assert delivery.method_issue_id == tomorrow.pk
+    assert delivery.today_issue_id == today.pk
+    (message,) = mail.outbox
+    assert isinstance(message, EmailMultiAlternatives)
+    ((html, mimetype),) = message.alternatives
+    assert mimetype == "text/html"
+    assert isinstance(html, str)
+    surfaces = [str(message.subject), str(message.body), html]
+    workbook = attached_workbook(message)
+    try:
+        for sheet in workbook.worksheets:
+            surfaces.append(sheet.title)
+            surfaces.extend(str(cell) for row in sheet.values for cell in row)
+    finally:
+        workbook.close()
+    assert all(
+        marker not in value
+        for marker in ("987654.321", "today_issue", "stages")
+        for value in surfaces
+    )
+
+
+@pytest.mark.django_db(transaction=True)
 def test_production_history_returns_customer_source_text_unchanged(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -844,7 +937,7 @@ def test_production_history_returns_customer_source_text_unchanged(
     start, _ = local_day_bounds(DAY, system.binding.timezone)
     assert plant.current_configuration_id is not None
     change_production(
-        system.member,
+        WorkspaceMember(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,

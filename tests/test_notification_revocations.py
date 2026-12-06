@@ -6,6 +6,7 @@ from django.core import mail
 from django.core.mail import EmailMessage
 from django.test import override_settings
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership
 from pyracast.accounts.operations import remove_workspace_member
 from pyracast.mail.errors import NotSentError
@@ -35,7 +36,7 @@ def test_external_recipient_removed_after_join_cannot_rejoin_an_old_pending_grou
     assert "external@example.com" not in ties(original.schedule)
     external = member(system, "external@example.com")
     removed_membership = Membership.objects.get(user=external)
-    remove_workspace_member(system.member, system.tenant.pk, external.pk)
+    remove_workspace_member(Member(system.member), system.tenant.pk, external.pk)
     replacement = Membership.objects.create(tenant=system.tenant, user=external)
     assert replacement.pk != removed_membership.pk
     assert process_notification(delivery_id, SLOT)
@@ -69,7 +70,7 @@ def test_known_non_acceptance_marker_does_not_exempt_a_retry_from_member_revocat
     assert delivery.status == "retry"
     assert delivery.transmit_started_at is not None
     external = member(system, "external@example.com")
-    remove_workspace_member(system.member, system.tenant.pk, external.pk)
+    remove_workspace_member(Member(system.member), system.tenant.pk, external.pk)
     Membership.objects.create(tenant=system.tenant, user=external)
     assert process_notification(delivery_id, delivery.available_at)
     delivery.refresh_from_db()
@@ -88,7 +89,7 @@ def test_join_remove_and_rejoin_during_connection_open_cannot_restore_the_envelo
 
     def change_membership() -> None:
         external = member(system, "external@example.com")
-        remove_workspace_member(system.member, system.tenant.pk, external.pk)
+        remove_workspace_member(Member(system.member), system.tenant.pk, external.pk)
         Membership.objects.create(tenant=system.tenant, user=external)
 
     OpeningBackend.sent = []
@@ -118,7 +119,7 @@ def test_a_member_removed_after_authorization_stays_in_the_history_of_the_sent_d
 
     def accepted_after_removal(message: EmailMessage) -> None:
         envelopes.append(sorted(message.bcc))
-        remove_workspace_member(system.member, system.tenant.pk, leaving.pk)
+        remove_workspace_member(Member(system.member), system.tenant.pk, leaving.pk)
 
     with replying(accepted_after_removal):
         assert process_notification(delivery_id, SLOT)
@@ -163,7 +164,7 @@ def test_revocation_after_permission_preserves_the_attempt_but_excludes_safe_ret
             delivery.refresh_from_db()
             assert delivery.status == "uncertain"
         external = member(system, "external@example.com")
-        remove_workspace_member(system.member, system.tenant.pk, external.pk)
+        remove_workspace_member(Member(system.member), system.tenant.pk, external.pk)
         Membership.objects.create(tenant=system.tenant, user=external)
         delivery.refresh_from_db()
         assert revoked(delivery) == [external.email]

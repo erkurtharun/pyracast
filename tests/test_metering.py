@@ -38,7 +38,7 @@ from pyracast.metering.scheduler import enqueue_due_epias_jobs
 from pyracast.plants.models import Plant, PlantEvent
 from pyracast.regions.models import Region
 from pyracast.trash import purge_expired
-from tests.support.domain import NOW, member_access
+from tests.support.domain import NOW
 from tests.support.errors import raises_code
 from tests.support.metering import (
     NEXT_NIGHT,
@@ -62,16 +62,13 @@ def test_connection_scope_identity_and_missing_configuration(
     with pytest.raises(PermissionDenied):
         connect(plant, stranger, client)
     foreign = Tenant.objects.create(name="Other workspace")
-    membership = Membership.objects.create(tenant=foreign, user=stranger)
+    Membership.objects.create(tenant=foreign, user=stranger)
     with pytest.raises(PermissionDenied):
-        get_epias_status(plant.pk, access=Member(membership))
+        get_epias_status(plant.pk, access=Member(stranger))
     with pytest.raises(PermissionDenied):
         disconnect_epias(plant.pk, actor=stranger)
     assert client.calls == 0
-    assert (
-        get_epias_status(plant.pk, access=member_access(system.member, system.tenant.pk)).connected
-        is False
-    )
+    assert get_epias_status(plant.pk, access=Member(system.member)).connected is False
     disconnect_epias(plant.pk, actor=system.admin)
     for kwargs, error in (
         ({"provider_plant_id": 0}, "invalid_epias_plant"),
@@ -95,7 +92,7 @@ def test_connection_scope_identity_and_missing_configuration(
         connect(plant, system.admin)
     Region.objects.filter(pk=system.region.pk).update(deleted_at=NOW)
     with pytest.raises(Plant.DoesNotExist):
-        get_epias_status(plant.pk, access=member_access(system.member, system.tenant.pk))
+        get_epias_status(plant.pk, access=Member(system.member))
 
 
 @pytest.mark.parametrize("change", ["approval", "region", "configuration", "admin"])
@@ -164,15 +161,12 @@ def test_daily_reconciliation_preserves_acquisitions_and_history(
         "total_mwh": "1.5",
         "sun_mwh": None,
     }
-    status = get_epias_status(plant.pk, access=member_access(system.member, system.tenant.pk))
+    status = get_epias_status(plant.pk, access=Member(system.member))
     assert status.archived_days == 1
     assert status.last_success_at is not None
     assert RequestAttempt.objects.count() == requests
     disconnect_epias(plant.pk, actor=system.admin)
-    assert (
-        get_epias_status(plant.pk, access=member_access(system.member, system.tenant.pk)).connected
-        is False
-    )
+    assert get_epias_status(plant.pk, access=Member(system.member)).connected is False
     event = PlantEvent.objects.get(plant=plant, action="epias_disconnected")
     assert event.actor_id == system.admin.pk
     assert event.details == {"provider_plant_id": 7, "eic": linked.eic, "revision": 1}
@@ -351,12 +345,7 @@ def test_provider_failures_are_redacted_bounded_and_honor_retry_after(
     assert job.status == "failed"
     assert not run_epias_job(job.pk, fetch=fail, now=now)
     assert not EpiasSnapshot.objects.exists()
-    assert (
-        get_epias_status(
-            linked.plant_id, access=member_access(system.member, system.tenant.pk)
-        ).last_success_at
-        is None
-    )
+    assert get_epias_status(linked.plant_id, access=Member(system.member)).last_success_at is None
 
 
 def test_identity_mismatch_and_unexpected_errors_cannot_publish(
@@ -459,19 +448,9 @@ def test_reconnection_same_clock_starts_new_jobs_and_hides_previous_mapping(
     reconnected = connect(plant, system.admin)
     assert reconnected.revision == linked.revision + 1
     assert EpiasCollectionJob.objects.filter(status="pending").count() == 90
-    assert (
-        get_epias_status(
-            plant.pk, access=member_access(system.member, system.tenant.pk)
-        ).archived_days
-        == 1
-    )
+    assert get_epias_status(plant.pk, access=Member(system.member)).archived_days == 1
     EpiasConnection.objects.filter(pk=linked.pk).update(provider_plant_id=100, eic="new-eic")
-    assert (
-        get_epias_status(
-            plant.pk, access=member_access(system.member, system.tenant.pk)
-        ).archived_days
-        == 0
-    )
+    assert get_epias_status(plant.pk, access=Member(system.member)).archived_days == 0
     assert EpiasSnapshot.objects.count() == 1
 
 
@@ -505,7 +484,7 @@ def test_missing_connection_status_is_complete(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    status = get_epias_status(plant.pk, access=member_access(system.member, system.tenant.pk))
+    status = get_epias_status(plant.pk, access=Member(system.member))
     assert asdict(status) == {
         "state": "never_connected",
         "connected": False,

@@ -13,6 +13,7 @@ from django.http import HttpRequest
 from django.test.utils import CaptureQueriesContext
 
 from pyracast.accounts import support
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import (
     Membership,
     OutboundMail,
@@ -194,7 +195,7 @@ def test_entry_with_stale_console_proof_hides_workspace_details(reason: str, unk
     system.tenant.name = "Confidential customer"
     system.tenant.save(update_fields=["name"])
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(

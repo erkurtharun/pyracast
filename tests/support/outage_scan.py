@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from pyracast.accounts.authorization import Platform
 from pyracast.incidents.detection_state import (
     OutageDetectionScan,
     OutageReferenceDecision,
@@ -193,7 +194,7 @@ def restart(
         assert response.status_code == 200, response.content
     elif kind == "rescan":
         request_outage_rescan(
-            site.system.admin, site.plant.pk, reason="Corrected meter readings", now=now
+            Platform(site.system.admin), site.plant.pk, reason="Corrected meter readings", now=now
         )
     else:
         assert kind == "reference"

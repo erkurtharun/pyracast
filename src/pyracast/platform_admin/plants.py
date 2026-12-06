@@ -18,7 +18,7 @@ from django.utils.translation import gettext_lazy
 from django.views.decorators.http import require_http_methods
 from rest_framework import serializers
 
-from pyracast.accounts.authorization import require_platform_admin
+from pyracast.accounts.authorization import Platform, require_platform_admin
 from pyracast.accounts.models import Tenant
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.method_forecasts.capacity_save import revise_pending_declaration
@@ -273,7 +273,7 @@ def save_plant_details(
         )
         if location_changed:
             correct_location(
-                actor,
+                Platform(actor),
                 region.pk,
                 expected_revision=region.revision,
                 reason=form.cleaned_data["reason"],
@@ -290,12 +290,14 @@ def new_plant(request: HttpRequest, tenant_id: int, *, site: PlatformAdminSite) 
     def create() -> HttpResponse:
         try:
             with transaction.atomic():
+                actor = User.objects.select_for_update(no_key=True).get(
+                    pk=cast(User, request.user).pk
+                )
                 region = submit_site(
-                    User.objects.select_for_update(no_key=True).get(pk=cast(User, request.user).pk),
+                    Platform(actor),
                     tenant.pk,
                     form.site.parameters(),
                     form.site.capacity_values(),
-                    platform=True,
                     **form.site.location(),
                 )
         except Tenant.DoesNotExist as missing:

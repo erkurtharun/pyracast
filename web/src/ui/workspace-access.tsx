@@ -23,7 +23,7 @@ export const visitCapabilities: Capabilities = {
     manage: false,
     propose: false,
     keep: false,
-    download: false,
+    download: true,
     adminView: true,
 };
 

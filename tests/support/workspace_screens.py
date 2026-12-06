@@ -6,7 +6,9 @@ from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
 from django.test import Client
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceInvitation
+from pyracast.api.permissions import PLANT, REGION, TENANT
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.operations import reject_request
 from pyracast.incidents.models import OutageCandidate, PlantIncident
@@ -89,6 +91,29 @@ class WorkspaceScreens:
             "comparison": self.plant_path + "performance/",
         }
 
+    def route_reads(self) -> dict[str, tuple[str, ...]]:
+        paths = self.paths()
+        plant = self.plant_path
+        return {
+            TENANT + "change-requests/": (paths["pending"], paths["history"], paths["mine"]),
+            TENANT + "change-requests/<int:request_id>/": (paths["proposal"], paths["decided"]),
+            TENANT + "invitations/": (paths["invitations"],),
+            TENANT + "members/": (paths["members"],),
+            TENANT + "sites/": (paths["sites"],),
+            TENANT + "trash/regions/": (paths["trash"],),
+            REGION + "location-change-requests/": (paths["location"],),
+            REGION + "plants/": (self.region_path(self.plant) + "plants/",),
+            REGION + "reminders/": (paths["email"], paths["hidden_email"]),
+            PLANT + "days/": (plant + "days/",),
+            PLANT + "forecast/": (paths["forecast"],),
+            PLANT + "outage-candidates/": (paths["candidates"],),
+            PLANT + "outages/": (paths["outages"],),
+            PLANT + "performance/": (paths["comparison"],),
+            PLANT + "performance/export/": (plant + "performance/export/",),
+            PLANT + "production-source/": (paths["source"],),
+            PLANT + "production/": (paths["production"],),
+        }
+
 
 def client_for(user: User) -> Client:
     client = Client()
@@ -97,7 +122,7 @@ def client_for(user: User) -> Client:
 
 
 def _region(tenant: Tenant, admin: User, name: str, latitude: float) -> Region:
-    return submit_region(admin, tenant.pk, name=name, latitude=latitude, longitude=29)
+    return submit_region(Member(admin), tenant.pk, name=name, latitude=latitude, longitude=29)
 
 
 def _reminders(case: RequestCase, second: Plant, viewer: Membership) -> None:
@@ -149,7 +174,7 @@ def workspace_screens(monkeypatch: pytest.MonkeyPatch) -> WorkspaceScreens:
     viewer = Membership.objects.get(tenant=system.tenant, user=case.proposer)
     second_region = _region(system.tenant, system.member, "Second site", 41)
     second = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         second_region.pk,
         PlantParameters(name="Second plant", production_start=plant_today(), mounting_type="fixed"),
@@ -157,7 +182,7 @@ def workspace_screens(monkeypatch: pytest.MonkeyPatch) -> WorkspaceScreens:
     )
     proposal = production_request(case)
     decided = reject_request(
-        system.member, system.tenant.pk, incident_request(case).pk, reason="Scheduled work"
+        Member(system.member), system.tenant.pk, incident_request(case).pk, reason="Scheduled work"
     )
     start = NOW - timedelta(hours=4)
     finish = NOW - timedelta(hours=3)

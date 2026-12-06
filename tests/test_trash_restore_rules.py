@@ -13,6 +13,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from pyracast import trash
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership
 from pyracast.mail.errors import NotSentError, PermanentlyNotSentError
 from pyracast.notifications import jobs
@@ -84,7 +85,7 @@ def test_the_bin_list_and_the_restore_action_name_the_same_blocker(
 def test_a_bin_listing_reads_every_blocker_in_one_query(monkeypatch: pytest.MonkeyPatch) -> None:
     system, _ = make_plant(monkeypatch)
     for region in (system.region, sibling(system)[0]):
-        trash.trash_region(system.member, system.tenant.pk, region.pk)
+        trash.trash_region(Member(system.member), system.tenant.pk, region.pk)
     client = Client()
     client.force_login(system.member)
 
@@ -104,7 +105,7 @@ def test_a_purge_logs_one_record_naming_what_it_removed_without_names_places_or_
         name="Secret Valley", latitude=12.345678, longitude=98.765432
     )
     Plant.objects.filter(pk=plant.pk).update(name="Hidden Farm")
-    trash.trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash.trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     caplog.set_level(logging.INFO, logger="pyracast.trash")
 
     assert trash.purge_expired(NOW + trash.RETENTION) == {"regions": 1, "plants": 1}
@@ -125,7 +126,7 @@ def test_a_purge_that_runs_out_of_budget_logs_nothing_until_the_region_is_gone(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     system, _ = make_plant(monkeypatch)
-    trash.trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash.trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     caplog.set_level(logging.INFO, logger="pyracast.trash")
     monkeypatch.setattr("pyracast.trash.PURGE_STATEMENT_BUDGET", 1)
 
@@ -139,7 +140,7 @@ def test_a_purge_over_several_cycles_logs_what_its_first_cycle_found(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    trash.trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash.trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     caplog.set_level(logging.INFO, logger="pyracast.trash")
     monkeypatch.setattr("pyracast.trash.PURGE_STATEMENT_BUDGET", 1)
 
@@ -183,7 +184,7 @@ def test_the_purge_deletes_plant_rows_only_while_it_holds_the_region_lock(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, _ = make_plant(monkeypatch)
-    trash.trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash.trash_region(Member(system.member), system.tenant.pk, system.region.pk)
 
     with CaptureQueriesContext(connection) as queries:
         trash.purge_expired(NOW + trash.RETENTION)
@@ -206,7 +207,7 @@ def test_the_purge_deletes_plant_rows_only_while_it_holds_the_region_lock(
 def _trash_location(delivery: NotificationDelivery) -> None:
     region = delivery.schedule.region
     admin = Membership.objects.get(tenant_id=region.tenant_id).user
-    trash.trash_region(admin, region.tenant_id, region.pk)
+    trash.trash_region(Member(admin), region.tenant_id, region.pk)
 
 
 def test_a_delivery_trashed_before_its_transmission_marker_is_cancelled_not_uncertain(

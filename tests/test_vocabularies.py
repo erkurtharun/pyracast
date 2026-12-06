@@ -12,6 +12,7 @@ from django.conf import settings
 from django.db import IntegrityError, models, transaction
 from drf_spectacular.plumbing import deep_import_string
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import invite_workspace_member
 from pyracast.accounts.models import (
     OutboundMail,
@@ -214,7 +215,7 @@ def refused_by(row: models.Model, **values: object) -> str | None:
 
 def test_the_database_stores_every_audit_action_mail_kind_and_mail_error_and_no_other() -> None:
     system = make_system()
-    invite_workspace_member(system.member, system.tenant.pk, "guest@example.com")
+    invite_workspace_member(Member(system.member), system.tenant.pk, "guest@example.com")
     event = (
         AuditEvent.objects.filter(region=system.region)
         .exclude(action=AuditAction.REGION_CREATED)

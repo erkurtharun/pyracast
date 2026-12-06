@@ -7,6 +7,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.incidents.operations import save_incident
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.mail import build_message
@@ -36,7 +37,7 @@ def test_method_email_uses_issued_figures_and_only_applies_known_outage_limits(
     tomorrow = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 70)
     monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=5))
     save_incident(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -119,6 +120,7 @@ def test_email_shows_both_days_from_the_latest_update(
     assert process_notification(selected.pk, selected.scheduled_for)
     selected.refresh_from_db()
     assert selected.method_issue_id == tomorrow.pk
+    assert selected.today_issue_id == today.pk
     assert selected.forecast_kind == "current"
     assert selected.prepared_message is not None
     rows = selected.prepared_message["report_context"]["days"]
@@ -231,6 +233,7 @@ def test_email_shows_the_figure_and_names_the_missing_day(
     ]
     assert delivery.forecast_kind == ("unavailable" if missing == TOMORROW else "current")
     assert delivery.method_issue_id == (None if missing == TOMORROW else selected.pk)
+    assert delivery.today_issue_id == (selected.pk if missing == TOMORROW else None)
 
 
 def test_email_without_either_day_has_no_figures_or_workbook(
@@ -245,3 +248,40 @@ def test_email_without_either_day_has_no_figures_or_workbook(
     assert "This email contains no figures." in message.body
     assert not message.attachments
     assert delivery.forecast_kind == "unavailable"
+
+
+def test_email_without_figures_does_not_link_the_same_day_issue(
+    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
+) -> None:
+    _, _, delivery, facts = method_email
+    today = issue(facts, TODAY, SLOT - timedelta(days=1), 0, polar_night=True)
+
+    assert process_notification(delivery.pk, SLOT)
+    delivery.refresh_from_db()
+    assert delivery.status == "sent"
+    assert delivery.method_issue_id is None
+    assert delivery.forecast_kind == "unavailable"
+    assert delivery.prepared_message is not None
+    assert delivery.prepared_message["report_context"]["days"][0]["issue_id"] == today.pk
+    (message,) = mail.outbox
+    assert "This email contains no figures." in message.body
+    assert not message.attachments
+    assert delivery.today_issue_id is None
+
+
+def test_email_with_day_ahead_figures_keeps_the_same_day_issue_link(
+    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
+) -> None:
+    _, _, delivery, facts = method_email
+    today = issue(facts, TODAY, SLOT - timedelta(days=1), 0, polar_night=True)
+    tomorrow = issue(facts, TOMORROW, MORNING, 75)
+
+    assert process_notification(delivery.pk, SLOT)
+    delivery.refresh_from_db()
+    assert delivery.status == "sent"
+    assert delivery.method_issue_id == tomorrow.pk
+    assert delivery.today_issue_id == today.pk
+    assert delivery.forecast_kind == "current"
+    (message,) = mail.outbox
+    assert "No forecast data for this day." in message.body
+    assert attached_sheet(message)["C11"].value == 150

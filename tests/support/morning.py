@@ -13,6 +13,7 @@ from django.utils import timezone
 from dramatiq import Message
 from dramatiq.brokers.stub import StubBroker
 
+from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.forecast_method.contract import DayStatus, Member
 from pyracast.forecasts.models import CollectionJob
 from pyracast.hosted_weather.plan import HistoryItem
@@ -34,6 +35,7 @@ from tests.support.method_issues import (
     fake_version,
     neutral_plant,
     recorded_access,
+    sample_stages,
     weather_transport,
 )
 from tests.support.notifications import LOCAL_MAIL, member_set
@@ -159,7 +161,7 @@ def morning(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Morning:
     system.member.email = "forecast@example.com"
     system.member.save(update_fields=("email",))
     configure_reminders(
-        system.member,
+        WorkspaceMember(system.member),
         system.tenant.pk,
         system.region.pk,
         expected_member_set=member_set(system.tenant.pk),
@@ -202,6 +204,7 @@ def morning_version(scenario: Morning, *, before_return: Callable[[], None] | No
                     members_used=used,
                     status=status,
                     hours=day.hours if status == "issued" else (),
+                    stages=day.stages if status == "issued" else sample_stages(0),
                 )
             )
         return replace(output, days=tuple(days))

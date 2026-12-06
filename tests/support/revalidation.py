@@ -5,6 +5,7 @@ from datetime import UTC, date, datetime, time, timedelta
 
 from django.db.models import Max, Q
 
+from pyracast.accounts.authorization import Member
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.forecasts import budget
 from pyracast.forecasts.jobs.ready import pending_job_ids
@@ -39,7 +40,7 @@ def plant(
 ) -> SiteBinding:
     name = f"site-{index}"
     region = submit_region(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         name=name,
         latitude=41,

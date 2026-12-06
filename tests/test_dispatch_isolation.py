@@ -10,6 +10,7 @@ from dramatiq import Message
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast import trash
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.epias import AUTH_URL, BASE_URL, EpiasClient
 from pyracast.forecasts.models import DispatcherStatus, ForecastSnapshot
 from pyracast.metering import scheduler as metering_scheduler
@@ -67,7 +68,7 @@ def test_one_dispatch_run_publishes_other_plants_and_backs_off_a_failing_plant(
     healthy = sibling_plant(system)
     assert healthy.current_configuration_id is not None
     run = request_calibration(
-        system.admin,
+        Platform(system.admin),
         system.tenant.pk,
         healthy.region_id,
         healthy.pk,
@@ -112,8 +113,8 @@ def test_a_failing_region_purge_does_not_stop_later_regions_and_is_deferred(
 ) -> None:
     system, _ = make_plant(monkeypatch)
     other, _ = sibling(system)
-    trash_region(system.member, system.tenant.pk, system.region.pk)
-    trash_region(system.member, system.tenant.pk, other.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, other.pk)
     Region.objects.update(deleted_at=NOW - RETENTION - timedelta(days=1))
     attempts: list[int] = []
     original = trash._purge_region
@@ -146,8 +147,8 @@ def test_a_purge_beyond_its_budget_resumes_next_run_and_later_phases_still_run(
         snapshot_for(system, NOW.date() - timedelta(days=offset + 1))
     revised_observation(system, plant, 2)
     started = sibling_plant(system)
-    trash_region(system.member, system.tenant.pk, system.region.pk)
-    trash_region(system.member, system.tenant.pk, started.region_id)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, started.region_id)
     deleted_at = NOW - RETENTION - timedelta(days=1)
     Region.objects.filter(pk=started.region_id).update(deleted_at=deleted_at)
     monkeypatch.setattr("pyracast.trash.PURGE_CHUNK_SIZE", 1)
@@ -165,7 +166,7 @@ def test_a_purge_beyond_its_budget_resumes_next_run_and_later_phases_still_run(
     }
     monkeypatch.setattr(timezone, "now", lambda: deleted_at + timedelta(days=1))
     with raises_code("trash_retention_expired"):
-        restore_region(system.member, system.tenant.pk, started.region_id)
+        restore_region(Member(system.member), system.tenant.pk, started.region_id)
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     Region.objects.filter(pk=system.region.pk).update(deleted_at=deleted_at)
     assert remaining_purge_work() < work

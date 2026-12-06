@@ -4,6 +4,7 @@ from typing import Any
 import pytest
 from django.test import Client
 
+from pyracast.accounts.authorization import Member
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery, NotificationSettings
 from pyracast.notifications.operations import configure_reminders
@@ -40,7 +41,7 @@ def test_the_plant_list_names_each_plant_reminder_state_and_latest_outcome() -> 
     (delivery_id,) = enqueue_due(SLOT)
     assert process_notification(delivery_id, SLOT)
     unconfigured = submit_region(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         name="Bare",
         latitude=41,
@@ -48,7 +49,7 @@ def test_the_plant_list_names_each_plant_reminder_state_and_latest_outcome() -> 
     )
     other = second_workspace(system)
     configure_reminders(
-        other.member,
+        Member(other.member),
         other.tenant.pk,
         other.region.pk,
         expected_member_set=member_set(other.tenant.pk),
@@ -76,7 +77,7 @@ def test_the_plant_list_names_each_plant_reminder_state_and_latest_outcome() -> 
 def test_a_plant_whose_reminders_never_ran_names_its_state_without_an_outcome() -> None:
     system, _ = configured()
     configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         expected_member_set=member_set(system.tenant.pk),
@@ -103,7 +104,7 @@ def test_the_plant_list_reads_reminder_outcomes_in_a_fixed_number_of_statements(
         for _ in range(count):
             added += 1
             region = submit_region(
-                system.member,
+                Member(system.member),
                 system.tenant.pk,
                 name=f"Site {added}",
                 latitude=39.9 + added / 100,
@@ -111,7 +112,7 @@ def test_the_plant_list_reads_reminder_outcomes_in_a_fixed_number_of_statements(
             )
             holder = member(system, f"holder-{added}@example.com")
             configured_schedule = configure_reminders(
-                system.member,
+                Member(system.member),
                 system.tenant.pk,
                 region.pk,
                 expected_member_set=member_set(system.tenant.pk),

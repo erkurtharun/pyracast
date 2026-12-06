@@ -20,6 +20,7 @@ from django.test import Client, override_settings
 
 from pyracast.accounts import signup as signup_view
 from pyracast.accounts.adapters import AccountAdapter
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import invite_workspace_member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.accounts.signup import CompanySignupInput
@@ -737,7 +738,7 @@ def test_an_invited_signup_ignores_the_workspace_name() -> None:
     tenant = Tenant.objects.create(name="Sunfield Energy")
     administrator = User.objects.create_user(username="administrator", email="admin@example.com")
     Membership.objects.create(tenant=tenant, user=administrator, role=WorkspaceRole.ADMIN)
-    invite_workspace_member(administrator, tenant.pk, "guest@example.com")
+    invite_workspace_member(Member(administrator), tenant.pk, "guest@example.com")
 
     response = signup(
         Client(enforce_csrf_checks=True),

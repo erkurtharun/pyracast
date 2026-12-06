@@ -96,19 +96,6 @@ class SupportClosing(models.TextChoices):
     REVOKED = "revoked", gettext_lazy("Rights lost")
 
 
-class SupportScreen(models.TextChoices):
-    PORTFOLIO = "portfolio", gettext_lazy("Plants and settings")
-    FORECAST = "forecast", gettext_lazy("Forecast")
-    COMPARISON = "comparison", gettext_lazy("Comparison")
-    PRODUCTION = "production", gettext_lazy("Production")
-    OUTAGES = "outages", gettext_lazy("Outages")
-    LOCATION = "location", gettext_lazy("Location change requests")
-    EMAIL = "email", gettext_lazy("Forecast email")
-    INBOX = "inbox", gettext_lazy("Inbox")
-    MEMBERS = "members", gettext_lazy("Members")
-    TRASH = "trash", gettext_lazy("Recycle bin")
-
-
 class SupportVisit(models.Model):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     tenant_id = models.PositiveBigIntegerField(db_index=True)
@@ -164,18 +151,17 @@ class SupportVisit(models.Model):
 
 class SupportRead(models.Model):
     visit = models.ForeignKey(SupportVisit, on_delete=models.PROTECT, related_name="reads")
-    screen = models.CharField(max_length=10, choices=SupportScreen)
+    resource = models.CharField(max_length=100)
     site_id = models.PositiveBigIntegerField(null=True)
     read_at = models.DateTimeField()
 
     class Meta:
         constraints = (
             models.UniqueConstraint(
-                fields=("visit", "screen", "site_id"),
+                fields=("visit", "resource", "site_id"),
                 nulls_distinct=False,
                 name="supportread_once_uniq",
             ),
-            choices_check("screen", SupportScreen),
         )
 
 

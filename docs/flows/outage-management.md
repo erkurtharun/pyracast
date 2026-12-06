@@ -184,7 +184,7 @@ sequenceDiagram
 | --- | --- | --- |
 | `incidents_plantincident` | R/W | Current state: kind, title, notes, `starts_at`, `ends_at` (null = active), three capacities, `cancelled_at`, `revision`, `declared_configuration_id`, `declared_dc_mw`, the create's `idempotency_key` |
 | `incidents_incidentrevision` | R/W | One snapshot per revision. `created_at` is the knowledge time for `as_of`. Calibration checks compare excluded periods from pinned and current revisions. |
-| `accounts_tenant`, `accounts_membership`, `regions_region`, `plants_plant` | R (`FOR UPDATE` on tenant, region, plant); R | Locked in that order by `tenant_membership` and `lock_incident_plant`; member check by the route policy, administrator check in the policy and again in the operation |
+| `accounts_tenant`, `accounts_membership`, `regions_region`, `plants_plant` | R (`FOR UPDATE` on tenant, region, plant); R | Locked in that order by `authorize_change` and `lock_incident_plant`; member check by the route policy, administrator check in the policy and again in the operation |
 | `plants_plantconfiguration`, `plants_plantcapacity`, `plants_plantcapacityrow` | R | Technical details supply the inverter ceiling. The capacity row in force at the outage's local start supplies panel capacity and the export ceiling. |
 | `change_requests_changerequest`, `change_requests_incidentchange` | R | The actor's own pending requests on the outages a list or a stale-write conflict returns; the proposal flag counts the member's pending requests on the plant, production requests included |
 | `plants_calibrationrun`, `plants_plantevent` | R/W | Pending or running runs superseded, one `calibration_completed` event each; after commit a preparation attempt may insert a pending run with a `calibration_scheduled` event |
@@ -196,7 +196,7 @@ sequenceDiagram
 A [support visit](support-visit.md) reads outages and the administrator's candidate evidence, with viewing controls only.
 
 - Route policy: `RoutePolicy` (`pyracast.api.permissions`) runs before validation: writes admit only active administrators of `tenant_id`, so a viewer gets 403 `workspace_admin_required` even for an invalid body; reads admit any member (`membership_required` otherwise). `SessionAuthentication` enforces CSRF on writes (403 `csrf_failed`). Region and plant must belong to the tenant and the region must not be trashed (`ScopedView.plant_queryset`).
-- Operation: `tenant_membership(role=admin, lock=True)` re-checks under `FOR UPDATE` on the tenant (serializes with administrator reassignment). The incident is fetched with `plant=plant`, so an id from another plant or tenant is a 404.
+- Operation: `authorize_change(role=admin)` re-checks under `FOR UPDATE` on the tenant (serializes with administrator reassignment). The incident is fetched with `plant=plant`, so an id from another plant or tenant is a 404.
 - Database backstops: exclusion constraint `plantincident_plant_interval_excl` (per plant, uncancelled rows), checks `plantincident_ends_at_chk`, `plantincident_kind_chk` and `plantincident_available_*_mw_chk`, unique `incidentrevision_incident_revision_uniq` and `plantincident_idempotency_key_uniq` (plant, author, key), deferred composite FK `plantincident_declared_configuration_plant_fk` (declared configuration belongs to the same plant).
 
 ## Failure paths

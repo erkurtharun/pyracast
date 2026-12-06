@@ -1,10 +1,11 @@
 # Audit trail: region, plant, security and administration events
 
 The [support visit](support-visit.md) keeps entry and closure in `accounts_supportvisit` and
-deduplicated screen reads in `accounts_supportread`. The security log carries `support_entered`,
-`support_read` and `support_closed` with IDs. An HTTP closure also carries the client address.
-The entry line alerts the operator. Production, Outages, Location change requests and Forecast email
-are recorded per site. Inbox, Members and Recycle bin are recorded per workspace.
+deduplicated reads in `accounts_supportread`, one per resource (the route without its workspace
+prefix, IDs and final slash) and site. The security log carries `support_entered`, `support_read`
+(its `view` is the resource) and `support_closed` with IDs. An HTTP closure also carries the client
+address. The entry line alerts the operator. Routes under a site are recorded per site, the others
+per workspace.
 
 Most mutating operations append their own record in the same transaction as their effect. Region and provider-account actions go to `AuditEvent`, plant activity (including worker decisions) to `PlantEvent`, workspace role changes to two ledgers, console workspace changes and the recipient-limit setting to Django's `LogEntry`, and authentication and refusal events only to a log line. Platform administrators read region and provider-account events in the operations console. An automatic promotion rule reads `PlantEvent` as data.
 
@@ -23,7 +24,7 @@ Most mutating operations append their own record in the same transaction as thei
 
 ```mermaid
 flowchart LR
-    OP["Operation after authorize_workspace_admin or require_platform_admin"] -->|"same transaction"| AE[("regions_auditevent")]
+    OP["Operation after authorize_change or require_platform_admin"] -->|"same transaction"| AE[("regions_auditevent")]
     OP -->|"same transaction"| PE[("plants_plantevent")]
     OP -->|"same transaction"| LG[("accounts ledgers and django_admin_log")]
     WK["Workers: calibration preparation and training, automation skip or promote"] -->|"same transaction, no actor check"| PE
@@ -46,7 +47,7 @@ flowchart LR
 
 ## Authorization
 
-- Writers inherit the authorization of the operation they belong to. `tenant_membership` and `authorize_workspace_admin` run inside the transaction and lock the tenant. `require_platform_admin` is an in-memory active, staff and superuser check, usually called before the transaction opens (`connect_epias` and `disconnect_epias` repeat it on a locked user row). Audit code adds no check of its own.
+- Writers inherit the authorization of the operation they belong to. `authorize_change` runs inside the transaction and locks the tenant. `require_platform_admin` is an in-memory active, staff and superuser check, usually called before the transaction opens (`connect_epias` and `disconnect_epias` repeat it on a locked user row). Audit code adds no check of its own.
 - Worker writers (`prepare_calibration`, training, automation `record_automatic_skip` and automatic activation) run without an actor check; automatic promotion checks the automation flag under the plant lock.
 - Console reading: the console gate (`admin-console-access`): an active staff superuser with MFA evidence and a proof by the authenticator within the last hour. `AuditEvent`, `PlantEvent` and both ledgers use the read-only record browser. `plants.events.CONSOLE_PLANT_EVENT_DETAILS` lists the detail keys the console can display per plant action. The customer upload filename stays private.
 - Rows cannot be removed by cascade: every FK is `PROTECT`. Only `trash._purge_region` and `_purge_plant` delete events explicitly.

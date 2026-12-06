@@ -1,7 +1,7 @@
 # Open a read-only support visit
 
-The platform administrator can look at one workspace for 30 minutes. The operator's console records
-the reason, the data accessed and how the visit ended.
+The platform administrator can look at one workspace for 30 minutes and reads it as its workspace
+administrator. The operator's console records the reason, the data viewed and how the visit ended.
 
 ## Entry points
 
@@ -32,11 +32,10 @@ sequenceDiagram
 
 - `accounts_supportvisit` stores the administrator, workspace ID and name, reason, session tag
   digest, start, deadline and closing. `accounts_supportread` records the first successful GET
-  for each screen and site. Plants include technical details and forecast email status and the last
-  delivery. Forecast and Comparison retain their administrator visibility. Actual production and
-  source details share the Production record. Outages and candidates share the Outages record.
-  Location change requests and Forecast email each have a site record. Inbox and request details,
-  Members and invitations, and Recycle bin each have a workspace record.
+  for each resource and site. The resource is the route without its workspace prefix, its IDs and
+  its final slash (`regions/plants/forecast`, `change-requests`, `trash/regions`); the site is the
+  route's region. Rows stored before resources keep their screen word. The console lists them as
+  Data viewed, oldest first, with the site's plant name.
 - Forecast email includes settings, recipient addresses and placements, and recorded delivery
   history. When recipients are visible, each row shows the effective placement and prefixes the
   stored choice when it is Default or differs. History shows the recorded placements and wraps long
@@ -58,18 +57,23 @@ Entry requires the console's one-hour authenticator proof before it looks up a w
 the five-minute confirmation is due, the workspace form checks and saves the code under the account's
 locks. The visit opens in its own transaction. Reopening the same visit returns to its original deadline.
 A visit requires both headers, the original session, current platform authority and a matching
-workspace. The route table explicitly opens each visit read. Writes, downloads, saved-figure days
-and the standalone region plant list are closed. Without the visit header, tenant access requires
-an active membership.
-The bound document opens Plants, plant sections, Members, Inbox and Recycle bin. Account,
-foreign workspace paths and unknown paths return to Plants before their screens mount.
+workspace. Then one rule decides every tenant route: a GET or HEAD answers as for the workspace
+administrator, and every other method, and every route a member uses for themself (`personal`: seen
+marks, withdrawal and proposals), answers `permission_denied` before the view runs. A route added
+later needs only its ordinary policy to be readable and recorded in a visit. Read-like POSTs
+(previews) stay refused. Without the visit header, tenant access requires an active membership.
+The bound document opens every address under the visited workspace; an address the app does not
+know shows the usual not-found page. Account and foreign workspace paths return to Plants before
+their screens mount. Production CSV, plant CSV and the Comparison workbook download as for the
+administrator; the app itself still keeps nothing on the device.
 A new document outside the visited workspace opens without the visit, and reopening the workspace's address resumes it.
 
 ## Failure paths
 
 - Entry without the console proof answers 403 with the confirmation page and returns to the
   console workspace after confirmation. Invalid entry fields answer 400 on the workspace page.
-- Closed routes answer `permission_denied`. Expired or mismatched visits answer `support_ended`.
+- Writes and personal routes answer `permission_denied`. Expired or mismatched visits answer
+  `support_ended`.
   Before returning a read, the API locks the account and visit and checks the live authority.
 - A GET whose read record cannot be saved answers 500. Refused requests and HEAD write no read row.
 - Leave is idempotent. Replacement, sign-out, loss of authority and expiry end access. An expired
@@ -94,7 +98,8 @@ document keeps no workspace data in device storage.
 
 `tests/test_support_entry.py`, `tests/test_support_access.py`, `tests/test_support_refusals.py`,
 `tests/test_support_figures.py`, `tests/test_support_records.py`, `tests/test_support_screens.py`,
-`tests/test_workspace_answers_unchanged.py` and the support cases in `tests/test_route_policy.py`
+`tests/test_workspace_answers_unchanged.py`, `tests/test_customer_answers_unchanged.py`,
+`tests/test_support_read_resource_migration.py` and the visit cases in `tests/test_route_policy.py`
 cover entry, access, audit, figures and PostgreSQL constraints.
 `web/tests/support-visit.spec.ts`, `web/production-tests/saved-pages.spec.ts` and
 `web/integration/support-visit.spec.ts` cover the app, device and console workflow.

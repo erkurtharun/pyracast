@@ -16,6 +16,7 @@ from django.utils import timezone
 from dramatiq import Message
 from dramatiq.brokers.stub import StubBroker
 
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.change_requests.operations import submit_production
 from pyracast.forecasts.validation import validate_binding
@@ -117,7 +118,7 @@ def _forecast_facts(plant: Plant, operator: User) -> PlantMethodFacts:
 
 def _enable_forecast_reminder(member: User, plant: Plant, at: datetime) -> None:
     configure_reminders(
-        member,
+        Member(member),
         plant.region.tenant_id,
         plant.region_id,
         expected_member_set=member_set(plant.region.tenant_id),
@@ -138,7 +139,7 @@ def test_a_morning_job_cannot_claim_the_previous_location_configuration(
     activation_time = MORNING + timedelta(seconds=1)
     monkeypatch.setattr(timezone, "now", lambda: activation_time)
     correct_location(
-        site_free.operator,
+        Platform(site_free.operator),
         site_free.region.pk,
         expected_revision=1,
         latitude=40,
@@ -177,7 +178,7 @@ def test_dispatch_closes_a_waiting_morning_job_after_location_approval_changes(
     job = MethodSlotJob.objects.get(plant=site_free.plant, slot_at=MORNING)
     monkeypatch.setattr(timezone, "now", lambda: MORNING_TICK)
     correct_location(
-        site_free.operator,
+        Platform(site_free.operator),
         site_free.region.pk,
         expected_revision=1,
         latitude=40,
@@ -273,7 +274,7 @@ def test_approved_plant_without_site_issues_and_shares_its_morning_forecast(
     configuration_id = site_free.plant.current_configuration_id
     assert configuration_id is not None
     proposal = submit_production(
-        viewer,
+        Member(viewer),
         site_free.tenant.pk,
         site_free.region.pk,
         site_free.plant.pk,
@@ -320,7 +321,7 @@ def test_move_excludes_the_old_location_from_upcoming_forecasts(
     old_upcoming = issue(facts, tomorrow, MORNING, 20)
     monkeypatch.setattr(timezone, "now", lambda: MORNING)
     move = request_location_change(
-        system.member,
+        Member(system.member),
         system.region.pk,
         system.tenant.pk,
         expected_revision=1,

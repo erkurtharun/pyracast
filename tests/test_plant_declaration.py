@@ -9,6 +9,7 @@ from django.core.cache import caches
 from django.test import Client
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.method_forecasts.capacity_save import save_capacity
@@ -223,7 +224,7 @@ def test_thirty_location_checks_are_allowed_per_hour(workspace: tuple[System, Cl
 def approved_plant(production_start: date = FIRST_ROW) -> tuple[Client, Plant, str]:
     system = make_system(approved=True)
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(
@@ -349,7 +350,7 @@ def test_a_capacity_save_of_a_plant_without_a_declaration_is_refused(
 
     with pytest.raises(DomainError) as refused:
         save_capacity(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             plant.pk,

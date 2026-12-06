@@ -9,6 +9,7 @@ from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.errors import ConflictError
 from pyracast.forecasts.validation import validate_binding
@@ -40,7 +41,9 @@ def resubmit(actor: User, system: System, **body: Any) -> Any:
     from pyracast.plants.approval import resubmit_region
 
     expected = body.get("expected_revision", Region.objects.get(pk=system.region.pk).revision)
-    return resubmit_region(actor, system.tenant.pk, system.region.pk, expected_revision=expected)
+    return resubmit_region(
+        Member(actor), system.tenant.pk, system.region.pk, expected_revision=expected
+    )
 
 
 def validated(system: System) -> System:
@@ -209,7 +212,7 @@ def test_members_read_the_reason_and_time_of_the_decision_of_their_own_plant_onl
     other_tenant = Tenant.objects.create(name="Other workspace")
     other_member = workspace_member(other_tenant, "other-admin", WorkspaceRole.ADMIN)
     other_region = submit_region(
-        other_member,
+        Member(other_member),
         other_tenant.pk,
         name="Other",
         latitude=41,

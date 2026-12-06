@@ -11,6 +11,7 @@ from django.forms.models import model_to_dict
 from django.test import Client
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.operations import submit_incident
@@ -225,7 +226,7 @@ def test_a_rescan_keeps_a_stop_continued_across_two_batches(
 def decide(site: CapacitySite, candidate: OutageCandidate, decision: str) -> OutageCandidate:
     system = site.system
     return review_candidate(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         site.plant.pk,
@@ -254,7 +255,7 @@ def recorded_outage(site: CapacitySite, day: date) -> tuple[PlantIncident, Chang
     system = site.system
     scope = (system.tenant.pk, system.region.pk, site.plant.pk)
     outage = save_incident(
-        system.member,
+        Member(system.member),
         *scope,
         kind="panels",
         title="Unavailable panels",
@@ -268,7 +269,7 @@ def recorded_outage(site: CapacitySite, day: date) -> tuple[PlantIncident, Chang
     viewer = User.objects.create(username="viewer")
     Membership.objects.create(tenant=system.tenant, user=viewer)
     request = submit_incident(
-        viewer,
+        Member(viewer),
         *scope,
         action="cancel",
         idempotency_key=uuid4(),
@@ -384,7 +385,7 @@ def test_a_retired_candidate_is_gone_for_people_and_kept_for_history(
     clock(monkeypatch, detected)
     day, retired = stop_site(site, monkeypatch)
     outage = save_incident(
-        site.system.member,
+        Member(site.system.member),
         site.system.tenant.pk,
         site.system.region.pk,
         site.plant.pk,
@@ -590,7 +591,7 @@ def test_a_rescan_by_an_operator_whose_rights_were_withdrawn_changes_nothing(
     User.objects.filter(pk=operator.pk).update(is_staff=False, is_superuser=False)
     with pytest.raises(ForbiddenError):
         request_outage_rescan(
-            operator, site.plant.pk, reason="Corrected meter readings", now=MORNING
+            Platform(operator), site.plant.pk, reason="Corrected meter readings", now=MORNING
         )
     candidate.refresh_from_db()
     assert candidate.retired_at is None

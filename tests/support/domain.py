@@ -34,10 +34,6 @@ def declared_start(plant: Plant) -> date:
     return record.production_start
 
 
-def member_access(user: User, tenant_id: int) -> Member:
-    return Member(Membership.objects.get(user=user, tenant_id=tenant_id))
-
-
 def provider_key(name: str = "TEST_KEY") -> str:
     return f"test-only-{name}"
 
@@ -108,7 +104,7 @@ def make_system(*, approved: bool = False) -> System:
     tenant = Tenant.objects.create(name="Tenant")
     Membership.objects.create(user=member, tenant=tenant, role=WorkspaceRole.ADMIN)
     region = submit_region(
-        member,
+        Member(member),
         tenant.pk,
         name="Site",
         latitude=40,

@@ -10,6 +10,7 @@ from django.utils import timezone
 from dramatiq import Message
 from dramatiq.brokers.stub import StubBroker
 
+from pyracast.accounts.authorization import Member
 from pyracast.forecasts.models import CollectionJob
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.runtime import Scope, _claim, deliver_method_issue
@@ -145,7 +146,7 @@ def test_only_enrolled_plants_with_current_approval_in_qualified_zones_get_jobs(
     elif state == "moved":
         regions.update(revision=F("revision") + 1)
     elif state == "trashed":
-        trash_region(system.member, system.tenant.pk, system.region.pk)
+        trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     elif state == "unqualified":
         regions.update(timezone="Europe/Berlin")
     now = MORNING + FIVE_SECONDS

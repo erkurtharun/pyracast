@@ -15,6 +15,7 @@ from pyracast.plants.models import MethodIssue, Plant
 @dataclass(frozen=True, slots=True)
 class PreparedForecast:
     issue: MethodIssue | None
+    today_issue: MethodIssue | None
     kind: PreparedMessageKind
     context: dict[str, object]
 
@@ -48,7 +49,14 @@ def compose(
         kind = PreparedMessageKind.SAVED_COMPLETE
     else:
         kind = PreparedMessageKind.CURRENT
-    return PreparedForecast(issue, kind, report_context(delivery, days, plant=plant))
+    same_day = days.get(today)
+    today_issue = same_day.issue if same_day is not None else None
+    return PreparedForecast(
+        issue=issue,
+        today_issue=today_issue,
+        kind=kind,
+        context=report_context(delivery, days, plant=plant),
+    )
 
 
 def prepare_delivery(delivery: NotificationDelivery, now: datetime) -> bool:
@@ -78,6 +86,7 @@ def _freeze(
         prepared_at=prepared_at,
         stale=prepared.kind == PreparedMessageKind.SAVED_COMPLETE,
     )
+    delivery.today_issue = prepared.today_issue if message.attachments else None
     payload: dict[str, object] = dict(message_payload(message))
     payload["report_context"] = context
     delivery.prepared_message = payload
@@ -89,6 +98,7 @@ def _freeze(
     ).update(
         snapshot=None,
         method_issue=delivery.method_issue,
+        today_issue=delivery.today_issue,
         prepared_message=payload,
         forecast_kind=delivery.forecast_kind,
         forecast_complete=delivery.forecast_complete,

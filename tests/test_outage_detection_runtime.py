@@ -5,6 +5,7 @@ from django.conf import LazySettings
 from django.utils import timezone
 from dramatiq.brokers.stub import StubBroker
 
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.connections.secrets import encrypt_secret
 from pyracast.incidents.detection_state import (
@@ -369,7 +370,7 @@ def test_worker_lease_rejects_duplicate_and_expired_publications(
 
     from pyracast.trash import trash_region
 
-    trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     assert _claim(scan.pk, replacement.lease_end) is None
     _publish(replacement, result, claim.lease_end)
     scan.refresh_from_db()
@@ -462,7 +463,7 @@ def test_operator_rescan_retracts_old_shadow_support_and_invalidates_inflight_de
     pending = OutageCandidate.objects.get(plant=plant, starts_at=left)
     reviewed = OutageCandidate.objects.get(plant=plant, starts_at=newer_left)
     reviewed = review_candidate(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -731,7 +732,7 @@ def test_rescan_reproduces_a_shorter_stop_from_corrected_readings(
     SiteBinding.objects.filter(pk=system.binding.pk).update(installation_date=TARGET_DAY)
     verified_scan(plant)
     rewind = request_outage_rescan(
-        system.admin, plant.pk, reason="Corrected meter readings", now=NOW
+        Platform(system.admin), plant.pk, reason="Corrected meter readings", now=NOW
     )
     assert rewind == TARGET_DAY
     scan = OutageDetectionScan.objects.get(plant=plant)
@@ -835,7 +836,7 @@ def test_worker_keeps_frozen_reference_and_does_not_infer_recovery_from_a_meter_
 
     later = NOW + 9 * DAY
     rewind = request_outage_rescan(
-        system.admin, plant.pk, reason="Corrected meter readings", now=later
+        Platform(system.admin), plant.pk, reason="Corrected meter readings", now=later
     )
     configuration = plant.current_configuration
     assert configuration is not None
@@ -899,7 +900,10 @@ def test_new_technical_revision_supersedes_a_scan_before_publication(
     assert new.last_usable_at is None
 
     limit = TARGET_DAY - 10 * DAY
-    assert request_outage_rescan(system.admin, plant.pk, reason="Meter fixed", now=NOW) == limit
+    assert (
+        request_outage_rescan(Platform(system.admin), plant.pk, reason="Meter fixed", now=NOW)
+        == limit
+    )
     scan.refresh_from_db()
     assert scan.configuration_id == replacement.pk
     assert scan.processed_through == limit - DAY
