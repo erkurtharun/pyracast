@@ -15,6 +15,7 @@ from django.test import Client
 from django.utils import timezone
 from psycopg.pq import TransactionStatus
 
+from pyracast.accounts import authorization
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.invitations import accept_workspace_invitation, invitation_digest
 from pyracast.accounts.models import Membership, Tenant, WorkspaceInvitation, WorkspaceRole
@@ -29,6 +30,8 @@ from pyracast.notifications.scheduler import enqueue_due
 from pyracast.plants import training
 from pyracast.plants.automation import prepare_due_calibrations, set_calibration_automation
 from pyracast.plants.models import CalibrationRun, Plant
+from pyracast.plants.operations import revise_plant
+from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.preparation import prepare_requested_calibrations
 from tests.support.calibration_automation import evaluated_run, import_fit_history
 from tests.support.concurrency import behind_open_transaction
@@ -45,6 +48,7 @@ from tests.support.notifications import (
     schedule_addresses,
 )
 from tests.support.plant_operations import request_run
+from tests.support.support_visits import editing_on, operator_in_visit
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -247,6 +251,34 @@ def console_removal(
     )
 
 
+def _support(system: System, resource: str) -> authorization.Support:
+    client, visit = operator_in_visit(system.tenant)
+    editing_on(client, visit)
+    return authorization.Support(visit, authorization.VisitAct("PUT", resource, system.region.pk))
+
+
+def support_write(
+    monkeypatch: pytest.MonkeyPatch, system: System, plant: Plant
+) -> Callable[[], object]:
+    access = _support(system, "regions/plants")
+    return lambda: revise_plant(
+        access,
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        PlantParameters(name="Renamed in a visit", dc_capacity_mw=11),
+    )
+
+
+def support_removal(
+    monkeypatch: pytest.MonkeyPatch, system: System, plant: Plant
+) -> Callable[[], object]:
+    viewer = User.objects.create(username="viewer")
+    Membership.objects.create(user=viewer, tenant=system.tenant)
+    access = _support(system, "members")
+    return lambda: remove_workspace_member(access, system.tenant.pk, viewer.pk)
+
+
 def acceptance(
     monkeypatch: pytest.MonkeyPatch, system: System, plant: Plant
 ) -> Callable[[], object]:
@@ -341,6 +373,8 @@ def requested_preparation(
         (erasure, True),
         (removal, True),
         (console_removal, True),
+        (support_write, True),
+        (support_removal, True),
         (acceptance, True),
         (source_connection, True),
         (source_disconnection, True),

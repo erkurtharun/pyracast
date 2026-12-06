@@ -8,6 +8,7 @@ from django.contrib.auth.models import User
 from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError, transaction
 from django.test import Client
+from django.utils import timezone
 
 from pyracast.accounts.authorization import Member, authorize
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
@@ -36,6 +37,12 @@ from tests.support.change_request_boundaries import (
     review_fingerprint,
 )
 from tests.support.domain import NOW
+from tests.support.support_visits import (
+    editing_on,
+    operator_in_visit,
+    support_headers,
+    switch_editing,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -494,3 +501,65 @@ def test_other_tenant_cannot_read_or_mutate_request_by_known_id(
     proposal.refresh_from_db()
     assert proposal.status == "pending"
     assert not ProductionObservation.objects.exists()
+
+
+def test_workspace_rows_show_when_support_last_changed_something_and_a_visit_gets_its_own_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = make_request_case(monkeypatch)
+    production_request(case)
+    incident_request(case)
+    tenant = case.system.tenant
+    other = Tenant.objects.create(name="Other workspace")
+    Membership.objects.create(user=case.system.member, tenant=other, role=WorkspaceRole.ADMIN)
+    administrator, member = Client(), Client()
+    administrator.force_login(case.system.member)
+    member.force_login(case.proposer)
+    client, visit = operator_in_visit(tenant)
+    headers = support_headers(client, visit)
+
+    def changed_at(reader: Client, tenant_id: int) -> Any:
+        return tenant_summary(reader, tenant_id)["support_changed_at"]
+
+    def invite(address: str) -> None:
+        response = client.post(
+            f"/api/tenants/{tenant.pk}/invitations/",
+            {"email": address},
+            content_type="application/json",
+            headers=support_headers(client, visit),
+        )
+        assert response.status_code == 201
+
+    assert changed_at(administrator, tenant.pk) is None
+    assert client.get(f"/api/tenants/{tenant.pk}/sites/", headers=headers).status_code == 200
+    editing_on(client, visit)
+    assert switch_editing(client, visit, False).status_code == 200
+    editing_on(client, visit)
+    assert changed_at(administrator, tenant.pk) is None
+    invite("first-support-invitee@example.test")
+    monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(minutes=5))
+    invite("second-support-invitee@example.test")
+    assert client.get(f"/api/tenants/{tenant.pk}/sites/", headers=headers).status_code == 200
+    assert switch_editing(client, visit, False).status_code == 200
+    assert changed_at(administrator, tenant.pk) == "2026-11-09T13:05:00Z"
+    assert changed_at(member, tenant.pk) == "2026-11-09T13:05:00Z"
+    assert changed_at(administrator, other.pk) is None
+
+    visited = client.get("/api/tenants/", headers=support_headers(client, visit))
+    assert visited.status_code == 200
+    assert visited.json() == {
+        "count": 1,
+        "next": None,
+        "previous": None,
+        "results": [
+            {
+                "id": tenant.pk,
+                "name": tenant.name,
+                "role": "admin",
+                "pending_review_count": 2,
+                "unread_outcome_count": 0,
+                "support_changed_at": "2026-11-09T13:05:00Z",
+            }
+        ],
+    }
+    assert client.get("/api/tenants/").json()["results"] == []

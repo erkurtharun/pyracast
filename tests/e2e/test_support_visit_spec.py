@@ -1,6 +1,7 @@
 from decimal import ROUND_HALF_UP, Decimal
 
 import pytest
+from django.apps import apps
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import SupportRead
@@ -20,7 +21,9 @@ from tests.support.browser import (
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 
 
-def test_a_support_visit_opens_forecast_and_leaves_from_the_console(web_gateway: Gateway) -> None:
+def test_a_support_visit_opens_forecast_edits_with_a_passkey_and_leaves(
+    web_gateway: Gateway,
+) -> None:
     accounts = seed_accounts()
     system = accounts.system
     days = seed_forecast_days(system)
@@ -61,3 +64,13 @@ def test_a_support_visit_opens_forecast_and_leaves_from_the_console(web_gateway:
         resource="regions/plants/forecast",
         site_id=system.region.pk,
     ).exists()
+    changes = apps.get_model("accounts", "SupportChange").objects.filter(
+        visit__user=accounts.console, visit__tenant_id=system.tenant.pk
+    )
+    assert list(changes.values_list("method", "resource", "site_id")) == [
+        ("PUT", "regions/plants", system.region.pk)
+    ]
+    editing = apps.get_model("accounts", "SupportEditing").objects.filter(
+        visit__user=accounts.console
+    )
+    assert list(editing.order_by("at", "pk").values_list("editing", flat=True)) == [True, False]

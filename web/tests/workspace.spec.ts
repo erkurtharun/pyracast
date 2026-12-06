@@ -1641,3 +1641,134 @@ test("the plant header names the offset of the day on screen and the present off
     await page.goto("/app/w/1/plants/11/settings/");
     await expect(header).toHaveText("Plant time: UTC+1");
 });
+
+const supportChangedAt = "2026-11-10T09:26:00Z";
+const supportLine = {
+    en: /^Pyracast support last made changes on .*2026.*12:26.*\.$/,
+    tr: /^Pyracast destek ekibi en son .*2026.*12:26.* tarihinde değişiklik yaptı\.$/,
+};
+const decidedBy = {
+    en: "Decided by Pyracast support",
+    tr: "Karar veren: Pyracast destek ekibi",
+};
+
+function decidedRequest(
+    id: number,
+    status: "approved" | "rejected" | "pending",
+) {
+    const decided = status !== "pending";
+    return {
+        id,
+        kind: "production",
+        status,
+        plant_id: plant.id,
+        region_id: region.id,
+        plant_name: plant.name,
+        configuration_id: 31,
+        timezone: "Europe/Istanbul",
+        item_count: 0,
+        period_start: "2026-11-09T08:00:00+03:00",
+        period_end: "2026-11-09T08:30:00+03:00",
+        incident_action: null,
+        incident_title: null,
+        proposed_by: { name: "Member" },
+        created_at: "2026-11-09T12:00:00Z",
+        reason: "Verified meter reading",
+        reviewed_by: decided ? { name: "Pyracast support" } : null,
+        closed_at: decided ? "2026-11-09T13:00:00Z" : null,
+        decision_reason: status === "rejected" ? "Reading checked" : "",
+        former_member: false,
+        can_review: false,
+        can_withdraw: false,
+        unread: false,
+        conflict: null,
+        review_fingerprint: null,
+        incident: null,
+        production_items: [],
+    };
+}
+
+test.describe("support changes shown to the workspace", () => {
+    test.use({ timezoneId: "Europe/Istanbul" });
+
+    for (const language of ["en", "tr"] as const) {
+        for (const role of ["admin", "viewer"] as const) {
+            test(`the ${role} sees when Pyracast support last made changes in ${language}`, async ({
+                page,
+            }) => {
+                await mockApi(page);
+                await page.route("**/api/session/", (route) =>
+                    route.fulfill({
+                        json: {
+                            ...sessionIdentity({ user, tag: "tag-a" }),
+                            language,
+                            session_tag: "tag-a",
+                        },
+                    }),
+                );
+                let changedAt: string | null = supportChangedAt;
+                await page.route("**/api/tenants/", (route) =>
+                    route.fulfill({
+                        json: paged([
+                            tenantRow(
+                                { id: 1, name: "Sunfield Energy", role },
+                                { support_changed_at: changedAt },
+                            ),
+                        ]),
+                    }),
+                );
+                await page.goto("/app/w/1/");
+                const line = page.getByText(supportLine[language]);
+                await expect(line).toBeVisible();
+                changedAt = null;
+                await page.reload();
+                await expect(
+                    page.getByText(plant.name, { exact: true }).first(),
+                ).toBeVisible();
+                await expect(line).toHaveCount(0);
+            });
+        }
+
+        test(`a decided request names who decided it in ${language}`, async ({
+            page,
+        }) => {
+            await mockApi(page);
+            await page.route("**/api/session/", (route) =>
+                route.fulfill({
+                    json: {
+                        ...sessionIdentity({ user, tag: "tag-a" }),
+                        language,
+                        session_tag: "tag-a",
+                    },
+                }),
+            );
+            const requests = {
+                1: decidedRequest(1, "approved"),
+                2: decidedRequest(2, "rejected"),
+                3: decidedRequest(3, "pending"),
+            };
+            await page.route("**/api/tenants/1/change-requests/*/", (route) => {
+                const id = Number(
+                    new URL(route.request().url()).pathname.split("/").at(-2),
+                ) as keyof typeof requests;
+                return route.fulfill({ json: requests[id] });
+            });
+            await page.route("**/api/tenants/1/change-requests/?*", (route) =>
+                route.fulfill({ json: paged(Object.values(requests)) }),
+            );
+            for (const [id, shown] of [
+                [1, true],
+                [2, true],
+                [3, false],
+            ] as const) {
+                await page.goto(`/app/w/1/inbox/?request=${id}`);
+                await expect(
+                    page.getByText("Verified meter reading").first(),
+                ).toBeVisible();
+                await expect(
+                    page.getByText(decidedBy[language], { exact: true }),
+                ).toHaveCount(shown ? 1 : 0);
+            }
+        });
+    }
+});

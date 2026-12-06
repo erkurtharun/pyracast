@@ -28,7 +28,7 @@ from django.contrib.sessions.backends.db import SessionStore
 from django.contrib.sessions.models import Session
 from django.core import mail
 from django.core.management import CommandError, call_command
-from django.db import OperationalError, models
+from django.db import IntegrityError, OperationalError, models
 from django.db.models.functions import Cast
 from django.test import Client, override_settings
 from django.urls import reverse
@@ -37,7 +37,7 @@ from django.utils.http import int_to_base36
 
 from pyracast import erasure
 from pyracast.accounts import retention as account_retention
-from pyracast.accounts.authorization import Member, is_platform_admin
+from pyracast.accounts.authorization import Member, Platform, is_platform_admin
 from pyracast.accounts.invitations import invite_workspace_member
 from pyracast.accounts.models import (
     AuthenticationCacheEntry,
@@ -54,7 +54,7 @@ from pyracast.accounts.models import (
 from pyracast.accounts.operations import reassign_workspace_admin
 from pyracast.accounts.processes import PROVIDER_SIGNUP_SESSION_KEY
 from pyracast.change_requests.models import ChangeRequest
-from pyracast.change_requests.operations import submit_production
+from pyracast.change_requests.operations import reject_request, submit_production
 from pyracast.connections import operations as provider_operations
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.erasure import AdministersWorkspaceError, erase_account
@@ -95,6 +95,7 @@ from pyracast.regions.operations import configure_binding
 from tests.support.account_sessions import capture_security_events
 from tests.support.api import verified_admin
 from tests.support.auth_lifecycle import submit
+from tests.support.change_request_boundaries import make_request_case, production_request
 from tests.support.company_registration import signup
 from tests.support.concurrency import (
     behind_open_transaction,
@@ -1666,11 +1667,13 @@ def test_the_dry_run_says_when_the_account_has_platform_access() -> None:
     customer = User.objects.create_user(username="customer")
 
     assert (
-        f"Account {leaving.pk} is a platform administrator; erasure removes that access."
+        f"Account {leaving.pk} is a platform administrator; erasure ends that access. "
+        "Its past acts stay shown as Pyracast support."
         in erase_command("--account", str(leaving.pk)).splitlines()
     )
     assert (
-        f"Account {staff.pk} has staff or superuser access; erasure removes it."
+        f"Account {staff.pk} has staff or superuser access; erasure ends that access. "
+        "Its past acts stay shown as Pyracast support."
         in erase_command("--account", str(staff.pk)).splitlines()
     )
     assert not [
@@ -1808,7 +1811,7 @@ def test_the_console_and_the_api_show_kept_history_under_the_anonymized_name(
         f"/api/tenants/{seed.system.tenant.pk}/change-requests/{seed.change_request.pk}/"
     )
     assert detail.status_code == 200
-    assert detail.json()["proposed_by"] == {"id": person.pk, "name": name}
+    assert detail.json()["proposed_by"] == {"name": name}
 
 
 def test_an_erased_provider_account_authorizer_is_shown_only_by_the_anonymized_name() -> None:
@@ -1968,3 +1971,46 @@ def test_the_command_reports_a_refusal_without_changing_anything(
         erase_command("--account", "987654")
 
     assert database() == before
+
+
+def test_an_erased_platform_account_keeps_its_flags_grants_nothing_and_stays_shown_as_support(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    platform_administrator("remaining-admin")
+    operator = platform_administrator("erased-operator")
+    Authenticator.objects.create(user=operator, type=Authenticator.Type.TOTP, data={})
+    EmailAddress.objects.create(user=operator, email=operator.email, verified=True, primary=True)
+    session = Client()
+    session.force_login(operator)
+    case = make_request_case(monkeypatch)
+    decided = reject_request(
+        Platform(operator), case.system.tenant.pk, production_request(case).pk, reason="Checked"
+    )
+    customer = User.objects.create_user(username="leaving-customer", email="leaving@example.com")
+
+    erase_account(operator.pk, execute=True)
+    erase_account(customer.pk, execute=True)
+
+    erased = User.objects.get(pk=operator.pk)
+    assert (erased.is_active, erased.is_staff, erased.is_superuser) == (False, True, True)
+    assert not erased.has_usable_password()
+    assert erasure.is_erased(erased)
+    assert not EmailAddress.objects.filter(user=erased).exists()
+    assert not Authenticator.objects.filter(user=erased).exists()
+    assert [
+        stored
+        for stored in Session.objects.all()
+        if stored.get_decoded().get("_auth_user_id") == str(erased.pk)
+    ] == []
+    assert erase_account(operator.pk, execute=True).already_erased
+    assert not is_platform_admin(erased)
+    console = Client()
+    console.force_login(erased)
+    assert console.get(reverse("admin:index")).status_code == 302
+    with pytest.raises(IntegrityError, match="cannot hold a workspace membership"):
+        Membership.objects.create(user=erased, tenant=case.system.tenant)
+    left = User.objects.get(pk=customer.pk)
+    assert (left.is_staff, left.is_superuser) == (False, False)
+    viewer = signed_in(case.proposer)
+    detail = viewer.get(f"/api/tenants/{case.system.tenant.pk}/change-requests/{decided.pk}/")
+    assert detail.json()["reviewed_by"] == {"name": "Pyracast support"}

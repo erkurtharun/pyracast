@@ -24,7 +24,7 @@ from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.operations import submit_region
 from tests.support.domain import NOW, FakeAdapter, plant_today, seed_binding
-from tests.support.support_visits import operator_in_visit, reads, support_headers
+from tests.support.support_visits import editing_on, operator_in_visit, reads, support_headers
 from tests.support.workspace_screens import (
     ADDRESS,
     VIEWER_ADDRESS,
@@ -75,7 +75,7 @@ def tenant_read_routes() -> set[str]:
 
 
 @pytest.mark.parametrize("promote_author", [False, True])
-def test_a_visit_reads_every_tenant_route_as_the_administrator_without_personal_fields_or_actions(
+def test_a_visit_reads_every_tenant_route_as_the_administrator_whether_editing_or_not(
     screens: WorkspaceScreens, promote_author: bool
 ) -> None:
     route_reads = screens.route_reads()
@@ -88,33 +88,30 @@ def test_a_visit_reads_every_tenant_route_as_the_administrator_without_personal_
         user = screens.viewer
     admin = client_for(user)
     visitor, visit = operator_in_visit(screens.tenant)
-    headers = support_headers(visitor, visit)
-    changed: set[str] = set()
-    keys: dict[str, Any] = {
-        "can_review": False,
-        "can_edit": False,
-        "can_revert": False,
-        "edit_unavailable_reason": "workspace_readonly",
-        "review_fingerprint": None,
-    }
-    if promote_author:
-        keys.update(unread=False, can_withdraw=False, pending_request_id=None)
-    for path in (path for paths in route_reads.values() for path in paths):
-        expected = answer(admin, path)
-        actual = answer(visitor, path, headers)
-        if path == mine:
-            assert expected["count"] == (2 if promote_author else 0)
-            assert actual == {"count": 0, "next": None, "previous": None, "results": []}
-            continue
-        for row in rows(expected):
-            for key in keys.keys() & row.keys():
-                if row[key] != keys[key]:
-                    changed.add(key)
-                    row[key] = keys[key]
-        assert actual == expected, path
-    assert {"can_review", "review_fingerprint"} <= changed
-    if promote_author:
-        assert {"unread", "can_withdraw", "pending_request_id"} <= changed
+    personal: dict[str, Any] = (
+        {"unread": False, "can_withdraw": False, "pending_request_id": None}
+        if promote_author
+        else {}
+    )
+    for editing in (False, True):
+        if editing:
+            editing_on(visitor, visit)
+        headers = support_headers(visitor, visit)
+        changed: set[str] = set()
+        for path in (path for paths in route_reads.values() for path in paths):
+            expected = answer(admin, path)
+            actual = answer(visitor, path, headers)
+            if path == mine:
+                assert expected["count"] == (2 if promote_author else 0)
+                assert actual == {"count": 0, "next": None, "previous": None, "results": []}
+                continue
+            for row in rows(expected):
+                for key in personal.keys() & row.keys():
+                    if row[key] != personal[key]:
+                        changed.add(key)
+                        row[key] = personal[key]
+            assert actual == expected, (editing, path)
+        assert changed == set(personal)
 
 
 def test_a_visit_reads_forecast_email_addresses_settings_and_recorded_placements(

@@ -20,6 +20,7 @@ from django.test import Client, override_settings
 
 from pyracast.accounts import audit
 from pyracast.accounts.audit import LINE_KEYS, logger, redacted_key, refusal_throttle
+from pyracast.accounts.models import Tenant
 from tests.support.admin_recovery_security import authenticated_account
 from tests.support.auth_lifecycle import PASSWORD, mailed_code, member, submit, totp_code
 from tests.support.company_registration import signup
@@ -32,6 +33,7 @@ from tests.support.social_accounts import (
     serve_provider_profile,
 )
 from tests.support.step_up import with_proof
+from tests.support.support_visits import editing_on, operator_in_visit, support_headers
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 
@@ -46,6 +48,8 @@ REQUIRED_EVENTS = (
     "email_code_rejected",
     "email_change_requested",
     "mfa_secret_unreadable",
+    "support_editing",
+    "support_changed",
 )
 WRONG_CODE = "WRONG-CODE"
 NEVER_LOGGED = (
@@ -271,6 +275,33 @@ def unreadable_recovery_codes(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]
     return {"user_id": user.pk}
 
 
+def support_editing_switched(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    tenant = Tenant.objects.create(name="Visited workspace")
+    client, visit = operator_in_visit(tenant)
+    editing_on(client, visit)
+    return {"user_id": visit.user_id, "tenant_id": tenant.pk, "target_id": visit.pk, "reason": "on"}
+
+
+def support_change(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    tenant = Tenant.objects.create(name="Visited workspace")
+    client, visit = operator_in_visit(tenant)
+    editing_on(client, visit)
+    response = client.post(
+        f"/api/tenants/{tenant.pk}/invitations/",
+        {"email": "new@example.com"},
+        content_type="application/json",
+        headers=support_headers(client, visit),
+    )
+    assert response.status_code == 201
+    return {
+        "user_id": visit.user_id,
+        "tenant_id": tenant.pk,
+        "target_id": visit.pk,
+        "view": "invitations",
+        "method": "POST",
+    }
+
+
 FLOWS: dict[str, dict[str, Flow]] = {
     "login_refused": {
         "inactive": inactive_account_sign_in,
@@ -307,6 +338,8 @@ FLOWS: dict[str, dict[str, Flow]] = {
         "totp": unreadable_authenticator,
         "recovery_codes": unreadable_recovery_codes,
     },
+    "support_editing": {"on": support_editing_switched},
+    "support_changed": {"invitation": support_change},
 }
 CASES = [(event, case) for event in REQUIRED_EVENTS for case in FLOWS[event]]
 

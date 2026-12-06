@@ -37,9 +37,12 @@ from pyracast.errors import ErrorCode, ForbiddenError
 from pyracast.plants.capacity import Values
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
+from tests.support.account_sessions import capture_security_events
 from tests.support.api import verified_admin
 from tests.support.domain import make_system, plant_today
 from tests.support.support_visits import (
+    changes,
+    editing_on,
     open_path,
     operator_in_visit,
     operator_session,
@@ -433,6 +436,7 @@ def test_a_request_that_bypassed_the_url_resolver_is_refused() -> None:
 
 SAFE_METHODS = frozenset({"GET", "HEAD"})
 DENIED = (403, "permission_denied")
+READ_ONLY = (403, "support_read_only")
 PERSONAL_ROUTES = {
     TENANT + "change-requests/<int:request_id>/seen/",
     TENANT + "change-requests/seen/",
@@ -455,12 +459,14 @@ def test_only_what_a_person_does_for_themself_is_personal() -> None:
     } == PERSONAL_ROUTES
 
 
-def visit_answer(route: str, method: str) -> tuple[int, str | None]:
+def visit_answer(route: str, method: str, *, editing: bool) -> tuple[int, str | None]:
     if method == "HEAD":
         return ANSWERS[route]["GET"][0], None
-    if method not in SAFE_METHODS or POLICIES[route][method][0] == PERSONAL:
+    if POLICIES[route][method][0] == PERSONAL:
         return DENIED
-    return ANSWERS[route][method]
+    if method in SAFE_METHODS or editing:
+        return ANSWERS[route][method]
+    return READ_ONLY
 
 
 @pytest.mark.django_db(transaction=True)
@@ -474,7 +480,7 @@ def visit_answer(route: str, method: str) -> tuple[int, str | None]:
     ]
     + [(PLANT + "performance/export/", "HEAD")],
 )
-def test_a_visit_reads_every_tenant_route_as_the_administrator_and_changes_nothing(
+def test_a_visit_answers_every_tenant_route_as_the_administrator_and_changes_only_while_editing(
     route: str,
     method: str,
     monkeypatch: pytest.MonkeyPatch,
@@ -508,8 +514,13 @@ def test_a_visit_reads_every_tenant_route_as_the_administrator_and_changes_nothi
         return response.status_code, code
 
     ended = (403, None if method == "HEAD" else "support_ended")
-    assert call(client, headers) == visit_answer(route, method)
+    assert call(client, headers) == visit_answer(route, method, editing=False)
+    assert not changes().objects.exists()
+    editing_on(client, visit)
+    headers = support_headers(client, visit)
+    assert call(client, headers) == visit_answer(route, method, editing=True)
     recorded = reads().objects.count()
+    changed = changes().objects.count()
     second = operator_session(visit.user)
     assert call(second, support_headers(second, visit)) == ended
     with monkeypatch.context() as clock:
@@ -543,6 +554,7 @@ def test_a_visit_reads_every_tenant_route_as_the_administrator_and_changes_nothi
     )
     assert call(client, support_headers(client, current)) == ended
     assert reads().objects.count() == recorded
+    assert changes().objects.count() == changed
 
     if method != "HEAD":
         access = POLICIES[route][method][0]
@@ -570,9 +582,11 @@ def answered(response: Any) -> tuple[int, Any]:
 
 
 @pytest.mark.django_db(transaction=True)
-def test_a_route_added_later_is_read_in_a_visit_and_refuses_its_changes(
+def test_a_route_added_later_is_read_in_a_visit_and_changed_only_while_editing(
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
+    lines = capture_security_events(caplog, monkeypatch)
     system = make_system()
     admin = Client()
     admin.force_login(system.member)
@@ -600,24 +614,45 @@ def test_a_route_added_later_is_read_in_a_visit_and_refuses_its_changes(
             (visit.pk, "future-probe", None)
         ]
         refused = client.post(url, {}, content_type="application/json", headers=headers)
-        assert answered(refused) == DENIED
+        assert answered(refused) == READ_ONLY
         assert posts_entered == []
         assert not markers.exists()
+        assert not changes().objects.exists()
         written = admin.post(url, {}, content_type="application/json")
         assert answered(written) == (200, {"written": True})
         assert posts_entered == [system.tenant.pk]
         assert markers.count() == 1
+        editing_on(client, visit)
+        headers = support_headers(client, visit)
+        written = client.post(url, {}, content_type="application/json", headers=headers)
+        assert answered(written) == (200, {"written": True})
+        assert markers.count() == 2
         for actor, current in ((admin, {}), (client, headers)):
             assert answered(actor.get(unlisted_url, headers=current)) == DENIED
     assert reads().objects.count() == 1
+    assert list(changes().objects.values_list("visit_id", "method", "resource", "site_id")) == [
+        (visit.pk, "POST", "future-probe", None)
+    ]
+    assert [line for line in lines() if line["event"] == "support_changed"] == [
+        {
+            "event": "support_changed",
+            "user_id": visit.user_id,
+            "client_ip": "127.0.0.1",
+            "tenant_id": system.tenant.pk,
+            "target_id": visit.pk,
+            "view": "future-probe",
+            "method": "POST",
+        }
+    ]
 
 
 @pytest.mark.django_db(transaction=True)
-def test_a_visit_refuses_what_a_person_does_for_themself_and_changes_nothing(
+def test_a_visit_refuses_what_a_person_does_for_themself_also_while_editing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     screens = workspace_screens(monkeypatch)
     client, visit = operator_in_visit(screens.tenant)
+    editing_on(client, visit)
     headers = support_headers(client, visit)
     plant = screens.plant_path
     personal = (
@@ -634,11 +669,46 @@ def test_a_visit_refuses_what_a_person_does_for_themself_and_changes_nothing(
         response = client.post(url, {}, content_type="application/json", headers=headers)
         assert answered(response) == DENIED, url
     assert list(requests.all()) == before
+    assert not changes().objects.exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_personal_route_opened_to_members_still_refuses_a_visit_in_its_view(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    screens = workspace_screens(monkeypatch)
+    client, visit = operator_in_visit(screens.tenant)
+    editing_on(client, visit)
+    seen = TENANT + "change-requests/<int:request_id>/seen/"
+    policies = dict(ROUTE_POLICIES)
+    policies[seen] = {"POST": Policy(Access.MEMBER)}
+    monkeypatch.setattr("pyracast.api.permissions.ROUTE_POLICIES", policies)
+    asked: list[object] = []
+
+    def spy(request: HttpRequest) -> authorization.Member:
+        asked.append(authorization.access_of(request))
+        return authorization.member_of(request)
+
+    monkeypatch.setattr("pyracast.change_requests.api.member_of", spy)
+    requests = ChangeRequest.objects.order_by("pk").values_list("pk", "status", "outcome_seen_at")
+    before = list(requests)
+    response = client.post(
+        screens.base + f"change-requests/{screens.decided.pk}/seen/",
+        {},
+        content_type="application/json",
+        headers=support_headers(client, visit),
+    )
+    assert answered(response) == DENIED
+    assert [type(access) for access in asked] == [authorization.Support]
+    assert list(requests.all()) == before
+    assert not changes().objects.exists()
 
 
 def test_member_of_gives_the_member_and_refuses_a_visit() -> None:
     request = cast(authorization.WorkspaceRequest, HttpRequest())
-    request.workspace_access = authorization.Support(SupportVisit(pk=1))
+    request.workspace_access = authorization.Support(
+        SupportVisit(pk=1), authorization.VisitAct("POST", "change-requests/seen", None)
+    )
     with pytest.raises(ForbiddenError) as refused:
         authorization.member_of(request)
     assert refused.value.code == ErrorCode.PERMISSION_DENIED

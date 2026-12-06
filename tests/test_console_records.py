@@ -26,10 +26,16 @@ from tests.support.api import verified_admin
 from tests.support.domain import NOW
 from tests.support.notifications import SLOT, member_set, saved
 from tests.support.plant_operations import make_plant
-from tests.support.support_visits import operator_in_visit, support_headers
+from tests.support.support_visits import (
+    editing_on,
+    operator_in_visit,
+    support_headers,
+    switch_editing,
+)
 from tests.support.workspace_screens import workspace_screens
 
 pytestmark = pytest.mark.django_db(transaction=True)
+DOTLESS_I = "\N{LATIN SMALL LETTER DOTLESS I}"
 
 
 def records_of_one_plant(monkeypatch: pytest.MonkeyPatch) -> dict[type[Model], Model]:
@@ -228,3 +234,64 @@ def test_the_console_lists_the_data_viewed_in_a_visit_oldest_first(
     )
     positions = [html.index(row) for row in rows]
     assert positions == sorted(positions)
+
+
+@pytest.mark.parametrize(
+    ("language", "title", "on", "off", "none"),
+    [
+        ("en", "Changes", "Editing on", "Editing off", "No changes"),
+        (
+            "tr",
+            "Değişiklikler",
+            f"Düzenleme aç{DOTLESS_I}ld{DOTLESS_I}",
+            f"Düzenleme kapand{DOTLESS_I}",
+            "Değişiklik yok",
+        ),
+    ],
+)
+def test_the_console_lists_the_changes_of_a_visit_oldest_first(
+    language: str, title: str, on: str, off: str, none: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    screens = workspace_screens(monkeypatch)
+    client, visit = operator_in_visit(screens.tenant)
+    UserLanguagePreference.objects.update_or_create(
+        user=visit.user, defaults={"language": language}
+    )
+    assert (
+        client.get(screens.paths()["sites"], headers=support_headers(client, visit)).status_code
+        == 200
+    )
+    quiet = client.get(f"/admin/accounts/supportvisit/{visit.pk}/change/").content.decode()
+    assert title in quiet
+    assert f"<p>{none}</p>" in quiet
+
+    editing_on(client, visit)
+    monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(minutes=1))
+    outage = {
+        "kind": "inverter",
+        "title": "Console listed outage",
+        "starts_at": (NOW - timedelta(days=1)).isoformat(),
+        "ends_at": (NOW - timedelta(hours=23)).isoformat(),
+        "available_dc_mw": 0,
+    }
+    written = client.post(
+        screens.plant_path + "outages/",
+        outage,
+        content_type="application/json",
+        headers=support_headers(client, visit),
+    )
+    assert written.status_code == 201
+    monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(minutes=2))
+    assert switch_editing(client, visit, False).status_code == 200
+
+    html = client.get(f"/admin/accounts/supportvisit/{visit.pk}/change/").content.decode()
+    assert "Data viewed" in html or "Görüntülenen veriler" in html
+    rows = (
+        f"<p>{on} · ",
+        f"<p>POST regions/plants/outages · {screens.plant.name} · ",
+        f"<p>{off} · ",
+    )
+    positions = [html.index(row) for row in rows]
+    assert positions == sorted(positions)
+    assert f"<p>{none}</p>" not in html
+    assert "Console listed outage" not in html

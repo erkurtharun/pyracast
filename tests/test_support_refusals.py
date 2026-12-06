@@ -37,6 +37,7 @@ from pyracast.regions.models import Region, RegionLocationChangeRequest
 from pyracast.regions.operations import submit_region
 from tests.support.domain import NOW, make_system
 from tests.support.plant_operations import make_plant
+from tests.support.support_visits import changes as support_changes
 from tests.support.support_visits import operator_in_visit, reads, support_headers
 from tests.support.workspace_screens import client_for, workspace_screens
 
@@ -66,7 +67,7 @@ def state() -> dict[str, list[dict[str, Any]]]:
     }
 
 
-def test_a_visit_refuses_writes_and_closed_reads_without_changing_customer_data(
+def test_a_visit_refuses_writes_while_editing_is_off_without_changing_customer_data(
     monkeypatch: pytest.MonkeyPatch,
     pyracast_logs: pytest.LogCaptureFixture,
 ) -> None:
@@ -197,23 +198,31 @@ def test_a_visit_refuses_writes_and_closed_reads_without_changing_customer_data(
         ("POST", tenant_url + "sites/location-check/", {"latitude": 41.2, "longitude": 29}),
         ("POST", tenant_url + "sites/", {**location, "dc_capacity_mw": 10}),
     )
+    personal = {
+        request + "withdraw/",
+        screens.paths()["decided"] + "seen/",
+        tenant_url + "change-requests/seen/",
+        plant_url + "change-requests/production/",
+        plant_url + "change-requests/incidents/",
+    }
     before = state()
+    codes = []
     for method, url, data in actions:
         response = client.generic(
             method, url, json.dumps(data), content_type="application/json", headers=headers
         )
-        assert (response.status_code, response.json()["code"]) == (403, "permission_denied"), (
-            method,
-            url,
-        )
+        code = "permission_denied" if url in personal else "support_read_only"
+        assert (response.status_code, response.json()["code"]) == (403, code), (method, url)
+        codes.append(code)
     assert state() == before
     assert not reads().objects.exists()
+    assert not support_changes().objects.exists()
     refused = [
         json.loads(record.message)
         for record in pyracast_logs.records
         if '"authorization_denied"' in record.message
     ]
-    assert all(line["reason"] == "permission_denied" for line in refused)
+    assert sorted(line["reason"] for line in refused) == sorted(codes)
     assert len(refused) == len({line["view"] for line in refused}) == len(actions)
 
 

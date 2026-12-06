@@ -28,7 +28,7 @@ from pyracast.accounts.models import (
     WorkspaceRole,
 )
 from pyracast.errors import ErrorCode, ForbiddenError
-from tests.support.support_visits import operator_in_visit
+from tests.support.support_visits import changes, editing_on, operator_in_visit
 
 SOURCE = Path(__file__).resolve().parents[1] / "src" / "pyracast"
 AUTHORITIES = ("authorize", "authorize_change")
@@ -95,13 +95,11 @@ def test_a_member_acts_with_their_current_role_and_only_their_own_membership(nam
 def test_an_open_visit_reads_as_the_administrator_without_a_membership() -> None:
     tenant = Tenant.objects.create(name="Visited workspace")
     _, visit = operator_in_visit(tenant)
-    assert authorization.authorize(authorization.Support(visit), tenant.pk) == (
+    assert authorization.authorize(_support(visit), tenant.pk) == (
         authorization.Authority(tenant.pk, visit.user, True, None)
     )
     assert (
-        authorization.authorize(
-            authorization.Support(visit), tenant.pk, role=WorkspaceRole.ADMIN
-        ).administrator
+        authorization.authorize(_support(visit), tenant.pk, role=WorkspaceRole.ADMIN).administrator
         is True
     )
 
@@ -119,9 +117,7 @@ def test_a_visit_reads_only_while_open_and_only_its_workspace(
         monkeypatch.setattr(timezone, "now", lambda: visit.ends_at)
     if end == "other_workspace":
         tenant = Tenant.objects.create(name="Another workspace")
-    assert _refusal("authorize", authorization.Support(visit), tenant.pk) == (
-        ErrorCode.SUPPORT_ENDED
-    )
+    assert _refusal("authorize", _support(visit), tenant.pk) == (ErrorCode.SUPPORT_ENDED)
 
 
 def _while_held[T](call: Callable[[], T], *locks: Callable[[], object]) -> tuple[T | Any, float]:
@@ -140,19 +136,63 @@ def _while_held[T](call: Callable[[], T], *locks: Callable[[], object]) -> tuple
         return pool.submit(run).result(timeout=30)
 
 
+def _support(visit: SupportVisit) -> authorization.Support:
+    return authorization.Support(visit, authorization.VisitAct("POST", "regions/plants", 7))
+
+
 @pytest.mark.django_db(transaction=True)
-def test_a_visit_is_refused_a_change_at_once_without_reading_or_locking() -> None:
+def test_a_visit_changes_as_the_administrator_only_while_editing() -> None:
     tenant = Tenant.objects.create(name="Visited workspace")
-    _, visit = operator_in_visit(tenant)
-    result, elapsed = _while_held(
-        lambda: _authority("authorize_change", authorization.Support(visit), tenant.pk),
-        lambda: Tenant.objects.select_for_update().get(pk=tenant.pk),
-        lambda: SupportVisit.objects.select_for_update().get(pk=visit.pk),
-        lambda: User.objects.select_for_update().get(pk=visit.user_id),
+    client, visit = operator_in_visit(tenant)
+    assert _refusal("authorize_change", _support(visit), tenant.pk) == ErrorCode.SUPPORT_READ_ONLY
+    assert not changes().objects.exists()
+    editing_on(client, visit)
+    assert _authority("authorize_change", _support(visit), tenant.pk) == (
+        authorization.Authority(tenant.pk, visit.user, True, None)
     )
-    assert isinstance(result, ForbiddenError)
-    assert result.code == ErrorCode.PERMISSION_DENIED
-    assert elapsed < 2
+    assert _authority(
+        "authorize_change", _support(visit), tenant.pk, role=WorkspaceRole.ADMIN
+    ) == authorization.Authority(tenant.pk, visit.user, True, None)
+    assert (
+        _refusal("authorize_change", _support(visit), tenant.pk, role=WorkspaceRole.VIEWER)
+        == ErrorCode.ADMIN_EDITS_DIRECTLY
+    )
+    assert list(changes().objects.values_list("visit_id", "method", "resource", "site_id")) == [
+        (visit.pk, "POST", "regions/plants", 7),
+        (visit.pk, "POST", "regions/plants", 7),
+    ]
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    "end", ["other_workspace", "closed", "expired", "inactive", "not_staff", "not_superuser"]
+)
+def test_a_visit_change_is_refused_and_rolled_back_once_the_visit_or_its_rights_end(
+    end: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant = Tenant.objects.create(name="Visited workspace")
+    client, visit = operator_in_visit(tenant)
+    editing_on(client, visit)
+    if end == "other_workspace":
+        tenant = Tenant.objects.create(name="Another workspace")
+    if end == "closed":
+        support.close(visit, SupportClosing.LEFT)
+    if end == "expired":
+        monkeypatch.setattr(timezone, "now", lambda: visit.ends_at)
+    flags = {"inactive": "is_active", "not_staff": "is_staff", "not_superuser": "is_superuser"}
+    if end in flags:
+        User.objects.filter(pk=visit.user_id).update(**{flags[end]: False})
+
+    def change() -> None:
+        with transaction.atomic():
+            Tenant.objects.create(name="Written before the check")
+            authorization.authorize_change(_support(visit), tenant.pk)
+
+    with pytest.raises(ForbiddenError) as refused:
+        change()
+    assert refused.value.code == ErrorCode.SUPPORT_ENDED
+    assert not Tenant.objects.filter(name="Written before the check").exists()
+    assert not changes().objects.exists()
 
 
 @pytest.mark.django_db(transaction=True)
