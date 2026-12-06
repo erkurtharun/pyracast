@@ -141,8 +141,10 @@ sequenceDiagram
 - Every changed save supersedes pending or running calibration runs. An effective change in
   processed outage history flags pending signals from the first changed day and restarts the
   scan at its history limit with no kept state, so the next scan gives what a fresh scan over
-  the same data gives. Open stops awaiting that recheck are not continued; decided candidates
-  stay as they are.
+  the same data gives. Open stops awaiting that recheck are not continued, and a reproduced
+  candidate keeps none of its earlier support, so it cannot join a later distinct stop. A
+  flagged candidate that is not reproduced stays listed for review with its recheck notice;
+  decided candidates stay as they are.
 - Before schema changes, `src/pyracast/plants/migrations/0017_plant_capacity.py` validates the
   latest dated list wherever facts exist. A configured plant requires facts, and any submission
   awaiting approval for it must match today's row. A current configuration whose pair differs

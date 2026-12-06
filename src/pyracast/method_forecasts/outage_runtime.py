@@ -339,6 +339,7 @@ def recheck_capacity_history(plant: Plant, first_day: date, now: datetime) -> No
         configuration_id=configuration.pk,
         from_at=local_day_bounds(first_day, configuration.timezone)[0],
         requested_at=now,
+        replaces_support=True,
     )
     checkpoint = cast(StoredCheckpoint, scan.checkpoint)
     detector = checkpoint.get("detector", initial_checkpoint())
