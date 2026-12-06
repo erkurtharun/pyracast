@@ -1,7 +1,6 @@
 import json
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from typing import cast
 
 import pytest
 from django.db import connection
@@ -9,15 +8,13 @@ from django.db import connection
 from pyracast.epias import (
     BASE_URL,
     TIMEZONE,
-    EpiasClient,
     EpiasDay,
     EpiasPlant,
     EpiasReading,
 )
 from pyracast.metering.models import EpiasConnection
-from pyracast.metering.operations import connect_epias
 from tests.support.domain import NOW
-from tests.support.metering import PROVIDER_PLANT, FixtureClient
+from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect
 from tests.support.plant_operations import make_plant
 
 SETTLEMENT = EpiasPlant(7001, PROVIDER_PLANT.eic, PROVIDER_PLANT.name, "Solar")
@@ -54,7 +51,7 @@ class SettlementClient(FixtureClient):
         assert eic == SETTLEMENT.eic
         return SETTLEMENT
 
-    def list_settlement_plants(self) -> tuple[EpiasPlant, ...]:
+    def list_settlement_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
         assert not connection.in_atomic_block
         return (SETTLEMENT,)
 
@@ -68,10 +65,4 @@ class SettlementClient(FixtureClient):
 
 def link_settlement(monkeypatch: pytest.MonkeyPatch) -> EpiasConnection:
     system, plant = make_plant(monkeypatch)
-    return connect_epias(
-        plant.pk,
-        actor=system.admin,
-        provider_plant_id=PROVIDER_PLANT.id,
-        expected_eic=cast(str, PROVIDER_PLANT.eic),
-        client=cast(EpiasClient, SettlementClient()),
-    ).connection
+    return connect(plant, system.admin, SettlementClient())

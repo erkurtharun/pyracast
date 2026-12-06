@@ -1252,7 +1252,7 @@ test("native timeline preserves half-hour and offset-hour corrections with their
         "Meter reading, 08:00\u201309:00: 2 MWh",
     );
     await expect(row(page, "08:30\u201309:00")).toContainText(
-        "EP\u0130A\u015e value, 08:00\u201309:00: 2 MWh",
+        "Meter reading, 08:00\u201309:00: 2 MWh",
     );
     await expect(row(page, "09:30\u201310:30")).toContainText(
         "Meter reading, 09:00\u201310:00: 3 MWh",
@@ -1276,7 +1276,7 @@ test("native timeline preserves half-hour and offset-hour corrections with their
             page.getByText("The entered value is removed.", { exact: true }),
         ).toBeVisible();
         await expect(
-            page.getByRole("button", { name: /Use EP\u0130A\u015e value/ }),
+            page.getByRole("button", { name: /Use meter reading/ }),
         ).toHaveCount(0);
         await expect(
             page.getByText("This interval will have no value.", {

@@ -1,19 +1,18 @@
 from datetime import datetime, timedelta
-from typing import Any, cast
+from typing import Any
 
 import pytest
 from django.apps import apps
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from pyracast.epias import EpiasClient, EpiasPlant
+from pyracast.epias import EpiasPlant
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
-from pyracast.metering.operations import connect_epias, disconnect_epias
 from pyracast.plants.measurements import production_identity_at
 from pyracast.plants.models import CalibrationRun, Plant, PlantEvent
 from tests.support.domain import NOW
-from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect, connected
+from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect, connected, disconnect
 from tests.support.plant_operations import make_plant
 from tests.support.provisional_measurements import acquisition
 
@@ -27,7 +26,7 @@ def revisions() -> Any:
 
 
 class TwoPlantsClient(FixtureClient):
-    def list_plants(self) -> tuple[EpiasPlant, ...]:
+    def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
         return (PROVIDER_PLANT, RENAMED)
 
 
@@ -57,7 +56,7 @@ def test_a_failed_event_write_leaves_no_revision(monkeypatch: pytest.MonkeyPatch
     def fail(*_args: object, **_kwargs: object) -> None:
         raise RuntimeError("event store unavailable")
 
-    monkeypatch.setattr("pyracast.metering.operations.record_plant_event", fail)
+    monkeypatch.setattr("pyracast.metering.models.record_plant_event", fail)
     with pytest.raises(RuntimeError, match="event store unavailable"):
         connect(plant, system.admin)
 
@@ -88,15 +87,9 @@ def test_a_changed_or_restored_connection_records_a_new_revision(
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(hours=1))
     assert RENAMED.eic is not None
 
-    connect_epias(
-        plant.pk,
-        actor=system.admin,
-        provider_plant_id=RENAMED.id,
-        expected_eic=RENAMED.eic,
-        client=cast(EpiasClient, client),
-    )
-    disconnect_epias(plant.pk, actor=system.admin)
-    disconnect_epias(plant.pk, actor=system.admin)
+    connect(plant, system.admin, client, identity=RENAMED)
+    disconnect(plant, system.admin)
+    disconnect(plant, system.admin)
     connect(plant, system.admin)
 
     assert identities(plant) == [

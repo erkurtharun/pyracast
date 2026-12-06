@@ -427,7 +427,7 @@ class CalibrationRun(models.Model):
     comparison_activation = models.ForeignKey(
         "CalibrationActivation", null=True, on_delete=models.PROTECT, related_name="comparison_runs"
     )
-    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT)
     window_start = models.DateField()
     window_end = models.DateField()
     cutoff_at = models.DateTimeField()

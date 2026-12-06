@@ -5,6 +5,7 @@ from django.utils import timezone
 
 from pyracast.db import TIME_ITEMS, choices_check, json_shape, json_shape_check, lease_check
 from pyracast.plants.models import MethodIssueStatus
+from pyracast.plants.morning_work import SlotStatus as SlotStatus
 
 
 class OutageShadowSample(models.Model):
@@ -33,15 +34,6 @@ class OutageShadowSample(models.Model):
                 name="%(class)s_result_chk",
             ),
         )
-
-
-class SlotStatus(models.TextChoices):
-    PENDING = "pending", "Pending"
-    RUNNING = "running", "Running"
-    RETRY = "retry", "Retry"
-    SUCCEEDED = "succeeded", "Succeeded"
-    FAILED = "failed", "Failed"
-    STALE = "stale", "Stale"
 
 
 class SlotPhase(models.TextChoices):

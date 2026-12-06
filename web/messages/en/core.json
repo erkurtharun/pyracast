@@ -308,7 +308,7 @@
         "words": {
             "mixed": "Different statuses",
             "settlement": "UEVM",
-            "provisional": "Real-time (EPİAŞ)",
+            "provisional": "Real-time",
             "manual": "Entered",
             "net_export": "Energy delivered to the grid",
             "ac_generation": "Inverter output",

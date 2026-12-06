@@ -558,6 +558,12 @@ older acquisition; hourly energy is never split into half-hours. Manual correcti
 revisions selected at the request's time cutoff and ID watermark. See
 [production-history](flows/production-history.md).
 
+Forecast method inputs use valid complete UTC hours. Two valid native half-hours in the same
+configuration qualify when they exactly tile the hour. The method adds their MWh, keeps zero and
+uses the later recording time. Withheld pairs contribute no hour. The native observations retain
+their own identities for production corrections. As-issued replay uses the recorded hour selection
+policy and cutoff.
+
 Solcast historical GHI/GTI and rooftop power are model-derived **estimated actuals**, not on-site
 measurements. Keep archived forecasts, estimated actuals and ground measurements distinct, and
 never use later estimated actuals as forecast features or as matched Solcast forecast labels.

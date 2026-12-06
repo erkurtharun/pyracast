@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from django.test import Client
@@ -7,7 +7,9 @@ from tests.support.domain import make_system, plant_today
 from tests.support.plant_operations import saved_actuals
 
 
-def setup_plant() -> tuple[Client, str, dict[str, Any]]:
+def setup_plant(
+    *, eic: str = "", production_start: date | None = None
+) -> tuple[Client, str, dict[str, Any]]:
     system = make_system(approved=True)
     saved_actuals(system, datetime(2020, 1, 1).date())
     client = Client()
@@ -20,7 +22,8 @@ def setup_plant() -> tuple[Client, str, dict[str, Any]]:
             "dc_capacity_mw": 1,
             "export_limit_mw": 1,
             "mounting_type": "fixed",
-            "production_start": plant_today(),
+            "production_start": production_start or plant_today(),
+            "eic": eic,
         },
         content_type="application/json",
     )

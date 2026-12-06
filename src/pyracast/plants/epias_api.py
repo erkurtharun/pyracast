@@ -6,34 +6,18 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 
 from pyracast.accounts.authorization import access_of
-from pyracast.metering.models import EpiasConnection, EpiasHealth, EpiasJobError, EpiasState
-from pyracast.metering.status import get_epias_status
+from pyracast.metering.status import ProductionSource, production_source
 from pyracast.plants.api import ScopedView
+from pyracast.plants.models import Plant
 
 
-class EpiasConnectionOutput(serializers.Serializer[Any]):
-    state = serializers.ChoiceField(choices=EpiasState.choices)
+class ProductionSourceOutput(serializers.Serializer[ProductionSource]):
     connected = serializers.BooleanField()
-    disconnected_at = serializers.DateTimeField(allow_null=True)
-    health = serializers.ChoiceField(choices=EpiasHealth.choices, allow_null=True)
-    complete_through = serializers.DateField(allow_null=True)
-    failed_days = serializers.IntegerField()
-    provider_plant_id = serializers.IntegerField(allow_null=True)
-    settlement_plant_id = serializers.IntegerField(allow_null=True)
-    first_settlement_date = serializers.DateField(allow_null=True)
-    last_settlement_date = serializers.DateField(allow_null=True)
-    eic = serializers.CharField(allow_blank=True)
-    name = serializers.CharField(allow_blank=True)
-    last_success_at = serializers.DateTimeField(allow_null=True)
-    last_error = serializers.ChoiceField(choices=EpiasJobError.choices, allow_blank=True)
-    pending_jobs = serializers.IntegerField()
-    archived_days = serializers.IntegerField()
+    update_failed = serializers.BooleanField()
 
 
-class EpiasConnectionView(ScopedView[EpiasConnection]):
-    serializer_class = EpiasConnectionOutput
-
-    @extend_schema(responses=EpiasConnectionOutput)
+class EpiasConnectionView(ScopedView[Plant]):
+    @extend_schema(responses=ProductionSourceOutput)
     def get(self, request: Request, **_kwargs: Any) -> Response:
-        result = get_epias_status(self.plant().pk, access=access_of(request._request))
-        return Response(EpiasConnectionOutput(result).data)
+        result = production_source(self.plant().pk, access=access_of(request._request))
+        return Response(ProductionSourceOutput(result).data)

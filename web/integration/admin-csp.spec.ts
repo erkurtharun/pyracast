@@ -126,6 +126,7 @@ test("an MFA administrator reviews plants and operations on desktop and mobile u
                 await page.setViewportSize({ width, height: 850 });
                 await expect(state).toBeVisible();
                 await expect(action).toHaveCount(1);
+                await expect(action).toBeEnabled();
                 await expect(
                     page.getByText(
                         process.env.BROWSER_PRODUCTION_DIRECTORY_NAME!,
@@ -230,11 +231,15 @@ test("an MFA administrator reviews plants and operations on desktop and mobile u
         page.getByRole("status").filter({ hasText: "Plant approved." }),
     ).toBeVisible();
     await expect(
-        page.getByRole("button", {
-            name: "Save EPİAŞ connection",
+        production.getByText("Not connected", { exact: true }),
+    ).toBeVisible();
+    await expect(production.getByRole("button")).toHaveCount(0);
+    await expect(
+        page.getByRole("region", {
+            name: "EPİAŞ production connection",
             exact: true,
         }),
-    ).toBeEnabled();
+    ).toHaveCount(0);
     await checkPage(page, testInfo, "admin-epias-mobile");
     await page.setViewportSize({ width: 1440, height: 1000 });
     await checkPage(page, testInfo, "admin-epias-desktop");

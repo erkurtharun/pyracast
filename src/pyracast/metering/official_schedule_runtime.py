@@ -5,7 +5,7 @@ from functools import partial
 from uuid import UUID
 
 from django.db import transaction
-from django.db.models import Case, F, Q, When
+from django.db.models import Q
 from django.utils import timezone
 from dramatiq import Actor
 
@@ -14,16 +14,21 @@ from pyracast.background.claims import claim_unless_contended
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import ACTORS, LAST_REQUEST_START
 from pyracast.background.failures import BACK_OFF, log_failure, publish_after
-from pyracast.background.lease import owns, release, take
+from pyracast.background.lease import held, owns, release, take
 from pyracast.background.retry_policy import PROVIDER_JOB
 from pyracast.epias import CREDENTIALS_MISSING, EpiasCredentialsError, EpiasError
 from pyracast.metering.market_admission import (
-    due,
+    finish_permit,
+    grant,
     job_retry_at,
-    provider_available,
+    may_claim,
+    owns_permit,
     provider_cooldown,
     refused_call,
+    request_scope,
+    reserve_ids,
 )
+from pyracast.metering.market_priority import days_begun
 from pyracast.metering.models import (
     EpiasJobError,
     EpiasJobStatus,
@@ -37,7 +42,6 @@ from pyracast.metering.official_schedule_scheduler import (
     PUBLICATION_GAPS,
     automatic_return_at,
     automatic_return_window_open,
-    days_begun,
     eligible_collection_mappings,
     enqueue_official_schedule_jobs,
     jobs_blocked_by_mapping_change,
@@ -113,7 +117,7 @@ def _daily_retry_until(job: OfficialScheduleJob) -> datetime | None:
 
 @transaction.atomic
 def claim_official_schedule(job_id: int, now: datetime) -> JobLease | None:
-    if not provider_available(now):
+    if not may_claim(ACTOR, job_id, now):
         return None
     job = (
         OfficialScheduleJob.objects.select_for_update(of=("self",))
@@ -125,6 +129,7 @@ def claim_official_schedule(job_id: int, now: datetime) -> JobLease | None:
         job is None
         or job.status not in (EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING)
         or job.available_at > now
+        or held(job, EpiasJobStatus.RUNNING, now)
     ):
         return None
     if not _available(job):
@@ -150,6 +155,7 @@ def claim_official_schedule(job_id: int, now: datetime) -> JobLease | None:
         return None
     token = take(job, EpiasJobStatus.RUNNING, now, ACTORS[ACTOR].lease)
     job.save()
+    grant(ACTOR, job_id, token, now + ACTORS[ACTOR].lease)
     return JobLease(job, token)
 
 
@@ -166,7 +172,7 @@ def _lease_row(lease: JobLease, now: datetime) -> OfficialScheduleJob | None:
 
 
 def _may_publish(lease: JobLease, now: datetime) -> bool:
-    return _lease_row(lease, now) is not None
+    return owns_permit(lease.token, now, lock=True) and _lease_row(lease, now) is not None
 
 
 def _collection_retry_at(
@@ -196,6 +202,8 @@ def _pending_reason(job: OfficialScheduleJob, now: datetime, reason: EpiasJobErr
 
 @transaction.atomic
 def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collected: bool) -> bool:
+    if not finish_permit(lease.token, now, error):
+        return False
     job = _lease_row(lease, now)
     if job is None:
         return False
@@ -280,15 +288,22 @@ def run_official_schedule_job(job_id: int, *, now: datetime | None = None) -> bo
     error = None
     collected = False
     try:
-        collected = (
-            collect_official_schedule(
-                lease.job.mapping_id,
-                lease.job.target_date,
-                deadline=clock.started + LAST_REQUEST_START.total_seconds(),
-                may_publish=lambda: _may_publish(lease, clock.now()),
+
+        def current() -> bool:
+            return OfficialScheduleJob.objects.filter(
+                pk=job_id, lease_token=lease.token
+            ).exists() and _available(lease.job)
+
+        with request_scope(lease.token, clock, current):
+            collected = (
+                collect_official_schedule(
+                    lease.job.mapping_id,
+                    lease.job.target_date,
+                    deadline=clock.started + LAST_REQUEST_START.total_seconds(),
+                    may_publish=lambda: _may_publish(lease, clock.now()),
+                )
+                is not None
             )
-            is not None
-        )
     except Exception as failed:
         error = failed
         call, status = refused_call(failed)
@@ -308,35 +323,8 @@ def deliver_official_schedule(job_id: int) -> None:
     run_official_schedule_job(job_id)
 
 
-@transaction.atomic
 def reserve_official_schedule_jobs(now: datetime) -> list[int]:
-    if not provider_available(now):
-        return []
-    candidates = OfficialScheduleJob.objects.filter(due(now), days_begun(now))
-    if ScheduleDiscoveryJob.objects.filter(due(now)).exists():
-        candidates = candidates.filter(retry_until__gt=now)
-    ids = list(
-        candidates.select_for_update(skip_locked=True)
-        .alias(
-            daily_deadline=Case(When(retry_until__gt=now, then="retry_until")),
-            closing_at=Case(
-                When(
-                    retry_until__gt=now,
-                    retry_until__lte=now + PUBLICATION_RETRY,
-                    then="retry_until",
-                )
-            ),
-        )
-        .order_by(
-            F("closing_at").asc(nulls_last=True),
-            F("daily_deadline").desc(nulls_last=True),
-            "available_at",
-            "pk",
-        )
-        .values_list("pk", flat=True)[:1]
-    )
-    OfficialScheduleJob.objects.filter(pk__in=ids).update(dispatched_at=now)
-    return ids
+    return reserve_ids(ACTOR, now)
 
 
 def dispatch_official_schedule(actor: Actor[[int], None], *, now: datetime) -> int:

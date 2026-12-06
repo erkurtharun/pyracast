@@ -103,11 +103,13 @@ def _record(
 ) -> OfficialScheduleBasis:
     revision = mapping.connection_revision
     assert revision is not None
+    operator = revision.connection.connected_by
+    assert operator is not None
     return OfficialScheduleBasis.objects.create(
         mapping=mapping,
         starts_on=day,
         measurement_basis=basis,
-        confirmed_by=revision.connection.connected_by,
+        confirmed_by=operator,
         confirmed_at=when,
     )
 
@@ -503,7 +505,9 @@ def test_revoked_mapping_redirects_a_stored_basis_confirmation_with_information(
     assert BASIS_ITEM in _page(client.get(url))
     revision = mapping.connection_revision
     assert revision is not None
-    assert revoke_official_schedule(mapping.pk, actor=revision.connection.connected_by)
+    operator = revision.connection.connected_by
+    assert operator is not None
+    assert revoke_official_schedule(mapping.pk, actor=operator)
 
     response = _confirm(client, url, mapping, basis=INVERTER)
     assert response.status_code == 302

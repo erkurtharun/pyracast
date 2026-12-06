@@ -28,7 +28,6 @@ from pyracast.metering.models import (
     OfficialScheduleMapping,
     ScheduleDiscoveryJob,
 )
-from pyracast.metering.operations import connect_epias
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import (
     OFFICIAL_SCHEDULE,
@@ -41,6 +40,7 @@ from pyracast.plants.models import (
 )
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
+from tests.support.metering import connect
 from tests.support.series_reads import (
     HOUR,
     SeriesReads,
@@ -65,7 +65,7 @@ class _SolarScheduleProvider(EpiasClient):
     def __init__(self) -> None:
         self.collected: list[date] = []
 
-    def list_plants(self) -> tuple[EpiasPlant, ...]:
+    def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
         return (self.plant,)
 
     def resolve_settlement_plant(self, eic: str) -> EpiasPlant:
@@ -134,20 +134,14 @@ def test_existing_verified_epias_connection_bootstraps_archived_plans_for_compar
     assert provider.plant.eic is not None
     with monkeypatch.context() as clock:
         clock.setattr(timezone, "now", lambda: NOW - timedelta(days=5))
-        connected = connect_epias(
-            read.plant.pk,
-            actor=read.system.admin,
-            provider_plant_id=provider.plant.id,
-            expected_eic=provider.plant.eic,
-            client=provider,
-        )
+        connected = connect(read.plant, read.system.admin, provider, identity=provider.plant)
     assert not OfficialScheduleMapping.objects.exists()
     actors = register_actors(StubBroker())
     dispatch_metering = dict(phases(actors, NOW))["metering"]
     assert not dispatch_metering().error
     discovery = ScheduleDiscoveryJob.objects.get()
     assert discovery.dispatched_at == NOW
-    assert discovery.connection_revision.connection_id == connected.connection.pk
+    assert discovery.connection_revision.connection_id == connected.pk
     actors[OFFICIAL_SCHEDULE_DISCOVERY.actor](discovery.pk)
     discovery.refresh_from_db()
     assert discovery.status == EpiasJobStatus.SUCCEEDED
@@ -181,19 +175,19 @@ def test_existing_verified_epias_connection_bootstraps_archived_plans_for_compar
     configuration = read.plant.current_configuration
     assert configuration is not None
     settlement(
-        connected.connection,
+        connected,
         configuration,
         local_day(-1),
         value=18,
         identity={
-            "id": connected.connection.settlement_plant_id,
-            "eic": connected.connection.eic,
-            "name": connected.connection.name,
+            "id": connected.settlement_plant_id,
+            "eic": connected.eic,
+            "name": connected.name,
         },
     )
     read.issue(-1, issued_at=datetime.combine(local_day(-2), time(10), MARKET_ZONE), power_mw=9)
     summary, day = _comparison(read)
-    assert summary["source"] == "epias_first_kgup"
+    assert summary["source"] == "first_kgup"
     assert summary["matched_hours"] == 0
     noon = day["plan_comparison"]["hours"][12]
     assert (noon["planned_energy_mwh"], noon["actual_energy_mwh"], noon["forecast_energy_mwh"]) == (
@@ -204,7 +198,7 @@ def test_existing_verified_epias_connection_bootstraps_archived_plans_for_compar
     assert read.compare(-2, -1)[0]["plan_comparison"]["planned_hours"] == 24
     response = read.client.get(
         read.path("performance/export"),
-        {"plan_source": "epias_first_kgup"},
+        {"plan_source": "first_kgup"},
         headers={"Accept-Language": "en"},
     )
     assert response.status_code == 200
@@ -280,7 +274,7 @@ def test_automatic_kgup_scores_the_closest_forecast_published_by_the_cutoff(
         expected = read.issue(-1, issued_at=cutoff + timedelta(minutes=1), power_mw=4)
     read.meter(-1, energy_mwh=2)
 
-    [day] = read.compare(-1, -1, plan_mode="automatic", plan_source="epias_first_kgup")
+    [day] = read.compare(-1, -1, plan_mode="automatic", plan_source="first_kgup")
     plan = day["plan_comparison"]
     assert plan["forecast_issued_at"] == (None if after_cutoff else day["issue"]["issued_at"])
     assert plan["matched_hours"] == (0 if after_cutoff else 11)
@@ -310,7 +304,7 @@ def test_automatic_kgup_keeps_daylight_rows_and_the_complete_official_day(
     chosen = read.issue(-1, slot_at=cutoff - HOUR, issued_at=cutoff, power_mw=9)
     later = read.issue(-1, slot_at=cutoff, issued_at=cutoff + timedelta(minutes=1), power_mw=20)
     read.meter(-1, 8, by_hour={7: 0, 17: 0})
-    query = {"plan_mode": "automatic", "plan_source": "epias_first_kgup"}
+    query = {"plan_mode": "automatic", "plan_source": "first_kgup"}
 
     answer = read.read("performance", **query)
     [day] = answer["days"]
@@ -501,7 +495,7 @@ def test_automatic_kgup_exports_plain_comparison_without_an_official_plan(
     assert answer["days"][0]["predicted_energy_mwh"] > 0
     assert answer["days"][0]["plan_comparison"] is None
     if region_timezone != "Europe/Istanbul":
-        legacy = read.read("performance", plan_source="epias_first_kgup")
+        legacy = read.read("performance", plan_source="first_kgup")
         assert legacy["plan_comparison"]["availability"] == "missing_mapping"
         assert legacy["days"] == answer["days"]
 
@@ -534,14 +528,14 @@ def test_first_kgup_selects_forecast_as_of_market_cutoff_and_exports_provenance(
 
     summary, day = _comparison(read, "historical" if historical else "live")
     report = day["plan_comparison"]
-    assert summary["source"] == "epias_first_kgup"
+    assert summary["source"] == "first_kgup"
     assert summary["availability"] == "available"
     assert summary["planned_hours"] == 24
     assert summary["matched_hours"] > 0
     assert summary["financial_scenario"]["savings"] is None
     assert summary["financial_scenario"]["priced_hours"] == 0
     assert summary["financial_scenario"]["reason"] == "missing_costs"
-    assert report["source"] == "epias_first_kgup"
+    assert report["source"] == "first_kgup"
     assert "source_version" not in report
     assert report["decision_at"] is None
     assert parse_datetime(report["comparison_cutoff_at"]) == cutoff
@@ -555,9 +549,9 @@ def test_first_kgup_selects_forecast_as_of_market_cutoff_and_exports_provenance(
     assert noon["actual_energy_mwh"] == 8
     assert noon["forecast_energy_mwh"] == (6 if historical else 9)
     assert noon["savings"] is None
-    earlier, official = read.compare(-2, -1, plan_source="epias_first_kgup")
+    earlier, official = read.compare(-2, -1, plan_source="first_kgup")
     assert earlier["plan_comparison"] is None
-    assert official["plan_comparison"]["source"] == "epias_first_kgup"
+    assert official["plan_comparison"]["source"] == "first_kgup"
     earlier, firm_day = read.compare(-2, -1, plan_source="company")
     assert earlier["plan_comparison"]["source"] == "company"
     assert parse_datetime(firm_day["plan_comparison"]["decision_at"]) == firm.decision_at
@@ -565,7 +559,7 @@ def test_first_kgup_selects_forecast_as_of_market_cutoff_and_exports_provenance(
 
     workbook_response = read.client.get(
         read.path("performance/export"),
-        {"plan_source": "epias_first_kgup", "plan_mode": "historical" if historical else "live"},
+        {"plan_source": "first_kgup", "plan_mode": "historical" if historical else "live"},
         headers={"Accept-Language": "en"},
     )
     assert workbook_response.status_code == 200, workbook_response.content
@@ -602,7 +596,7 @@ def test_first_kgup_displays_but_cannot_score_without_matching_verified_meter(
 
     summary, day = _comparison(read)
     report = day["plan_comparison"]
-    assert summary["source"] == "epias_first_kgup"
+    assert summary["source"] == "first_kgup"
     assert summary["incompatible_plan_days"] == 1
     assert summary["planned_hours"] == 24
     assert summary["matched_hours"] == 0
@@ -619,7 +613,7 @@ def test_first_kgup_displays_but_cannot_score_without_matching_verified_meter(
 
     response = read.client.get(
         read.path("performance/export"),
-        {"plan_source": "epias_first_kgup"},
+        {"plan_source": "first_kgup"},
         headers={"Accept-Language": "en"},
     )
     assert response.status_code == 200
@@ -642,7 +636,7 @@ def test_first_kgup_distinguishes_unmapped_and_unavailable_and_keeps_company_his
     summary, _ = _comparison(read)
     assert summary["source"] == "company"
     automatic = read.read("performance", plan_mode="automatic")
-    assert automatic["plan_comparison"]["source"] == "epias_first_kgup"
+    assert automatic["plan_comparison"]["source"] == "first_kgup"
     assert automatic["plan_comparison"]["availability"] == "missing_mapping"
     assert automatic["days"][0]["plan_comparison"] is None
     assert (
@@ -652,9 +646,9 @@ def test_first_kgup_distinguishes_unmapped_and_unavailable_and_keeps_company_his
         == 400
     )
     for reason in ("missing_mapping", "missing_plan"):
-        result = read.read("performance", plan_source="epias_first_kgup")
+        result = read.read("performance", plan_source="first_kgup")
         assert result["days"][0]["plan_comparison"] is None
-        assert result["plan_comparison"]["source"] == "epias_first_kgup"
+        assert result["plan_comparison"]["source"] == "first_kgup"
         assert result["plan_comparison"]["availability"] == reason
         if reason == "missing_mapping":
             official_mapping(read, None)
@@ -662,7 +656,7 @@ def test_first_kgup_distinguishes_unmapped_and_unavailable_and_keeps_company_his
     assert (
         read.client.get(
             read.path("performance"),
-            {"plan_source": ["epias_first_kgup", "company"]},
+            {"plan_source": ["first_kgup", "company"]},
         ).status_code
         == 400
     )

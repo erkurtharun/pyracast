@@ -118,7 +118,7 @@ def test_dispatch_loop_recovers_after_a_failed_cycle(
     stop_file = tmp_path / "stop"
     cycles = []
 
-    def finish(_: object) -> None:
+    def finish(_: object, **_kwargs: object) -> None:
         cycles.append("finished")
         if len(cycles) == 2:
             stop_file.touch()

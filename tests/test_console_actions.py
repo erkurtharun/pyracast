@@ -1,6 +1,6 @@
 import json
 from datetime import timedelta
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from django.contrib.auth.models import User
@@ -19,8 +19,11 @@ from pyracast.accounts.models import (
     WorkspaceRole,
 )
 from pyracast.connections.models import ProviderAccount, SiteBinding
+from pyracast.epias import EpiasClient
 from pyracast.forecasts.models import HistoricalReferenceImport, RequestAttempt
 from pyracast.forecasts.validation import validate_binding
+from pyracast.metering.lookup import current_eic_lookup, run_eic_lookup
+from pyracast.metering.market_admission import reserve
 from pyracast.metering.models import EpiasConnection
 from pyracast.method_forecasts.models import RetrospectiveRequest
 from pyracast.notifications.models import NotificationSettings
@@ -153,8 +156,8 @@ def test_clearing_a_provider_delay_removes_it_and_returns_to_the_account() -> No
 def test_connecting_and_disconnecting_epias_store_the_connection_and_return_to_the_plant(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
-    monkeypatch.setattr("pyracast.metering.operations.get_epias_client", FixtureClient)
+    assert PROVIDER_PLANT.eic is not None
+    system, plant = make_plant(monkeypatch, eic=PROVIDER_PLANT.eic)
     client, _ = verified_admin()
     url = plant_url(system.region)
 
@@ -164,12 +167,26 @@ def test_connecting_and_disconnecting_epias_store_the_connection_and_return_to_t
             "action": "epias_connect",
             "epias-provider_plant_id": 7,
             "epias-expected_eic": PROVIDER_PLANT.eic,
+            "epias-parameters_revision": plant.parameters_revision,
         },
     )
     assert (connected.status_code, connected["Location"]) == (302, url)
-    assert EpiasConnection.objects.get(plant=plant).enabled
+    assert not EpiasConnection.objects.filter(plant=plant).exists()
+    lookup = current_eic_lookup(plant)
+    assert lookup is not None
+    assert reserve(timezone.now(), "look_up_eic") == ("look_up_eic", lookup.pk)
+    run_eic_lookup(lookup.pk, client=cast(EpiasClient, FixtureClient()))
+    connection = EpiasConnection.objects.get(plant=plant)
+    assert connection.enabled
 
-    disconnected = client.post(url, {"action": "epias_disconnect"})
+    disconnected = client.post(
+        url,
+        {
+            "action": "epias_disconnect",
+            "epias-parameters_revision": plant.parameters_revision,
+            "epias-connection_revision": connection.revision,
+        },
+    )
     assert (disconnected.status_code, disconnected["Location"]) == (302, url)
     assert not EpiasConnection.objects.get(plant=plant).enabled
 

@@ -1,25 +1,44 @@
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from uuid import UUID, uuid4
 
-from django.db import connection
-from django.db.models import Q
+from django.contrib.auth.models import User
+from django.db import connection, transaction
+from django.utils import timezone
 
-from pyracast.background.deadlines import DISPATCH_RESERVATION
-from pyracast.background.lease import claimable, holding
-from pyracast.epias import EpiasError
+from pyracast.accounts.authorization import is_platform_admin
+from pyracast.background.clock import Clock
+from pyracast.background.deadlines import DISPATCH_RESERVATION, LAST_REQUEST_START
+from pyracast.background.failures import BACK_OFF
+from pyracast.epias import EpiasCredentialsError, EpiasError, guard_requests
+from pyracast.metering.market_priority import (
+    CONSOLE,
+    DISCOVERY,
+    LOOKUP,
+    METER,
+    PLAN,
+    SETTLEMENT,
+    history_allowed,
+    leading,
+    meter_priority,
+)
 from pyracast.metering.models import (
-    EpiasJobStatus,
+    EpiasCollectionJob,
+    MarketAccount,
     OfficialScheduleJob,
     ScheduleDiscoveryJob,
 )
 from pyracast.provider_retry import MAX_RETRY_AT, next_retry_at, rate_limit_retry_after
 
 SOURCE_LOCK = 0x4B475550
-PLAN_JOB_MODELS = (OfficialScheduleJob, ScheduleDiscoveryJob)
 
 
 def provider_cooldown(now: datetime, error: Exception | None) -> tuple[datetime | None, bool]:
     if not isinstance(error, EpiasError):
         return None, False
+    if isinstance(error, EpiasCredentialsError):
+        return now + BACK_OFF, False
     rate_limited = error.http_status == 429
     delay = (
         rate_limit_retry_after(error.retry_after_seconds)
@@ -42,34 +61,194 @@ def job_retry_at(
 
 
 def shared_provider_pause_until(now: datetime) -> datetime:
-    pauses = (
-        model.objects.filter(provider_pause_until__gt=now)
-        .order_by("-provider_pause_until")
-        .values_list("provider_pause_until", flat=True)
-        .first()
-        for model in PLAN_JOB_MODELS
+    pause = (
+        MarketAccount.objects.filter(pk=1).values_list("provider_pause_until", flat=True).first()
     )
-    return max((pause for pause in pauses if pause is not None), default=now)
+    return max(now, pause or now)
 
 
-def provider_available(now: datetime) -> bool:
+def _account() -> MarketAccount | None:
     with connection.cursor() as cursor:
         cursor.execute("SELECT pg_try_advisory_xact_lock(%s)", [SOURCE_LOCK])
         if cursor.fetchone() != (True,):
-            return False
-    blocked = Q(provider_pause_until__gt=now) | holding(EpiasJobStatus.RUNNING, now)
-    return not any(model.objects.filter(blocked).exists() for model in PLAN_JOB_MODELS)
+            return None
+    account, _ = MarketAccount.objects.select_for_update().get_or_create(pk=1)
+    return account
 
 
-def due(now: datetime) -> Q:
-    return (
-        (Q(status=EpiasJobStatus.PENDING) | claimable(EpiasJobStatus.RUNNING, now))
-        & (Q(dispatched_at__isnull=True) | Q(dispatched_at__lte=now - DISPATCH_RESERVATION))
-        & Q(available_at__lte=now)
+def _busy(account: MarketAccount, now: datetime) -> bool:
+    return any(
+        value is not None and value > now
+        for value in (account.provider_pause_until, account.lease_expires_at)
     )
+
+
+def _reserved(account: MarketAccount, now: datetime) -> bool:
+    return account.reserved_until is not None and account.reserved_until > now
+
+
+def _mark_dispatched(kind: str, work_id: int | None, at: datetime | None) -> None:
+    if work_id is None:
+        return
+    if kind == PLAN:
+        OfficialScheduleJob.objects.filter(pk=work_id).update(dispatched_at=at)
+    elif kind == DISCOVERY:
+        ScheduleDiscoveryJob.objects.filter(pk=work_id).update(dispatched_at=at)
+
+
+def _clear_reservation(account: MarketAccount) -> None:
+    _mark_dispatched(account.kind, account.work_id, None)
+    account.reserved_until = None
+    account.kind = ""
+    account.work_id = None
+    account.save(update_fields=("kind", "work_id", "reserved_until"))
+
+
+@transaction.atomic
+def reserve(now: datetime, kind: str | None = None) -> tuple[str, int] | None:
+    account = _account()
+    if account is None or _busy(account, now) or _reserved(account, now):
+        return None
+    choice = leading(now)
+    if choice is None or (kind is not None and choice.kind != kind):
+        return None
+    account.kind, account.work_id = choice.kind, choice.work_id
+    account.reserved_until = now + DISPATCH_RESERVATION
+    account.lease_token = account.lease_expires_at = None
+    account.save(
+        update_fields=("kind", "work_id", "reserved_until", "lease_token", "lease_expires_at")
+    )
+    _mark_dispatched(choice.kind, choice.work_id, now)
+    return choice.kind, choice.work_id
+
+
+def reserve_ids(kind: str, now: datetime) -> list[int]:
+    selection = reserve(now, kind)
+    return [selection[1]] if selection else []
+
+
+def _priority(kind: str, work_id: int, now: datetime) -> tuple[int, datetime | None]:
+    if kind == PLAN:
+        deadline = (
+            OfficialScheduleJob.objects.filter(pk=work_id)
+            .values_list("retry_until", flat=True)
+            .first()
+        )
+        return (0, deadline) if deadline and deadline > now else (4, None)
+    if kind == METER:
+        meter = EpiasCollectionJob.objects.filter(pk=work_id).first()
+        return (meter_priority(meter), meter.retry_until) if meter else (5, None)
+    return (2 if kind == DISCOVERY else 3), None
+
+
+def may_claim(kind: str, work_id: int, now: datetime, *, require_reservation: bool = False) -> bool:
+    account = _account()
+    if account is None or _busy(account, now):
+        return False
+    reserved = _reserved(account, now)
+    if require_reservation and not reserved:
+        return False
+    if reserved and (kind, work_id) != (account.kind, account.work_id):
+        return False
+    if reserved:
+        _clear_reservation(account)
+    if kind == CONSOLE:
+        return True
+    priority, deadline = _priority(kind, work_id, now)
+    if (priority == 5 or kind in (LOOKUP, SETTLEMENT)) and not history_allowed(now):
+        return False
+    ahead = leading(now)
+    if ahead is None or (ahead.kind, ahead.work_id) == (kind, work_id):
+        return True
+    if reserved and ahead.priority == priority:
+        return False
+    if deadline and priority == ahead.priority == 0:
+        return (deadline, kind != PLAN) <= (ahead.due_at, ahead.kind != PLAN)
+    return priority <= ahead.priority
+
+
+def grant(kind: str, work_id: int, token: UUID, expires_at: datetime) -> None:
+    MarketAccount.objects.filter(pk=1).update(
+        kind=kind,
+        work_id=work_id,
+        lease_token=token,
+        lease_expires_at=expires_at,
+        reserved_until=None,
+    )
+
+
+def owns_permit(token: UUID, now: datetime, *, lock: bool = False) -> bool:
+    accounts = MarketAccount.objects.select_for_update() if lock else MarketAccount.objects.all()
+    return accounts.filter(pk=1, lease_token=token, lease_expires_at__gt=now).exists()
+
+
+@contextmanager
+def request_scope(token: UUID, clock: Clock, current: Callable[[], bool]) -> Iterator[None]:
+    def check() -> None:
+        if not owns_permit(token, clock.now()) or not current():
+            raise EpiasError("market_request_cancelled", retryable=False)
+        if clock.elapsed() >= LAST_REQUEST_START.total_seconds():
+            raise EpiasError("epias_deadline_exceeded")
+
+    with guard_requests(check):
+        check()
+        yield
+
+
+@transaction.atomic
+def finish_permit(token: UUID, now: datetime, error: Exception | None = None) -> bool:
+    clock = Clock(now)
+    account = (
+        MarketAccount.objects.select_for_update()
+        .filter(pk=1, lease_token=token, lease_expires_at__gt=now)
+        .first()
+    )
+    if (
+        account is None
+        or account.lease_expires_at is None
+        or account.lease_expires_at <= clock.now()
+    ):
+        return False
+    pause, _ = provider_cooldown(now, error)
+    if pause is not None:
+        account.provider_pause_until = max(pause, account.provider_pause_until or now)
+    call, status = refused_call(error)
+    if call or error is None:
+        account.last_call, account.last_call_status = call, status
+    account.kind, account.work_id = "", None
+    account.lease_token = account.lease_expires_at = account.reserved_until = None
+    account.save()
+    return True
+
+
+@contextmanager
+def manual_request(actor_id: int, *, current: Callable[[], bool] | None = None) -> Iterator[None]:
+    clock = Clock(timezone.now())
+    token = uuid4()
+    with transaction.atomic():
+        if not may_claim(CONSOLE, actor_id, clock.now()):
+            raise EpiasError("market_account_unavailable", retryable=False)
+        grant(CONSOLE, actor_id, token, clock.now() + DISPATCH_RESERVATION)
+
+    def authorized() -> bool:
+        actor = User.objects.filter(pk=actor_id).first()
+        return actor is not None and is_platform_admin(actor) and (current is None or current())
+
+    try:
+        with request_scope(token, clock, authorized):
+            yield
+    except Exception as error:
+        finish_permit(token, clock.now(), error)
+        raise
+    else:
+        if not finish_permit(token, clock.now()) or not authorized():
+            raise EpiasError("market_account_unavailable", retryable=False)
 
 
 def refused_call(error: Exception | None) -> tuple[str, str]:
     if isinstance(error, EpiasError) and error.call is not None:
-        return error.call, error.transport or str(error.http_status)
+        if error.transport is not None:
+            return error.call, error.transport
+        if error.http_status is not None and 100 <= error.http_status <= 999:
+            return error.call, str(error.http_status)
     return "", ""

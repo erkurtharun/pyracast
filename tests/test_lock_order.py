@@ -21,7 +21,6 @@ from pyracast.accounts.models import Membership, Tenant, WorkspaceInvitation, Wo
 from pyracast.accounts.operations import remove_workspace_member
 from pyracast.accounts.retention import reclaim_signup
 from pyracast.erasure import erase_account
-from pyracast.metering.operations import disconnect_epias
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import RecipientRole, ReminderRecipient, ReminderSchedule
 from pyracast.notifications.operations import MemberChoice, configure_reminders
@@ -33,7 +32,7 @@ from pyracast.plants.preparation import prepare_requested_calibrations
 from tests.support.calibration_automation import evaluated_run, import_fit_history
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW, System, make_system
-from tests.support.metering import connect, connected
+from tests.support.metering import connect, connected, disconnect
 from tests.support.notification_groups import group, member
 from tests.support.notification_transmission import replying
 from tests.support.notifications import (
@@ -265,14 +264,14 @@ def acceptance(
 def source_connection(
     monkeypatch: pytest.MonkeyPatch, system: System, plant: Plant
 ) -> Callable[[], object]:
-    disconnect_epias(plant.pk, actor=system.admin)
+    disconnect(plant, system.admin)
     return lambda: connect(plant, system.admin)
 
 
 def source_disconnection(
     monkeypatch: pytest.MonkeyPatch, system: System, plant: Plant
 ) -> Callable[[], object]:
-    return lambda: disconnect_epias(plant.pk, actor=system.admin)
+    return lambda: disconnect(plant, system.admin)
 
 
 def due_check(

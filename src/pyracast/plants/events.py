@@ -15,6 +15,8 @@ from pyracast.event_details import (
 from pyracast.plants.models import PlantEvent, PlantEventAction
 
 EPIAS_CONNECTION: DetailShape = {"provider_plant_id": INTEGER, "eic": TEXT, "revision": INTEGER}
+EPIAS_ORIGIN = Kind("meter connection origin", lambda value: value in ("system", "platform"))
+EPIAS_CONNECTION_WITH_ORIGIN = {**EPIAS_CONNECTION, "origin": EPIAS_ORIGIN}
 ACTIVATION: DetailShape = {
     "activation_id": INTEGER,
     "calibration_id": OPTIONAL_INTEGER,
@@ -98,8 +100,8 @@ CONSOLE_PLANT_EVENT_DETAILS: Mapping[str, frozenset[str]] = {
     PlantEventAction.PRODUCTION_CHANGED: frozenset(
         {"origin", "configuration_id", "created_ids", "unchanged", "file_sha256"}
     ),
-    PlantEventAction.EPIAS_CONNECTED: frozenset({"provider_plant_id", "eic", "revision"}),
-    PlantEventAction.EPIAS_DISCONNECTED: frozenset({"provider_plant_id", "eic", "revision"}),
+    PlantEventAction.EPIAS_CONNECTED: frozenset(EPIAS_CONNECTION_WITH_ORIGIN),
+    PlantEventAction.EPIAS_DISCONNECTED: frozenset(EPIAS_CONNECTION_WITH_ORIGIN),
     PlantEventAction.CALIBRATION_REQUESTED: frozenset({"calibration_id"}),
     PlantEventAction.CALIBRATION_SCHEDULED: frozenset(
         {"calibration_id", "observation_id_cutoff", "origin"}
@@ -131,9 +133,16 @@ def record_plant_event(
     actor: User | None,
     details: Mapping[str, object] | None = None,
 ) -> PlantEvent:
+    values = details or {}
+    shape = PLANT_EVENT_DETAILS
+    if "origin" in values and action in (
+        PlantEventAction.EPIAS_CONNECTED,
+        PlantEventAction.EPIAS_DISCONNECTED,
+    ):
+        shape = {action: EPIAS_CONNECTION_WITH_ORIGIN}
     return PlantEvent.objects.create(
         plant_id=plant_id,
         actor=actor,
         action=action,
-        details=shaped("plant event", action, details or {}, PLANT_EVENT_DETAILS),
+        details=shaped("plant event", action, values, shape),
     )

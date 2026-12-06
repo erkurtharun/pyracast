@@ -25,6 +25,7 @@ from pyracast.epias import (
     kgup_day_bounds,
 )
 from pyracast.metering.client import get_epias_client
+from pyracast.metering.market_admission import manual_request
 from pyracast.metering.models import (
     EpiasConnectionRevision,
     OfficialScheduleBasis,
@@ -176,8 +177,21 @@ def configure_official_schedule(
     _validate_units(units)
     if starts_on == date.max or (ends_before is not None and ends_before <= starts_on):
         raise EpiasError("invalid_epias_schedule_period", retryable=False)
-    provider = client or get_epias_client()
-    confirmed = _verify_units(provider, units, starts_on, deadline)
+
+    def still_current() -> bool:
+        return (
+            schedule_plants()
+            .filter(
+                pk=plant.pk,
+                region__revision=plant.region.revision,
+                current_configuration_id=plant.current_configuration_id,
+            )
+            .exists()
+        )
+
+    with manual_request(actor.pk, current=still_current):
+        provider = client or get_epias_client()
+        confirmed = _verify_units(provider, units, starts_on, deadline)
     ordered = tuple(sorted(units))
     with transaction.atomic():
         require_platform_admin(User.objects.select_for_update(no_key=True).get(pk=actor.pk))
@@ -341,12 +355,13 @@ def _publish_discovery(
     units: dict[OfficialScheduleUnitInput, EpiasScheduleUnit],
     may_publish: Callable[[], bool] | None,
 ) -> OfficialScheduleMapping | None:
+    if may_publish is not None and not may_publish():
+        return None
     Tenant.objects.select_for_update().filter(pk=plant.region.tenant_id).first()
     Region.objects.select_for_update().filter(pk=plant.region_id).first()
     Plant.objects.select_for_update().filter(pk=plant.pk).first()
     if (
         not _trusted_meter_revisions().filter(pk=source.pk, eic=source.eic).exists()
-        or (may_publish is not None and not may_publish())
         or OfficialScheduleMapping.objects.filter(
             plant=plant, connection_revision=source, revoked_at__isnull=False
         ).exists()
@@ -517,6 +532,8 @@ def _publish_schedule(
     may_publish: Callable[[], bool] | None,
     pms_id: int | None,
 ) -> OfficialScheduleSnapshot | None:
+    if may_publish is not None and not may_publish():
+        raise EpiasError("epias_schedule_mapping_unavailable", retryable=False)
     Region.objects.select_for_update().filter(pk=mapping.plant.region_id).first()
     Plant.objects.select_for_update().filter(pk=mapping.plant_id).first()
     current = (
@@ -525,12 +542,7 @@ def _publish_schedule(
         .select_for_update(of=("self",))
         .first()
     )
-    if (
-        current is None
-        or _units(current) != units
-        or not _mapping_source_current(current)
-        or (may_publish is not None and not may_publish())
-    ):
+    if current is None or _units(current) != units or not _mapping_source_current(current):
         raise EpiasError("epias_schedule_mapping_unavailable", retryable=False)
     if not any(day.hours for day in days):
         return None

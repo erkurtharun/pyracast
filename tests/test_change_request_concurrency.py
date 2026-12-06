@@ -260,7 +260,6 @@ def test_provider_publication_winning_plant_lock_invalidates_waiting_review_cont
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     case = make_request_case(monkeypatch)
-    monkeypatch.setattr("pyracast.metering.scheduler.get_epias_client", FixtureClient)
     linked = connect(case.plant, case.system.admin)
     job = EpiasCollectionJob.objects.filter(connection=linked).order_by("-target_date").first()
     assert job is not None
@@ -332,7 +331,6 @@ def test_detail_read_allows_publication_and_binds_fingerprint_to_returned_values
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     case = make_request_case(monkeypatch)
-    monkeypatch.setattr("pyracast.metering.scheduler.get_epias_client", FixtureClient)
     linked = connect(case.plant, case.system.admin)
     job = EpiasCollectionJob.objects.filter(connection=linked).order_by("-target_date").first()
     assert job is not None

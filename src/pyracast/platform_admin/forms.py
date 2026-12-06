@@ -153,7 +153,13 @@ def form_page(
     )
 
 
-class EpiasConnectionForm(forms.Form):
+class EpiasRevisionForm(forms.Form):
+    parameters_revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
+    connection_revision = forms.IntegerField(min_value=1, required=False, widget=forms.HiddenInput)
+    settlement_plant_id = forms.IntegerField(min_value=1, required=False, widget=forms.HiddenInput)
+
+
+class EpiasConnectionForm(EpiasRevisionForm):
     provider_plant_id = forms.IntegerField(min_value=1, label=gettext_lazy("EPİAŞ plant ID"))
     expected_eic = forms.RegexField(
         rf"^(?ai:{EIC_PATTERN})$",
@@ -161,7 +167,7 @@ class EpiasConnectionForm(forms.Form):
         max_length=16,
         strip=True,
         label="EIC",
-        help_text=gettext_lazy("Enter the plant's 16-character EIC to confirm its identity."),
+        widget=forms.TextInput(attrs={"readonly": True}),
         error_messages={"invalid": gettext_lazy("Use exactly 16 letters, digits or hyphens.")},
     )
 

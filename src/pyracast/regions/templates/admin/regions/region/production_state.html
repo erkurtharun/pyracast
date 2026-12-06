@@ -1,0 +1,3 @@
+<p class="production-state">
+  {{ production.state }}{% if production.related %}{% for other in production.related %} <a href="{% url 'admin:workspace_plant' other.region_id %}">{{ other.name }}</a>{% if not forloop.last %},{% endif %}{% endfor %}{% endif %}
+</p>

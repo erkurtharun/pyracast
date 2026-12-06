@@ -1,21 +1,16 @@
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time, timedelta
-from decimal import Decimal
-from typing import cast
-from zoneinfo import ZoneInfo
+from datetime import UTC, date, datetime, timedelta
 
-import httpx
 import pytest
 from django.contrib.auth.models import User
 from django.test import Client
+from django.urls import reverse
 from django.utils import timezone
 
 from pyracast.accounts import support
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, SupportClosing, Tenant
-from pyracast.epias import AUTH_URL, EpiasClient, EpiasDay, EpiasReading
-from pyracast.metering import operations
-from pyracast.metering.jobs import run_epias_job
+from pyracast.epias import EpiasClient
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
@@ -29,7 +24,6 @@ from pyracast.plants.models import Plant, ProductionObservation
 from pyracast.regions.models import Region
 from tests.support.api import verified_admin
 from tests.support.domain import NOW
-from tests.support.epias import PASSWORD, PLANT, USERNAME
 from tests.support.epias_api import archive_source, connected_source
 from tests.support.plant_api import setup_plant
 from tests.support.plant_operations import make_plant
@@ -39,62 +33,37 @@ pytestmark = pytest.mark.django_db(transaction=True)
 DAILY_UPDATE_TIME = datetime(2026, 12, 10, 13, tzinfo=UTC)
 
 
-def test_production_source_reports_connection_and_archive_status(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    client, base, plant = setup_plant()
-    _, operator = verified_admin()
-    source = f"{base}{plant['id']}/production-source/"
-    missing = client.get(source)
-    assert missing.status_code == 200
-    assert missing.json()["connected"] is False
-    assert missing.json()["provider_plant_id"] is None
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if str(request.url) == AUTH_URL:
-            return httpx.Response(201, text="TGT-test-api")
-        return httpx.Response(
-            200,
-            json={
-                "items": [{"id": PLANT.id, "eic": PLANT.eic, "name": PLANT.name, "shortName": "PV"}]
-            },
-        )
-
-    with httpx.Client(transport=httpx.MockTransport(handler)) as transport:
-        provider = EpiasClient(transport, username=USERNAME, password=PASSWORD)
-        monkeypatch.setattr(operations, "get_epias_client", lambda: provider)
-        operations.connect_epias(
-            plant["id"],
-            actor=operator,
-            provider_plant_id=PLANT.id,
-            expected_eic=cast(str, PLANT.eic),
-        )
-    connected = client.get(source).json()
-    assert connected["connected"] is True
-    assert connected["pending_jobs"] == 102
-    assert "meter_basis" not in connected
-    assert EpiasCollectionJob.objects.filter(source_kind="realtime_generation").count() == 90
-    assert EpiasCollectionJob.objects.filter(source_kind="settlement_injection").count() == 12
-    job = EpiasCollectionJob.objects.order_by("-target_date").first()
-    assert job is not None
-    stamp = datetime.combine(job.target_date, time(), ZoneInfo("Europe/Istanbul"))
-    data = EpiasDay(
-        PLANT,
-        job.target_date,
-        (
-            EpiasReading(stamp, "00:00", Decimal(0), Decimal(0)),
-            EpiasReading(stamp + timedelta(hours=1), "01:00", None, None),
-        ),
-        timezone.now(),
-        '{"items":[]}',
+def test_production_source_reports_connection_without_exposing_the_saved_archive() -> None:
+    connection = connected_source()
+    plant = connection.plant
+    member = connection.connected_by
+    assert member is not None
+    client = Client()
+    client.force_login(member)
+    url = (
+        f"/api/tenants/{plant.region.tenant_id}/regions/{plant.region_id}"
+        f"/plants/{plant.pk}/production-source/"
     )
-    run_epias_job(job.pk, fetch=lambda *_: data)
-    assert EpiasSnapshot.objects.filter(job=job).exists()
+    assert client.get(url).json() == {"connected": True, "update_failed": False}
+
+    snapshot = archive_source(connection, "realtime_generation", {0: "0", 1: None})
     assert not ProductionObservation.objects.exists()
-    assert client.get(source).json()["archived_days"] == 1
-    operations.disconnect_epias(plant["id"], actor=operator)
-    assert client.get(source).json()["connected"] is False
-    assert client.get(source).json()["archived_days"] == 1
+    assert get_epias_status(plant.pk, access=Member(member)).archived_days == 1
+    assert client.get(url).json() == {"connected": True, "update_failed": False}
+
+    console, _ = verified_admin()
+    response = console.post(
+        reverse("admin:workspace_plant", args=(plant.region_id,)),
+        {
+            "action": "epias_disconnect",
+            "epias-parameters_revision": plant.parameters_revision,
+            "epias-connection_revision": connection.revision,
+        },
+    )
+    assert response.status_code == 302, response.content
+    assert client.get(url).json() == {"connected": False, "update_failed": False}
+    assert get_epias_status(plant.pk, access=Member(member)).archived_days == 1
+    assert EpiasSnapshot.objects.filter(pk=snapshot.pk).exists()
 
 
 def test_production_source_is_scoped_before_provider_access(
@@ -103,10 +72,11 @@ def test_production_source_is_scoped_before_provider_access(
     client, base, plant_data = setup_plant()
     source = f"{base}{plant_data['id']}/production-source/"
 
-    def forbidden_provider() -> EpiasClient:
+    def forbidden_provider(*args: object, **kwargs: object) -> None:
         pytest.fail("Unauthorized requests must not use provider credentials.")
 
-    monkeypatch.setattr(operations, "get_epias_client", forbidden_provider)
+    monkeypatch.setattr(EpiasClient, "list_plants", forbidden_provider)
+    monkeypatch.setattr(EpiasClient, "list_settlement_plants", forbidden_provider)
     outsider = User.objects.create_user("epias-outsider")
     foreign = Client()
     foreign.force_login(outsider)
@@ -125,11 +95,13 @@ def test_production_source_is_scoped_before_provider_access(
 
 def test_connection_status_reports_archived_settlement_dates() -> None:
     connection = connected_source()
+    member = connection.connected_by
+    assert member is not None
     archive_source(connection, "realtime_generation", {8: "20"})
     archive_source(connection, "settlement_injection", {8: "19"})
     status = get_epias_status(
         connection.plant_id,
-        access=Member(connection.connected_by),
+        access=Member(member),
     )
     assert status.first_settlement_date == date(2020, 1, 1)
     assert status.last_settlement_date == date(2020, 1, 1)
@@ -282,10 +254,11 @@ def test_production_source_reports_only_connection_and_latest_daily_update(
         for job in jobs:
             job.create(connection)
 
-    def forbidden_provider() -> EpiasClient:
+    def forbidden_provider(*args: object, **kwargs: object) -> None:
         pytest.fail("Reading production status must not acquire the market account.")
 
-    monkeypatch.setattr(operations, "get_epias_client", forbidden_provider)
+    monkeypatch.setattr(EpiasClient, "list_plants", forbidden_provider)
+    monkeypatch.setattr(EpiasClient, "list_settlement_plants", forbidden_provider)
     for language in ("en", "tr"):
         for client in (*accounts, visitor):
             headers = {"Accept-Language": language}
@@ -304,10 +277,11 @@ def test_production_source_refuses_unauthorized_sessions_and_support_cannot_writ
     base = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/"
     url = base + "production-source/"
 
-    def forbidden_provider() -> EpiasClient:
+    def forbidden_provider(*args: object, **kwargs: object) -> None:
         pytest.fail("Unauthorized requests must not use provider credentials.")
 
-    monkeypatch.setattr(operations, "get_epias_client", forbidden_provider)
+    monkeypatch.setattr(EpiasClient, "list_plants", forbidden_provider)
+    monkeypatch.setattr(EpiasClient, "list_settlement_plants", forbidden_provider)
     foreign_tenant = Tenant.objects.create(name="Other workspace")
     outsider = User.objects.create_user("production-outsider")
     Membership.objects.create(user=outsider, tenant=foreign_tenant)

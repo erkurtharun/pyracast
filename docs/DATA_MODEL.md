@@ -20,7 +20,7 @@ no model and is not shown.
 
 ## Overview
 
-86 tables and 163 single-column foreign keys.
+89 tables and 167 single-column foreign keys.
 
 ```mermaid
 erDiagram
@@ -74,10 +74,13 @@ erDiagram
     notifications_reminderrecipient
     notifications_reminderrecipienttie
     notifications_reminderschedule
+    metering_eiclookup
+    metering_eicverification
     metering_epiascollectionjob
     metering_epiasconnection
     metering_epiasconnectionrevision
     metering_epiassnapshot
+    metering_marketaccount
     metering_officialschedulebasis
     metering_officialschedulehour
     metering_officialschedulejob
@@ -156,7 +159,7 @@ erDiagram
     plants_plantconfiguration ||--o{ plants_calibrationactivation : "configuration_id"
     connections_sitebinding ||--o{ plants_calibrationrun : "binding_id"
     plants_calibrationactivation |o--o{ plants_calibrationrun : "comparison_activation_id"
-    auth_user ||--o{ plants_calibrationrun : "requested_by_id"
+    auth_user |o--o{ plants_calibrationrun : "requested_by_id"
     plants_plant ||--o{ plants_calibrationrun : "plant_id"
     plants_plantconfiguration ||--o{ plants_calibrationrun : "configuration_id"
     plants_plantcapacity |o--o{ plants_calibrationrun : "capacity_id"
@@ -220,11 +223,15 @@ erDiagram
     notifications_reminderrecipient ||--o{ notifications_reminderrecipienttie : "recipient_id"
     auth_user |o--o{ notifications_reminderschedule : "configured_by_id"
     regions_region ||--o{ notifications_reminderschedule : "region_id"
+    plants_plant ||--o{ metering_eiclookup : "plant_id"
+    metering_eiclookup ||--o| metering_eicverification : "lookup_id"
+    auth_user ||--o{ metering_eicverification : "operator_id"
     plants_plantconfiguration ||--o{ metering_epiascollectionjob : "configuration_id"
     plants_plant ||--o{ metering_epiascollectionjob : "plant_id"
     metering_epiasconnection ||--o{ metering_epiascollectionjob : "connection_id"
-    auth_user ||--o{ metering_epiasconnection : "connected_by_id"
+    auth_user |o--o{ metering_epiasconnection : "connected_by_id"
     plants_plant ||--o| metering_epiasconnection : "plant_id"
+    auth_user |o--o{ metering_epiasconnection : "disconnected_by_id"
     metering_epiasconnection ||--o{ metering_epiasconnectionrevision : "connection_id"
     plants_plantconfiguration ||--o{ metering_epiassnapshot : "configuration_id"
     metering_epiasconnection ||--o{ metering_epiassnapshot : "connection_id"
@@ -774,7 +781,7 @@ erDiagram
         varchar_200 last_error
         bigint binding_id FK "references connections_sitebinding.id"
         bigint comparison_activation_id FK "nullable; references plants_calibrationactivation.id"
-        integer requested_by_id FK "references auth_user.id"
+        integer requested_by_id FK "nullable; references auth_user.id"
         bigint plant_id FK "references plants_plant.id"
         bigint configuration_id FK "references plants_plantconfiguration.id"
         varchar_64 input_sha256
@@ -947,7 +954,7 @@ erDiagram
     plants_plantconfiguration ||--o{ plants_calibrationactivation : "configuration_id"
     connections_sitebinding ||--o{ plants_calibrationrun : "binding_id"
     plants_calibrationactivation |o--o{ plants_calibrationrun : "comparison_activation_id"
-    auth_user ||--o{ plants_calibrationrun : "requested_by_id"
+    auth_user |o--o{ plants_calibrationrun : "requested_by_id"
     plants_plant ||--o{ plants_calibrationrun : "plant_id"
     plants_plantconfiguration ||--o{ plants_calibrationrun : "configuration_id"
     plants_plantcapacity |o--o{ plants_calibrationrun : "capacity_id"
@@ -1458,6 +1465,47 @@ erDiagram
 
 ```mermaid
 erDiagram
+    metering_eiclookup {
+        bigint id PK
+        integer parameters_revision
+        varchar_16 eic
+        varchar_12 outcome
+        bigint provider_plant_id "nullable"
+        bigint settlement_plant_id "nullable"
+        varchar_300 epias_name
+        jsonb candidates
+        smallint attempts
+        timestamp_with_time_zone available_at
+        timestamp_with_time_zone looked_up_at "nullable"
+        timestamp_with_time_zone retired_at "nullable"
+        uuid lease_token "nullable"
+        timestamp_with_time_zone lease_expires_at "nullable"
+        varchar_24 last_call
+        varchar_12 last_call_status
+        boolean manual_only
+        varchar_60 manual_error
+        jsonb manual_candidates
+        bigint plant_id FK "references plants_plant.id"
+        varchar_24 manual_last_call
+        varchar_12 manual_last_call_status
+    }
+    metering_eicverification {
+        bigint id PK
+        varchar_10 action
+        integer parameters_revision
+        integer connection_revision "nullable"
+        varchar_16 expected_eic
+        bigint provider_plant_id
+        bigint settlement_plant_id "nullable"
+        smallint attempts
+        timestamp_with_time_zone available_at
+        uuid lease_token "nullable"
+        timestamp_with_time_zone lease_expires_at "nullable"
+        varchar_24 last_call
+        varchar_12 last_call_status
+        bigint lookup_id FK, UK "references metering_eiclookup.id"
+        integer operator_id FK "references auth_user.id"
+    }
     metering_epiascollectionjob {
         bigint id PK
         integer connection_revision
@@ -1477,6 +1525,8 @@ erDiagram
         bigint connection_id FK "references metering_epiasconnection.id"
         date target_date
         timestamp_with_time_zone available_at
+        varchar_20 last_call
+        varchar_12 last_call_status
     }
     metering_epiasconnection {
         bigint id PK
@@ -1489,8 +1539,11 @@ erDiagram
         integer revision
         timestamp_with_time_zone created_at
         timestamp_with_time_zone updated_at
-        integer connected_by_id FK "references auth_user.id"
+        integer connected_by_id FK "nullable; references auth_user.id"
         bigint plant_id FK, UK "references plants_plant.id"
+        integer disconnected_by_id FK "nullable; references auth_user.id"
+        boolean reconnect_required
+        jsonb settlement_candidates
     }
     metering_epiasconnectionrevision {
         bigint id PK
@@ -1517,6 +1570,17 @@ erDiagram
         bigint connection_id FK "references metering_epiasconnection.id"
         bigint job_id FK "references metering_epiascollectionjob.id"
         date target_date
+    }
+    metering_marketaccount {
+        bigint id PK
+        varchar_32 kind
+        bigint work_id "nullable"
+        timestamp_with_time_zone reserved_until "nullable"
+        uuid lease_token "nullable"
+        timestamp_with_time_zone lease_expires_at "nullable"
+        timestamp_with_time_zone provider_pause_until "nullable"
+        varchar_20 last_call
+        varchar_12 last_call_status
     }
     metering_officialschedulebasis {
         bigint id PK
@@ -1592,12 +1656,18 @@ erDiagram
         varchar_24 last_error
         smallint attempts
         bigint connection_revision_id FK, UK "references metering_epiasconnectionrevision.id"
+        varchar_20 last_call
+        varchar_12 last_call_status
     }
+    plants_plant ||--o{ metering_eiclookup : "plant_id"
+    metering_eiclookup ||--o| metering_eicverification : "lookup_id"
+    auth_user ||--o{ metering_eicverification : "operator_id"
     plants_plantconfiguration ||--o{ metering_epiascollectionjob : "configuration_id"
     plants_plant ||--o{ metering_epiascollectionjob : "plant_id"
     metering_epiasconnection ||--o{ metering_epiascollectionjob : "connection_id"
-    auth_user ||--o{ metering_epiasconnection : "connected_by_id"
+    auth_user |o--o{ metering_epiasconnection : "connected_by_id"
     plants_plant ||--o| metering_epiasconnection : "plant_id"
+    auth_user |o--o{ metering_epiasconnection : "disconnected_by_id"
     metering_epiasconnection ||--o{ metering_epiasconnectionrevision : "connection_id"
     plants_plantconfiguration ||--o{ metering_epiassnapshot : "configuration_id"
     metering_epiasconnection ||--o{ metering_epiassnapshot : "connection_id"
@@ -1616,6 +1686,37 @@ erDiagram
 
 ### Constraints and indexes
 
+#### `metering_eiclookup`
+
+- `eiclookup_declaration_chk`: `CHECK (("eic"::text ~ '^[A-Z0-9-]{16}$' AND "parameters_revision" >= 1))`
+- `eiclookup_declaration_uniq`: `UNIQUE ("plant_id", "parameters_revision")`
+- `eiclookup_due_idx`: `INDEX ("available_at", "id") WHERE (NOT "manual_only" AND "outcome" = 'pending' AND "retired_at" IS NULL)`
+- `eiclookup_lease_chk`: `CHECK ((("lease_expires_at" IS NULL AND "lease_token" IS NULL) OR ("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL)))`
+- `eiclookup_manual_only_chk`: `CHECK ((NOT "manual_only" OR ("lease_token" IS NULL AND "provider_plant_id" IS NULL)))`
+- `eiclookup_manual_refusal_pair_chk`: `CHECK ((("manual_last_call" = '' AND "manual_last_call_status" = '') OR (NOT ("manual_last_call" = '') AND NOT ("manual_last_call_status" = ''))))`
+- `eiclookup_matched_plant_chk`: `CHECK ((NOT ("outcome" = 'matched') OR ("provider_plant_id" >= 1 AND "provider_plant_id" IS NOT NULL)))`
+- `eiclookup_outcome_chk`: `CHECK ("outcome" IN ('pending', 'matched', 'not_found', 'ambiguous', 'failed'))`
+- `eiclookup_refusal_pair_chk`: `CHECK ((("last_call" = '' AND "last_call_status" = '') OR (NOT ("last_call" = '') AND NOT ("last_call_status" = ''))))`
+- `eiclookup_refusal_status_chk`: `CHECK ("last_call_status"::text ~ '^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$')`
+- column check (name generated by PostgreSQL): `CHECK ("attempts" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("parameters_revision" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("provider_plant_id" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("settlement_plant_id" >= 0)`
+
+#### `metering_eicverification`
+
+- `eicverification_action_chk`: `CHECK ("action" IN ('connect', 'reconnect'))`
+- `eicverification_due_idx`: `INDEX ("available_at", "id")`
+- `eicverification_identity_chk`: `CHECK (("expected_eic"::text ~ '^[A-Z0-9-]{16}$' AND "parameters_revision" >= 1 AND "provider_plant_id" >= 1 AND ("settlement_plant_id" IS NULL OR "settlement_plant_id" >= 1) AND (("action" = 'connect' AND "connection_revision" IS NULL) OR ("connection_revision" >= 1 AND "connection_revision" IS NOT NULL))))`
+- `eicverification_lease_chk`: `CHECK ((("lease_expires_at" IS NULL AND "lease_token" IS NULL) OR ("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL)))`
+- `eicverification_refusal_pair_chk`: `CHECK ((("last_call" = '' AND "last_call_status" = '') OR (NOT ("last_call" = '') AND NOT ("last_call_status" = ''))))`
+- `eicverification_refusal_status_chk`: `CHECK ("last_call_status"::text ~ '^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$')`
+- column check (name generated by PostgreSQL): `CHECK ("attempts" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("connection_revision" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("parameters_revision" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("provider_plant_id" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("settlement_plant_id" >= 0)`
+
 #### `metering_epiascollectionjob`
 
 - `epiascollectionjob_configuration_plant_fk`: `FOREIGN KEY (configuration_id, plant_id) REFERENCES plants_plantconfiguration (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
@@ -1623,6 +1724,9 @@ erDiagram
 - `epiascollectionjob_connection_revision_chk`: `CHECK ("connection_revision" >= 1)`
 - `epiascollectionjob_due_idx`: `INDEX ("status", "available_at")`
 - `epiascollectionjob_id_connection_configuration_uniq`: `UNIQUE ("id", "connection_id", "configuration_id")`
+- `epiascollectionjob_last_call_chk`: `CHECK ("last_call" IN ('', 'sign_in', 'plant_list', 'units_by_plant', 'units_by_org', 'organization_list', 'unit_check', 'plan', 'realtime_directory', 'settlement_directory', 'realtime_generation', 'settlement_injection'))`
+- `epiascollectionjob_last_call_pair_chk`: `CHECK ((("last_call" = '' AND "last_call_status" = '') OR (NOT ("last_call" = '') AND NOT ("last_call_status" = ''))))`
+- `epiascollectionjob_last_call_status_chk`: `CHECK ("last_call_status"::text ~ '^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$')`
 - `epiascollectionjob_last_error_chk`: `CHECK ("last_error" IN ('', 'retry_window_expired', 'attempts_exhausted', 'epias_provider_failure', 'epias_credentials_missing', 'epias_credentials_rejected', 'unpublished_data', 'partial_data'))`
 - `epiascollectionjob_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('running')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('running')))))`
 - `epiascollectionjob_period_end_day_chk`: `CHECK (("period_end_day" IS NULL OR "period_end_day" >= ("target_date")))`
@@ -1658,6 +1762,15 @@ erDiagram
 - `epiassnapshot_job_connection_configuration_fk`: `FOREIGN KEY (job_id, connection_id, configuration_id) REFERENCES metering_epiascollectionjob (id, connection_id, configuration_id) DEFERRABLE INITIALLY DEFERRED`
 - `epiassnapshot_source_kind_chk`: `CHECK ("source_kind" IN ('realtime_generation', 'settlement_injection'))`
 - column check (name generated by PostgreSQL): `CHECK ("attempt" >= 0)`
+
+#### `metering_marketaccount`
+
+- `market_account_paired_lease`: `CHECK ((("lease_expires_at" IS NULL AND "lease_token" IS NULL) OR ("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL)))`
+- `market_account_singleton`: `CHECK ("id" = 1)`
+- `marketaccount_last_call_chk`: `CHECK ("last_call" IN ('', 'sign_in', 'plant_list', 'units_by_plant', 'units_by_org', 'organization_list', 'unit_check', 'plan', 'realtime_directory', 'settlement_directory', 'realtime_generation', 'settlement_injection'))`
+- `marketaccount_last_call_pair_chk`: `CHECK ((("last_call" = '' AND "last_call_status" = '') OR (NOT ("last_call" = '') AND NOT ("last_call_status" = ''))))`
+- `marketaccount_last_call_status_chk`: `CHECK ("last_call_status"::text ~ '^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$')`
+- column check (name generated by PostgreSQL): `CHECK ("work_id" >= 0)`
 
 #### `metering_officialschedulebasis`
 
@@ -1713,6 +1826,9 @@ erDiagram
 #### `metering_schedulediscoveryjob`
 
 - `schedulediscoveryjob_due_idx`: `INDEX ("available_at", "id") WHERE "status" IN ('pending', 'running')`
+- `schedulediscoveryjob_last_call_chk`: `CHECK ("last_call" IN ('', 'sign_in', 'plant_list', 'units_by_plant', 'units_by_org', 'organization_list', 'unit_check', 'plan', 'realtime_directory', 'settlement_directory', 'realtime_generation', 'settlement_injection'))`
+- `schedulediscoveryjob_last_call_pair_chk`: `CHECK ((("last_call" = '' AND "last_call_status" = '') OR (NOT ("last_call" = '') AND NOT ("last_call_status" = ''))))`
+- `schedulediscoveryjob_last_call_status_chk`: `CHECK ("last_call_status"::text ~ '^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$')`
 - `schedulediscoveryjob_last_error_chk`: `CHECK ("last_error" IN ('', 'unmatched', 'ambiguous', 'mapping_changed', 'provider_failure', 'credentials_unavailable'))`
 - `schedulediscoveryjob_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('running')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('running')))))`
 - `schedulediscoveryjob_status_chk`: `CHECK ("status" IN ('pending', 'running', 'succeeded', 'failed', 'superseded', 'awaiting_publication'))`

@@ -163,7 +163,9 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     send_revalidations.assert_called_once_with(revalidation_actor)
     send_calibrations.assert_called_once_with(calibration_actor)
     send_notifications.assert_called_once_with(notification_actor, mail_actor, now=moment)
-    send_epias.assert_called_once_with(epias_actor)
+    send_epias.assert_called_once()
+    assert send_epias.call_args.args[0]["collect_epias"] is epias_actor
+    assert send_epias.call_args.kwargs == {"now": moment}
     send_method_issues.assert_called_once_with(method_actor, now=moment)
     send_retrospective.assert_called_once_with(retrospective_actor)
     publish_outages.assert_called_once_with(outage_actor, now=moment)
@@ -376,7 +378,7 @@ def test_dispatch_repeats_after_poll_timeout_until_stop_requested(
     stop_file = tmp_path / "stop"
     cycles: list[str] = []
 
-    def finish_cycle(_: object) -> None:
+    def finish_cycle(_: object, **_kwargs: object) -> None:
         cycles.append("completed")
         if len(cycles) == 2:
             stop_file.touch()

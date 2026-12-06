@@ -115,10 +115,13 @@ def test_existing_seven_day_connection_backfills_once_with_concurrent_schedulers
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(lambda _: dispatch(), range(2)))
-    assert EpiasCollectionJob.objects.count() == 97
-    assert len(set().union(*map(set, results))) == 97
+    assert EpiasCollectionJob.objects.count() == 96
+    assert len(set().union(*map(set, results))) == 96
+    assert not EpiasCollectionJob.objects.filter(
+        target_date=NOW.date() - timedelta(days=90)
+    ).exists()
     assert len(enqueue_due_epias_jobs(now=dispatch_at + timedelta(minutes=1))) == 7
-    assert EpiasCollectionJob.objects.count() == 97
+    assert EpiasCollectionJob.objects.count() == 96
 
 
 def test_initial_settlement_covers_twelve_complete_months_without_extending_realtime(
@@ -132,7 +135,7 @@ def test_initial_settlement_covers_twelve_complete_months_without_extending_real
     )
     assert plant.current_configuration_id is not None
     PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
-        created_at=initial_at - timedelta(days=100)
+        created_at=initial_at - timedelta(days=100), production_start=date(2025, 4, 1)
     )
     linked.refresh_from_db()
     identifiers = enqueue_connection(linked, initial_at, initial=True)

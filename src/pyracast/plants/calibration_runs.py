@@ -95,9 +95,9 @@ def create_run(
     *,
     capacity: PlantCapacity,
     comparison: CalibrationActivation | None,
-    requested_by: User,
-    manual: bool,
+    requested_by: User | None,
 ) -> CalibrationRun:
+    manual = requested_by is not None
     run = CalibrationRun.objects.create(
         plant=plant,
         capacity=capacity,

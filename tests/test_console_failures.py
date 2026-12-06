@@ -33,7 +33,7 @@ from pyracast.accounts.models import (
 from pyracast.connections.models import ProviderAccount
 from pyracast.forecasts.models import CollectionJob, HistoricalReferenceImport, RequestAttempt
 from pyracast.forecasts.validation import validate_binding
-from pyracast.metering.models import EpiasConnection
+from pyracast.metering.models import EicVerification, EpiasConnection
 from pyracast.notifications.models import NotificationSettings
 from pyracast.plants.models import Plant
 from pyracast.providers import SolcastProvider
@@ -50,7 +50,7 @@ from tests.support.api import verified_admin
 from tests.support.auth_lifecycle import totp_code
 from tests.support.domain import FakeAdapter, System, make_system
 from tests.support.historical_reference_import import system_for_import
-from tests.support.metering import PROVIDER_PLANT, FixtureClient
+from tests.support.metering import PROVIDER_PLANT
 from tests.support.plant_operations import make_plant
 from tests.support.step_up import proofs, with_proof
 
@@ -196,8 +196,8 @@ def key_replacement(monkeypatch: pytest.MonkeyPatch, client: Client, operator: U
 
 
 def epias_connect(monkeypatch: pytest.MonkeyPatch, client: Client, operator: User) -> Form:
-    system, plant = make_plant(monkeypatch)
-    monkeypatch.setattr("pyracast.metering.operations.get_epias_client", FixtureClient)
+    assert PROVIDER_PLANT.eic is not None
+    system, plant = make_plant(monkeypatch, eic=PROVIDER_PLANT.eic)
     url = plant_url(system.region)
     return Form(
         url,
@@ -206,9 +206,13 @@ def epias_connect(monkeypatch: pytest.MonkeyPatch, client: Client, operator: Use
             "action": "epias_connect",
             "epias-provider_plant_id": 7,
             "epias-expected_eic": PROVIDER_PLANT.eic,
+            "epias-parameters_revision": plant.parameters_revision,
         },
         system.region,
-        lambda: not EpiasConnection.objects.filter(plant=plant).exists(),
+        lambda: (
+            not EpiasConnection.objects.filter(plant=plant).exists()
+            and not EicVerification.objects.filter(lookup__plant=plant).exists()
+        ),
     )
 
 
@@ -225,7 +229,11 @@ def epias_disconnect(monkeypatch: pytest.MonkeyPatch, client: Client, operator: 
     return Form(
         url,
         url,
-        {"action": "epias_disconnect"},
+        {
+            "action": "epias_disconnect",
+            "epias-parameters_revision": plant.parameters_revision,
+            "epias-connection_revision": saved.revision,
+        },
         system.region,
         lambda: EpiasConnection.objects.get(pk=saved.pk).enabled,
     )

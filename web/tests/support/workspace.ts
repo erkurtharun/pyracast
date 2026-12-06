@@ -334,11 +334,9 @@ export async function mockApi(
                           paged([submittedPlant ?? plant]),
                       );
         else if (path.endsWith("/production-source/"))
-            data = answer("EpiasConnectionOutput", {
+            data = answer("ProductionSourceOutput", {
                 connected: false,
-                name: "",
-                archived_days: 0,
-                last_error: "",
+                update_failed: false,
             });
         else if (path.endsWith("/production/preview/")) {
             const body = route.request().postDataJSON() as {

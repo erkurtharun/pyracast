@@ -30,9 +30,13 @@ from pyracast.forecasts.models import (
     ForecastSnapshot,
     SnapshotSourceKind,
 )
+from pyracast.metering.market_priority import LOOKUP, METER
 from pyracast.metering.models import (
+    EicLookup,
+    EpiasCollectionJob,
     EpiasJobError,
     EpiasJobStatus,
+    MarketAccount,
     OfficialScheduleMapping,
     ScheduleDiscoveryJob,
 )
@@ -433,6 +437,107 @@ def _schedule_overview_rows(now: datetime) -> list[ScheduleOverviewRow]:
     return rows
 
 
+@dataclass(frozen=True, slots=True)
+class MarketProductionOverview:
+    waiting: int
+    running: int
+    checking: int
+    check_waiting: int
+    paused_until: datetime | None
+    last_call: str
+    last_status: str
+    request: str
+    request_url: str
+    plants: tuple[tuple[str, str], ...]
+
+    @property
+    def visible(self) -> bool:
+        return bool(
+            self.waiting
+            or self.running
+            or self.checking
+            or self.check_waiting
+            or self.paused_until
+            or self.last_call
+            or self.request
+            or self.plants
+        )
+
+
+def _production_review_url(region_id: int) -> str:
+    return reverse("admin:workspace_plant", args=(region_id,)) + "#production-data-title"
+
+
+def _market_request(account: MarketAccount | None, now: datetime) -> tuple[str, str]:
+    if account is None or not account.kind or account.work_id is None:
+        return "", ""
+    if (
+        account.lease_token is not None
+        and account.lease_expires_at is not None
+        and account.lease_expires_at > now
+    ):
+        state = _("Market request running")
+    elif account.reserved_until is not None and account.reserved_until > now:
+        state = _("Market request waiting for a worker")
+    else:
+        return "", ""
+    work_by_kind: dict[str, QuerySet[EpiasCollectionJob] | QuerySet[EicLookup]] = {
+        METER: EpiasCollectionJob.objects.all(),
+        LOOKUP: EicLookup.objects.all(),
+    }
+    work = work_by_kind.get(account.kind)
+    if work is None:
+        return state, ""
+    region_id = (
+        work.filter(pk=account.work_id, plant__region__deleted_at__isnull=True)
+        .values_list("plant__region_id", flat=True)
+        .first()
+    )
+    return state, _production_review_url(region_id) if region_id is not None else ""
+
+
+def _market_production_overview(now: datetime) -> MarketProductionOverview:
+    account = MarketAccount.objects.filter(pk=1).first()
+    jobs = EpiasCollectionJob.objects.filter(plant__region__deleted_at__isnull=True)
+    production = jobs.aggregate(
+        running=Count("pk", filter=Q(status=EpiasJobStatus.RUNNING, lease_expires_at__gt=now)),
+        waiting=Count(
+            "pk",
+            filter=Q(status__in=(EpiasJobStatus.PENDING, EpiasJobStatus.AWAITING_PUBLICATION))
+            | Q(status=EpiasJobStatus.RUNNING, lease_expires_at__lte=now),
+        ),
+    )
+    lookups = EicLookup.objects.filter(
+        plant__region__deleted_at__isnull=True,
+        parameters_revision=F("plant__parameters_revision"),
+        retired_at__isnull=True,
+    )
+    live = Q(outcome="pending", manual_only=False) | Q(verification__isnull=False)
+    running = Q(lease_expires_at__gt=now) | Q(verification__lease_expires_at__gt=now)
+    check_counts = lookups.filter(live).aggregate(
+        running=Count("pk", filter=running), waiting=Count("pk", filter=~running)
+    )
+    needs_review = (
+        lookups.filter(Q(outcome__in=("failed", "not_found", "ambiguous")) | ~Q(manual_error=""))
+        .order_by("plant__name", "plant_id")
+        .values_list("plant__name", "plant__region_id")[:10]
+    )
+    pause = account.provider_pause_until if account is not None else None
+    request, request_url = _market_request(account, now)
+    return MarketProductionOverview(
+        production["waiting"],
+        production["running"],
+        check_counts["running"],
+        check_counts["waiting"],
+        pause if pause is not None and pause > now else None,
+        str(account.get_last_call_display()) if account is not None else "",
+        account.last_call_status if account is not None else "",
+        request,
+        request_url,
+        tuple((name, _production_review_url(region_id)) for name, region_id in needs_review),
+    )
+
+
 def overview_context() -> dict[str, Any]:
     now = timezone.now()
     regions = workspace_regions()
@@ -453,6 +558,7 @@ def overview_context() -> dict[str, Any]:
     return {
         "counts": counts,
         "schedule_rows": _schedule_overview_rows(now),
+        "market_production": _market_production_overview(now),
         "review_plants": [
             summarize_plant(region)
             for region in regions.filter(status=RegionStatus.PENDING).order_by("created_at", "pk")[

@@ -196,17 +196,29 @@ def publish_after(
     logger: logging.Logger,
     phase: str,
 ) -> int:
+    return publish_after_scheduling(
+        schedule, lambda: _send(pending, actor, logger), logger=logger, phase=phase
+    )
+
+
+def publish_after_scheduling(
+    schedule: Callable[[], object],
+    publish: Callable[[], int],
+    *,
+    logger: logging.Logger,
+    phase: str,
+) -> int:
     """Publish the pending ids even when scheduling failed, then re-raise its failure."""
     try:
         schedule()
     except Exception as error:
         close_old_connections()
         try:
-            published: int | None = _send(pending, actor, logger)
+            published: int | None = publish()
         except Exception as publish_error:
             log_failure(logger, f"{phase}_publish_failed", publish_error)
             published = None
         if isinstance(error, ItemsFailedError):
             error.published = published
         raise
-    return _send(pending, actor, logger)
+    return publish()

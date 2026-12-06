@@ -1,8 +1,10 @@
 import hashlib
 import json
+from collections import defaultdict
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
+from enum import StrEnum
 from functools import reduce
 from math import isfinite
 from operator import or_
@@ -300,6 +302,11 @@ def _combine(
     )
 
 
+class MeterHourPolicy(StrEnum):
+    WHOLE_HOURS = "whole_utc_hours_v1"
+    COMPLETE_PAIRS = "whole_utc_hours_and_complete_pairs_v2"
+
+
 def select_plant_meter(
     plant: Plant,
     start: datetime,
@@ -307,6 +314,7 @@ def select_plant_meter(
     cutoff: datetime,
     *,
     snapshot_ids: list[int] | None = None,
+    meter_policy: MeterHourPolicy = MeterHourPolicy.COMPLETE_PAIRS,
 ) -> tuple[list[Measurement], int]:
     configurations = list(
         PlantConfiguration.objects.filter(plant=plant, created_at__lte=cutoff).order_by("revision")
@@ -324,7 +332,9 @@ def select_plant_meter(
     hours: dict[datetime, Measurement] = {}
     dropped = 0
     for configuration in configurations:
-        valid, overlapping, discarded = _configuration_hours(selected[configuration.pk].effective)
+        valid, overlapping, discarded = _configuration_hours(
+            selected[configuration.pk].effective, meter_policy
+        )
         for hour in overlapping:
             hours.pop(hour, None)
         hours.update(valid)
@@ -334,9 +344,12 @@ def select_plant_meter(
 
 def _configuration_hours(
     rows: Sequence[Measurement],
+    meter_policy: MeterHourPolicy,
 ) -> tuple[dict[datetime, Measurement], set[datetime], int]:
     hour_length = timedelta(hours=1)
+    half_hour = timedelta(minutes=30)
     valid_hours: dict[datetime, Measurement] = {}
+    halves: defaultdict[datetime, list[Measurement]] = defaultdict(list)
     overlapping: set[datetime] = set()
     dropped = 0
     for row in rows:
@@ -347,13 +360,49 @@ def _configuration_hours(
         while hour < end_at:
             overlapping.add(hour)
             hour += hour_length
+        if meter_policy == MeterHourPolicy.COMPLETE_PAIRS and end_at - start_at == half_hour:
+            halves[first_hour].append(replace(row, starts_at=start_at, ends_at=end_at))
+            continue
         if row.quality != "valid":
             continue
         if start_at != first_hour or end_at - start_at != hour_length:
             dropped += 1
             continue
         valid_hours[start_at] = replace(row, starts_at=start_at, ends_at=end_at)
+    for hour, pair in halves.items():
+        combined = _combine_half_hours(hour, pair)
+        if combined is None:
+            dropped += len(pair)
+        else:
+            valid_hours[hour] = combined
     return valid_hours, overlapping, dropped
+
+
+def _combine_half_hours(hour: datetime, rows: list[Measurement]) -> Measurement | None:
+    if len(rows) != 2:
+        return None
+    first, second = rows
+    end = hour + timedelta(hours=1)
+    if (
+        first.starts_at != hour
+        or first.ends_at != second.starts_at
+        or second.ends_at != end
+        or first.quality != "valid"
+        or second.quality != "valid"
+    ):
+        return None
+    total = first.energy_mwh + second.energy_mwh
+    if not isfinite(total):
+        return None
+    return Measurement(
+        hour,
+        end,
+        total,
+        "valid",
+        first.source if first.source == second.source else "multiple_manual",
+        None,
+        max(first.recorded_at, second.recorded_at),
+    )
 
 
 def select_provider_measurements(

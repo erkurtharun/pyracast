@@ -373,6 +373,7 @@ def test_recorded_issue_keeps_whole_hour_meter_selection_when_native_half_hours_
     replay = prepare_recorded_issue(issue)
     assert replay.inputs.meter == expected
     assert replay.dropped_meter == 2
+    assert "meter_policy" not in replay.manifest
     assert recorded_inputs_match(issue, replay)
 
 

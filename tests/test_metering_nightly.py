@@ -8,6 +8,7 @@ from pyracast.epias import EpiasDay, EpiasError, EpiasPlant
 from pyracast.metering.jobs import EpiasLease, claim_epias_job, pending_epias_ids, run_epias_job
 from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
+from pyracast.metering.settlement_directory import refresh_settlement_directory
 from pyracast.plants.models import CalibrationRun
 from tests.support.metering import NEXT_NIGHT, connect, connected, day_data, unconnected
 from tests.support.metering_settlement import SettlementClient
@@ -333,10 +334,12 @@ def test_response_started_before_deadline_can_archive_after_nine(
 def test_settlement_identity_lookup_avoids_requests_outside_night_window(
     monkeypatch: pytest.MonkeyPatch, offset: int
 ) -> None:
-    connected(monkeypatch)
+    _, _, linked = connected(monkeypatch)
 
     def unexpected_client() -> None:
         pytest.fail("Settlement identity lookup must wait for the nightly window.")
 
-    monkeypatch.setattr("pyracast.metering.scheduler.get_epias_client", unexpected_client)
-    assert enqueue_due_epias_jobs(now=NEXT_NIGHT + timedelta(minutes=offset)) == []
+    monkeypatch.setattr(
+        "pyracast.metering.settlement_directory.get_epias_client", unexpected_client
+    )
+    assert not refresh_settlement_directory(linked.pk, now=NEXT_NIGHT + timedelta(minutes=offset))

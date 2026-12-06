@@ -40,7 +40,7 @@ def test_dispatcher_touches_its_heartbeat_before_every_cycle_even_after_a_failed
     stop_file = tmp_path / "stop"
     seen: list[bool] = []
 
-    def last_phase(_actor: object) -> None:
+    def last_phase(_actor: object, **_kwargs: object) -> None:
         seen.append(heartbeat.exists())
         heartbeat.unlink(missing_ok=True)
         if len(seen) == 2:
@@ -83,7 +83,7 @@ def test_the_heartbeat_is_renewed_only_after_the_broker_answers(
     rounds = [(True, False), (True, True), (False, False), (False, False), (True, False)]
     renewed: list[bool] = []
 
-    def last_phase(_actor: object) -> None:
+    def last_phase(_actor: object, **_kwargs: object) -> None:
         renewed.append(heartbeat.exists())
         heartbeat.unlink(missing_ok=True)
         if len(renewed) == len(rounds):

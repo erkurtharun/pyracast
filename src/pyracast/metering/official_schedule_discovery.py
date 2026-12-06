@@ -12,23 +12,27 @@ from dramatiq import Actor
 from pyracast.background.actor import fresh_connections
 from pyracast.background.claims import claim_unless_contended
 from pyracast.background.clock import Clock
-from pyracast.background.deadlines import ACTORS, DISPATCH_RESERVATION, LAST_REQUEST_START
+from pyracast.background.deadlines import ACTORS, LAST_REQUEST_START
 from pyracast.background.failures import BACK_OFF, log_failure, publish_after
-from pyracast.background.lease import owns, release, take
+from pyracast.background.lease import held, owns, release, take
 from pyracast.background.retry_policy import PROVIDER_JOB
 from pyracast.epias import TIMEZONE, EpiasCredentialsError, EpiasError
 from pyracast.metering import official_schedules
 from pyracast.metering.market_admission import (
-    due,
+    finish_permit,
+    grant,
     job_retry_at,
-    provider_available,
+    may_claim,
+    owns_permit,
     provider_cooldown,
+    refused_call,
+    request_scope,
+    reserve_ids,
 )
 from pyracast.metering.models import (
     EpiasConnectionRevision,
     EpiasJobStatus,
     OfficialScheduleDiscoveryError,
-    OfficialScheduleJob,
     OfficialScheduleMapping,
     ScheduleDiscoveryJob,
 )
@@ -71,7 +75,7 @@ def _current_mappings(now: datetime) -> QuerySet[OfficialScheduleMapping]:
     )
 
 
-def _enqueue(now: datetime) -> None:
+def enqueue_discovery(now: datetime) -> None:
     existing = (
         _current_mappings(now)
         .filter(plant_id=OuterRef("connection__plant_id"))
@@ -123,7 +127,7 @@ def _save_outcome(
 
 @transaction.atomic
 def _claim(job_id: int, now: datetime) -> DiscoveryLease | None:
-    if not provider_available(now):
+    if not may_claim(DISCOVERY_ACTOR, job_id, now):
         return None
     job = (
         ScheduleDiscoveryJob.objects.select_for_update(of=("self",))
@@ -135,6 +139,7 @@ def _claim(job_id: int, now: datetime) -> DiscoveryLease | None:
         job is None
         or job.status not in (EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING)
         or job.available_at > now
+        or held(job, EpiasJobStatus.RUNNING, now)
     ):
         return None
     revision = job.connection_revision
@@ -151,6 +156,7 @@ def _claim(job_id: int, now: datetime) -> DiscoveryLease | None:
     else:
         token = take(job, EpiasJobStatus.RUNNING, now, ACTORS[DISCOVERY_ACTOR].lease)
         job.save()
+        grant(DISCOVERY_ACTOR, job_id, token, now + ACTORS[DISCOVERY_ACTOR].lease)
         return DiscoveryLease(job.pk, revision.pk, revision.connection_id, revision.revision, token)
     return None
 
@@ -168,9 +174,12 @@ def _leased_job(lease: DiscoveryLease, now: datetime) -> ScheduleDiscoveryJob | 
 def _finish(
     lease: DiscoveryLease, now: datetime, *, verified: bool, error: Exception | None
 ) -> bool:
+    if not finish_permit(lease.token, now, error):
+        return False
     job = _leased_job(lease, now)
     if job is None:
         return False
+    job.last_call, job.last_call_status = refused_call(error)
     job.provider_pause_until, rate_limited = provider_cooldown(now, error)
     job.attempts -= int(rate_limited)
     if not _revisions().filter(pk=lease.connection_revision_id).exists() or (
@@ -222,16 +231,37 @@ def run_official_schedule_discovery(job_id: int, *, now: datetime | None = None)
     verified = False
     error = None
     try:
-        verified = (
-            official_schedules.discover_official_schedule_mapping(
-                lease.connection_id,
-                lease.revision,
-                now=clock.now(),
-                deadline=clock.started + LAST_REQUEST_START.total_seconds(),
-                may_publish=lambda: _leased_job(lease, clock.now()) is not None,
+
+        def current() -> bool:
+            return (
+                ScheduleDiscoveryJob.objects.filter(
+                    pk=job_id,
+                    lease_token=lease.token,
+                    status=EpiasJobStatus.RUNNING,
+                    lease_expires_at__gt=clock.now(),
+                ).exists()
+                and _revisions().filter(pk=lease.connection_revision_id).exists()
+                and not _current_mappings(clock.now())
+                .filter(
+                    plant__epiasconnection=lease.connection_id, connection_revision__isnull=True
+                )
+                .exists()
             )
-            is not None
-        )
+
+        with request_scope(lease.token, clock, current):
+            verified = (
+                official_schedules.discover_official_schedule_mapping(
+                    lease.connection_id,
+                    lease.revision,
+                    now=clock.now(),
+                    deadline=clock.started + LAST_REQUEST_START.total_seconds(),
+                    may_publish=lambda: (
+                        owns_permit(lease.token, clock.now())
+                        and _leased_job(lease, clock.now()) is not None
+                    ),
+                )
+                is not None
+            )
     except Exception as failed:
         error = failed
         log_failure(logger, "official_schedule_discovery_failed", failed, job=job_id)
@@ -243,31 +273,13 @@ def deliver_official_schedule_discovery(job_id: int) -> None:
     run_official_schedule_discovery(job_id)
 
 
-@transaction.atomic
 def _reserve(now: datetime) -> list[int]:
-    if (
-        not provider_available(now)
-        or OfficialScheduleJob.objects.filter(
-            retry_until__gt=now,
-            status=EpiasJobStatus.PENDING,
-            available_at__lte=now,
-            dispatched_at__gt=now - DISPATCH_RESERVATION,
-        ).exists()
-    ):
-        return []
-    ids = list(
-        ScheduleDiscoveryJob.objects.filter(due(now))
-        .select_for_update(skip_locked=True)
-        .order_by("available_at", "pk")
-        .values_list("pk", flat=True)[:1]
-    )
-    ScheduleDiscoveryJob.objects.filter(pk__in=ids).update(dispatched_at=now)
-    return ids
+    return reserve_ids(DISCOVERY_ACTOR, now)
 
 
 def dispatch_official_schedule_discovery(actor: Actor[[int], None], *, now: datetime) -> int:
     return publish_after(
-        partial(_enqueue, now),
+        partial(enqueue_discovery, now),
         partial(_reserve, now),
         actor,
         logger=logger,

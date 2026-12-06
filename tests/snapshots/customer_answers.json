@@ -1085,7 +1085,7 @@
       "plan_hourly_mae_mwh": null,
       "planned_hours": 0,
       "provisional_hours": 0,
-      "source": "epias_first_kgup"
+      "source": "first_kgup"
      },
      "plant_id": 1,
      "requested_days": 1,
@@ -1133,22 +1133,8 @@
    "/api/tenants/1/regions/1/plants/1/production-source/": [
     200,
     {
-     "archived_days": 0,
-     "complete_through": null,
      "connected": true,
-     "disconnected_at": null,
-     "eic": "",
-     "failed_days": 0,
-     "first_settlement_date": null,
-     "health": "collecting",
-     "last_error": "",
-     "last_settlement_date": null,
-     "last_success_at": null,
-     "name": "EPİAŞ",
-     "pending_jobs": 0,
-     "provider_plant_id": 781,
-     "settlement_plant_id": null,
-     "state": "connected"
+     "update_failed": false
     }
    ],
    "/api/tenants/1/regions/1/plants/1/production/?start_date=2026-11-09&end_date=2026-11-09": [
@@ -2914,7 +2900,7 @@
       "plan_hourly_mae_mwh": null,
       "planned_hours": 0,
       "provisional_hours": 0,
-      "source": "epias_first_kgup"
+      "source": "first_kgup"
      },
      "plant_id": 1,
      "requested_days": 1,
@@ -2962,22 +2948,8 @@
    "/api/tenants/1/regions/1/plants/1/production-source/": [
     200,
     {
-     "archived_days": 0,
-     "complete_through": null,
      "connected": true,
-     "disconnected_at": null,
-     "eic": "",
-     "failed_days": 0,
-     "first_settlement_date": null,
-     "health": "collecting",
-     "last_error": "",
-     "last_settlement_date": null,
-     "last_success_at": null,
-     "name": "EPİAŞ",
-     "pending_jobs": 0,
-     "provider_plant_id": 781,
-     "settlement_plant_id": null,
-     "state": "connected"
+     "update_failed": false
     }
    ],
    "/api/tenants/1/regions/1/plants/1/production/?start_date=2026-11-09&end_date=2026-11-09": [

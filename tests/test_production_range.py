@@ -27,6 +27,7 @@ from pyracast.metering.models import (
     EpiasJobStatus,
     EpiasSnapshot,
     EpiasSourceKind,
+    ScheduleDiscoveryJob,
 )
 from pyracast.metering.scheduler import (
     enqueue_connection,
@@ -67,6 +68,19 @@ def dates(first: date, last: date) -> set[date]:
 
 def month_slots(months: set[date]) -> set[tuple[date, date]]:
     return {(month, month.replace(day=monthrange(month.year, month.month)[1])) for month in months}
+
+
+def complete_plan_discovery(*connections: EpiasConnection) -> None:
+    revisions = EpiasConnectionRevision.objects.filter(connection__in=connections)
+    ScheduleDiscoveryJob.objects.bulk_create(
+        ScheduleDiscoveryJob(
+            connection_revision=revision,
+            available_at=AFTERNOON,
+            status=EpiasJobStatus.SUCCEEDED,
+            attempts=1,
+        )
+        for revision in revisions
+    )
 
 
 def enabled_feed(
@@ -244,6 +258,14 @@ def test_one_settlement_directory_read_enriches_only_current_eligible_feeds(
         name="Other provider plant",
         connected_by=system.admin,
     )
+    EpiasConnectionRevision.objects.create(
+        connection=second,
+        revision=second.revision,
+        provider_plant_id=second.provider_plant_id,
+        eic=second.eic,
+        connected_at=AFTERNOON,
+    )
+    complete_plan_discovery(first, second)
     second_match = EpiasPlant(7002, second.eic, second.name, "Other")
     initial_realtime = set(enqueue_connection(first, AFTERNOON, initial=True))
     enqueue_connection(second, AFTERNOON, initial=True)
@@ -253,7 +275,9 @@ def test_one_settlement_directory_read_enriches_only_current_eligible_feeds(
     calls: list[datetime] = []
 
     class Directory:
-        def list_settlement_plants(self) -> tuple[EpiasPlant, ...]:
+        def list_settlement_plants(
+            self, *, deadline: float | None = None
+        ) -> tuple[EpiasPlant, ...]:
             assert not database.in_atomic_block
             calls.append(timezone.now())
             if interleaving == "trash":
@@ -269,9 +293,13 @@ def test_one_settlement_directory_read_enriches_only_current_eligible_feeds(
             return SETTLEMENT, second_match
 
     monkeypatch.setattr("pyracast.metering.client._cached_client", Directory)
+    realtime_jobs = EpiasCollectionJob.objects.filter(source_kind=REALTIME)
+    realtime_jobs.update(status=EpiasJobStatus.SUCCEEDED)
     enqueue_due_epias_jobs(now=night)
     assert calls == []
-    EpiasCollectionJob.objects.filter(source_kind=REALTIME).update(status=EpiasJobStatus.SUCCEEDED)
+    nightly_jobs = realtime_jobs.filter(retry_until__isnull=False)
+    assert nightly_jobs.exists()
+    nightly_jobs.update(status=EpiasJobStatus.SUCCEEDED)
     broker = StubBroker()
     actors = register_actors(broker)
     metering = dict(dispatcher.phases(actors, night))["metering"]
@@ -279,12 +307,8 @@ def test_one_settlement_directory_read_enriches_only_current_eligible_feeds(
     assert calls == []
     assert "refresh_settlement_directory" in actors
     queue = broker.queues["epias"]
-    [message] = [
-        message
-        for _ in range(queue.qsize())
-        if (message := Message.decode(queue.get_nowait())).actor_name
-        == "refresh_settlement_directory"
-    ]
+    [message] = [Message.decode(queue.get_nowait()) for _ in range(queue.qsize())]
+    assert message.actor_name == "refresh_settlement_directory"
     actors[message.actor_name](*message.args)
     actors[message.actor_name](*message.args)
     assert calls == [night]
@@ -319,11 +343,14 @@ def test_a_connection_cannot_request_discovery_before_its_first_complete_month(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _, linked = enabled_feed(monkeypatch, date(2026, 12, 5), settlement_id=None)
+    complete_plan_discovery(linked)
     night = datetime(2026, 12, 11, 1, tzinfo=TIMEZONE)
     calls: list[str] = []
 
     class Directory:
-        def list_settlement_plants(self) -> tuple[EpiasPlant, ...]:
+        def list_settlement_plants(
+            self, *, deadline: float | None = None
+        ) -> tuple[EpiasPlant, ...]:
             calls.append("settlement")
             return (SETTLEMENT,)
 

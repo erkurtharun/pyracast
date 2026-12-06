@@ -41,6 +41,7 @@ def test_an_mfa_administrator_reviews_a_plant_and_changes_settings_under_csp(
         eic="40X0000000000001",
         connected_by=accounts.console,
         enabled=False,
+        reconnect_required=True,
     )
 
     run_spec(

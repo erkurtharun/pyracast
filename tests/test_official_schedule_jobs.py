@@ -2,6 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from decimal import Decimal
 from re import search
+from uuid import uuid4
 
 import pytest
 from django.core.exceptions import ValidationError
@@ -15,6 +16,7 @@ from pyracast.background.deadlines import DISPATCH_RESERVATION
 from pyracast.epias import (
     CREDENTIALS_MISSING,
     CREDENTIALS_REJECTED,
+    EpiasCall,
     EpiasCredentialsError,
     EpiasDay,
     EpiasError,
@@ -22,12 +24,14 @@ from pyracast.epias import (
 )
 from pyracast.metering import official_schedules
 from pyracast.metering.jobs import claim_epias_job, pending_epias_ids, run_epias_job
-from pyracast.metering.market_admission import SOURCE_LOCK
+from pyracast.metering.market_admission import SOURCE_LOCK, finish_permit, grant, may_claim
+from pyracast.metering.market_priority import CONSOLE
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnectionRevision,
     EpiasJobError,
     EpiasJobStatus,
+    MarketAccount,
     OfficialScheduleDiscoveryError,
     OfficialScheduleJob,
     OfficialScheduleMapping,
@@ -90,7 +94,7 @@ def test_daily_dispatch_prioritizes_the_new_day_at_midnight(
     earlier = NOW - timedelta(minutes=1)
     assert dispatch_official_schedule(actor, now=earlier) == 1
     assert not OfficialScheduleJob.objects.filter(mapping=mapping, target_date=TODAY + DAY).exists()
-    assert dispatch_official_schedule(actor, now=NOW) == 1
+    assert dispatch_official_schedule(actor, now=NOW) == 0
     assert not OfficialScheduleJob.objects.filter(mapping=mapping, target_date=TODAY + DAY).exists()
     monkeypatch.setattr(timezone, "now", lambda: MIDNIGHT)
     provider.retrieved_at = MIDNIGHT
@@ -298,6 +302,32 @@ def test_manual_plan_checks_honor_the_market_account_pause(
     )
     assert provider.calls == previous_calls
     assert b"Market data is temporarily unavailable." in response.content
+
+
+def test_expired_market_permit_cannot_release_its_successor_or_publish_a_refusal(
+    setup: tuple[System, Plant, JobProvider],
+) -> None:
+    system, _, _ = setup
+    first, successor = uuid4(), uuid4()
+    expiry = NOW + DISPATCH_RESERVATION
+    with transaction.atomic():
+        assert may_claim(CONSOLE, system.admin.pk, NOW)
+        grant(CONSOLE, system.admin.pk, first, expiry)
+    with transaction.atomic():
+        assert may_claim(CONSOLE, system.admin.pk, expiry)
+        grant(CONSOLE, system.admin.pk, successor, expiry + DISPATCH_RESERVATION)
+    refusal = EpiasError("epias_request_failed", http_status=429, call=EpiasCall.SIGN_IN)
+    assert not finish_permit(first, expiry, refusal)
+    account = MarketAccount.objects.get(pk=1)
+    assert account.lease_token == successor
+    assert account.provider_pause_until is None
+    assert finish_permit(successor, expiry, refusal)
+    account.refresh_from_db()
+    assert (account.last_call, account.last_call_status) == ("sign_in", "429")
+    assert account.provider_pause_until == expiry + timedelta(minutes=15)
+    assert not finish_permit(first, expiry)
+    account.refresh_from_db()
+    assert account.last_call_status == "429"
 
 
 def test_revoked_mapping_cannot_publish_from_inflight_response(
@@ -528,6 +558,7 @@ def test_advisory_gate_and_replaced_lease_prevent_a_stale_publish(
             assert workers.submit(another_dispatch).result(timeout=5) == []
 
     def replace_expired_lease() -> None:
+        MarketAccount.objects.filter(pk=1).update(lease_expires_at=NOW)
         OfficialScheduleJob.objects.filter(pk=job.pk).update(lease_expires_at=NOW)
         assert claim_official_schedule(job.pk, NOW) is not None
 
@@ -1021,6 +1052,7 @@ def test_superseded_discovery_lease_cannot_publish_and_is_recoverable(
     job = ScheduleDiscoveryJob.objects.get(connection_revision__connection=meter)
 
     def expire_lease() -> None:
+        MarketAccount.objects.filter(pk=1).update(lease_expires_at=NOW)
         ScheduleDiscoveryJob.objects.filter(pk=job.pk).update(lease_expires_at=NOW)
 
     provider.before_discovery = expire_lease

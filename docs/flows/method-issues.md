@@ -157,11 +157,16 @@ or writing an issue.
   History uses held rows and follows the D+1 gate relation, the 00:00 UTC D-2 fallback and
   the fixed 24-hour archive. Disabling `REQUEST_PREVIOUS` stops the optional request while
   preserving selection from held weather for replay.
-- Meter and outage evidence are bounded by the reference. Only valid whole meter hours reach
-  the method. Training leaves out a valid whole meter hour if any overlapping recorded outage
-  states a remaining capacity, including zero. An outage with unknown remaining capacity does
-  not remove an hour.
-  Replay uses the reference and the recorded weather and meter row IDs.
+- The method accepts valid whole UTC meter hours and pairs of valid native half-hours from one
+  configuration that exactly fill a UTC hour. It sums the two interval energies in MWh, including
+  zero, and records the later observation time. Either missing or invalid half withholds the
+  hour. Overlapping newer configuration evidence takes precedence. Training excludes affected
+  hours when a recorded outage applies a known operating limit.
+- The morning readiness check uses yesterday in the timezone of the latest configuration visible
+  at the reference. Yesterday before that configuration's production start is ineligible.
+  Training begins on or after the first dated capacity row. Replay uses the saved reference,
+  cutoffs, capacity, meter selection policy and source evidence. Issues recorded before the
+  pair policy used valid whole hours.
 - The actor limit is 210 s and the lease is 300 s. Completed checks return their attempt.
   Crashes and compute failures spend attempts within the five-attempt budget.
 - Keep `empty` and `invalid` outcomes readable in stored checks when rolling back the response

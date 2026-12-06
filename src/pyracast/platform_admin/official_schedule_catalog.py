@@ -12,6 +12,7 @@ from pyracast.accounts.authorization import require_platform_admin
 from pyracast.eic import is_eic
 from pyracast.epias import EpiasClient, EpiasScheduleUnit
 from pyracast.metering.client import get_epias_client
+from pyracast.metering.market_admission import manual_request
 
 MAX_MARKET_ID = 2**63 - 1
 MAX_CATALOG_OPTIONS = 100
@@ -49,12 +50,14 @@ def _read_catalog(
     effective_date: date,
     selector: int | str | None,
     *,
+    actor_id: int,
     client: EpiasClient | None,
 ) -> ScheduleCatalog:
-    provider = client or get_epias_client()
-    units = provider.schedule_units(
-        organization_id, effective_date, deadline=monotonic() + CATALOG_SECONDS
-    )
+    with manual_request(actor_id):
+        provider = client or get_epias_client()
+        units = provider.schedule_units(
+            organization_id, effective_date, deadline=monotonic() + CATALOG_SECONDS
+        )
     options = _catalog_options(units, selector)
     return ScheduleCatalog(
         organization_id,
@@ -107,4 +110,6 @@ class ScheduleCatalogForm(forms.Form):
         organization_id: int = self.cleaned_data["organization_id"]
         effective_date: date = self.cleaned_data["effective_date"]
         selector: str | int | None = self.cleaned_data["unit"]
-        return _read_catalog(organization_id, effective_date, selector, client=client)
+        return _read_catalog(
+            organization_id, effective_date, selector, actor_id=actor.pk, client=client
+        )

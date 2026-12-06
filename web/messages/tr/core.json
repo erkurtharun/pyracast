@@ -308,7 +308,7 @@
         "words": {
             "mixed": "Farklı durumlar",
             "settlement": "UEVM",
-            "provisional": "Gerçek zamanlı (EPİAŞ)",
+            "provisional": "Gerçek zamanlı",
             "manual": "Girilen",
             "net_export": "Şebekeye verilen enerji",
             "ac_generation": "İnverter çıkışındaki üretim",

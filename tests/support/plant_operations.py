@@ -24,7 +24,7 @@ from tests.support.domain import NOW, System, make_system
 from tests.support.invariants import stored_again
 
 
-def make_plant(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
+def make_plant(monkeypatch: pytest.MonkeyPatch, *, eic: str = "") -> tuple[System, Plant]:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     system = make_system(approved=True)
     with monkeypatch.context() as clock:
@@ -34,7 +34,10 @@ def make_plant(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
             system.tenant.pk,
             system.region.pk,
             PlantParameters(
-                production_start=date(2025, 10, 23), mounting_type="fixed", name="Plant"
+                production_start=date(2025, 10, 23),
+                mounting_type="fixed",
+                name="Plant",
+                eic=eic,
             ),
             Values(100, 130, date(2025, 10, 23)),
         )

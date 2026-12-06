@@ -6,7 +6,7 @@ from pyracast.background.deadlines import ACTORS, DISPATCH_RESERVATION
 from pyracast.background.lease import holding
 from pyracast.forecasts.jobs.ready import ready_jobs
 from pyracast.forecasts.models import CollectionEndpoint, CollectionJob, CollectionJobStatus
-from pyracast.metering.jobs import due_epias_jobs
+from pyracast.metering.market_priority import due_epias_jobs
 from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
 from pyracast.plants.models import CalibrationRun, CalibrationStatus
 from pyracast.plants.training import pending_calibration_ids

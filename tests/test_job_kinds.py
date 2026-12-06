@@ -65,8 +65,6 @@ def test_the_dispatcher_publishes_every_job_kind_in_exactly_one_stored_phase(
         ("dispatch_outage_shadow", 0),
         ("dispatch_calibrations", 0),
         ("dispatch_epias", 0),
-        ("dispatch_official_schedule", 0),
-        ("dispatch_official_schedule_discovery", 0),
     ):
         monkeypatch.setattr(dispatcher, name, publisher(name, result))
     for step in ("purge_expired", "warn_before_purge"):
@@ -89,14 +87,15 @@ def test_the_dispatcher_publishes_every_job_kind_in_exactly_one_stored_phase(
         "outage_detection",
     ]
     assert {name for name, _operation in phases} == set(DispatcherPhase.values)
-    assert list(received)[-6:] == [
+    assert list(received)[-4:] == [
         "dispatch_epias",
-        "dispatch_official_schedule",
-        "dispatch_official_schedule_discovery",
         "dispatch_retrospective",
         "dispatch_outage_detection",
         "dispatch_outage_shadow",
     ]
+    [market_actors] = received["dispatch_epias"]
+    assert isinstance(market_actors, dict)
+    received["dispatch_epias"] = list(market_actors.values())
     published = [actor for given in received.values() for actor in given]
     assert sorted(map(id, published)) == sorted(map(id, actors.values()))
 
@@ -105,17 +104,17 @@ def test_kgup_dispatch_failure_preserves_production_publications(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     actors = register_actors(StubBroker())
-    production = MagicMock(return_value=4)
-    official_error = ItemsFailedError(2)
-    official_error.published = 3
-    monkeypatch.setattr(dispatcher, "dispatch_epias", production)
+    for name in ("reconcile_production", "enqueue_due_epias_jobs", "expire_meter_jobs"):
+        monkeypatch.setattr(dispatcher, name, MagicMock())
     monkeypatch.setattr(
-        dispatcher, "dispatch_official_schedule", MagicMock(side_effect=official_error)
+        dispatcher, "enqueue_official_schedule_jobs", MagicMock(side_effect=ItemsFailedError(2))
     )
-    discovery = MagicMock(return_value=5)
-    monkeypatch.setattr(dispatcher, "dispatch_official_schedule_discovery", discovery)
+    discovery = MagicMock()
+    monkeypatch.setattr(dispatcher, "enqueue_discovery", discovery)
+    monkeypatch.setattr(dispatcher, "reserve", lambda now: (kinds.METERING.actor, 42))
     monkeypatch.setattr(dispatcher, "close_old_connections", MagicMock())
     metering = dict(dispatcher.phases(actors, NOW))["metering"]
-    assert metering() == PhaseOutcome(published=12, error="items_failed:2")
-    production.assert_called_once_with(actors[kinds.METERING.actor])
-    discovery.assert_called_once_with(actors[kinds.OFFICIAL_SCHEDULE_DISCOVERY.actor], now=NOW)
+    with pytest.raises(ItemsFailedError) as failed:
+        metering()
+    assert (failed.value.count, failed.value.published) == (2, 1)
+    discovery.assert_called_once_with(NOW)

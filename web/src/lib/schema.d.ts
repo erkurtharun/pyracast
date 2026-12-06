@@ -1257,95 +1257,6 @@ export interface components {
             readonly is_reverted: boolean;
             configuration_revision: number;
         };
-        EpiasConnectionOutput: {
-            state: components["schemas"]["EpiasStateEnum"];
-            connected: boolean;
-            /** Format: date-time */
-            disconnected_at: string | null;
-            health:
-                | (
-                      | components["schemas"]["EpiasHealthEnum"]
-                      | components["schemas"]["NullEnum"]
-                  )
-                | null;
-            /** Format: date */
-            complete_through: string | null;
-            failed_days: number;
-            provider_plant_id: number | null;
-            settlement_plant_id: number | null;
-            /** Format: date */
-            first_settlement_date: string | null;
-            /** Format: date */
-            last_settlement_date: string | null;
-            eic: string;
-            name: string;
-            /** Format: date-time */
-            last_success_at: string | null;
-            last_error:
-                | components["schemas"]["EpiasJobErrorEnum"]
-                | components["schemas"]["BlankEnum"];
-            pending_jobs: number;
-            archived_days: number;
-        };
-        /**
-         * @description * `up_to_date` - Up to date
-         *     * `collecting` - Collecting
-         *     * `waiting_for_publication` - Waiting for publication
-         *     * `needs_attention` - Needs attention
-         * @enum {string}
-         */
-        EpiasHealthEnum:
-            | "up_to_date"
-            | "collecting"
-            | "waiting_for_publication"
-            | "needs_attention";
-        /**
-         * @description * `retry_window_expired` - Retry window expired
-         *     * `attempts_exhausted` - Attempts exhausted
-         *     * `epias_provider_failure` - Epias provider failure
-         *     * `epias_credentials_missing` - EPIAS credentials missing
-         *     * `epias_credentials_rejected` - EPIAS credentials rejected
-         *     * `unpublished_data` - Unpublished data
-         *     * `partial_data` - Partial data
-         * @enum {string}
-         */
-        EpiasJobErrorEnum:
-            | "retry_window_expired"
-            | "attempts_exhausted"
-            | "epias_provider_failure"
-            | "epias_credentials_missing"
-            | "epias_credentials_rejected"
-            | "unpublished_data"
-            | "partial_data";
-        /**
-         * @description * `pending` - Pending
-         *     * `running` - Running
-         *     * `succeeded` - Succeeded
-         *     * `failed` - Failed
-         *     * `superseded` - Superseded
-         *     * `awaiting_publication` - Awaiting publication
-         * @enum {string}
-         */
-        EpiasJobStatusEnum:
-            | "pending"
-            | "running"
-            | "succeeded"
-            | "failed"
-            | "superseded"
-            | "awaiting_publication";
-        /**
-         * @description * `realtime_generation` - Real-time generation
-         *     * `settlement_injection` - Settlement injection
-         * @enum {string}
-         */
-        EpiasSourceKindEnum: "realtime_generation" | "settlement_injection";
-        /**
-         * @description * `never_connected` - Never connected
-         *     * `connected` - Connected
-         *     * `disconnected` - Disconnected
-         * @enum {string}
-         */
-        EpiasStateEnum: "never_connected" | "connected" | "disconnected";
         /** @description Body of every failed /api/ response. */
         Error: {
             code: components["schemas"]["ErrorCode"];
@@ -1403,8 +1314,6 @@ export interface components {
          *     * `calculation_out_of_range` - Calculation Out Of Range
          *     * `trash_retention_expired` - Trash Retention Expired
          *     * `date_out_of_range` - Date Out Of Range
-         *     * `invalid_epias_plant` - Invalid Epias Plant
-         *     * `epias_plant_identity_mismatch` - Epias Plant Identity Mismatch
          *     * `incident_closed` - Incident Closed
          *     * `incident_overlap` - Incident Overlap
          *     * `incident_starts_in_future` - Incident Starts In Future
@@ -1494,8 +1403,6 @@ export interface components {
             | "calculation_out_of_range"
             | "trash_retention_expired"
             | "date_out_of_range"
-            | "invalid_epias_plant"
-            | "epias_plant_identity_mismatch"
             | "incident_closed"
             | "incident_overlap"
             | "incident_starts_in_future"
@@ -2514,8 +2421,6 @@ export interface components {
          *     * `plant_renamed` - Plant renamed
          *     * `observations_imported` - Observations imported
          *     * `production_changed` - Production changed
-         *     * `epias_connected` - EPIAS connected
-         *     * `epias_disconnected` - EPIAS disconnected
          *     * `calibration_requested` - Calibration requested
          *     * `calibration_scheduled` - Calibration scheduled
          *     * `calibration_completed` - Calibration completed
@@ -2534,8 +2439,6 @@ export interface components {
             | "plant_renamed"
             | "observations_imported"
             | "production_changed"
-            | "epias_connected"
-            | "epias_disconnected"
             | "calibration_requested"
             | "calibration_scheduled"
             | "calibration_completed"
@@ -2900,6 +2803,10 @@ export interface components {
             /** Format: uuid */
             idempotency_key: string;
             reason: string;
+        };
+        ProductionSourceOutput: {
+            connected: boolean;
+            update_failed: boolean;
         };
         ProductionValueOutput: {
             /** Format: double */
@@ -3298,11 +3205,11 @@ export interface components {
          */
         SnapshotSourceKindEnum: "forecast" | "estimated_actuals";
         /**
-         * @description * `epias_first_kgup` - epias_first_kgup
+         * @description * `first_kgup` - first_kgup
          *     * `company` - company
          * @enum {string}
          */
-        SourceEnum: "epias_first_kgup" | "company";
+        SourceEnum: "first_kgup" | "company";
         /**
          * @description * `collection_overdue` - Collection Overdue
          * @enum {string}
@@ -6258,10 +6165,10 @@ export interface operations {
                  */
                 plan_mode?: "live" | "historical" | "automatic";
                 /**
-                 * @description * `epias_first_kgup` - epias_first_kgup
+                 * @description * `first_kgup` - first_kgup
                  *     * `company` - company
                  */
-                plan_source?: "epias_first_kgup" | "company";
+                plan_source?: "first_kgup" | "company";
                 start_date?: string;
             };
             header?: never;
@@ -6350,10 +6257,10 @@ export interface operations {
                  */
                 plan_mode?: "live" | "historical" | "automatic";
                 /**
-                 * @description * `epias_first_kgup` - epias_first_kgup
+                 * @description * `first_kgup` - first_kgup
                  *     * `company` - company
                  */
-                plan_source?: "epias_first_kgup" | "company";
+                plan_source?: "first_kgup" | "company";
                 start_date?: string;
             };
             header?: never;
@@ -6624,7 +6531,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EpiasConnectionOutput"];
+                    "application/json": components["schemas"]["ProductionSourceOutput"];
                 };
             };
             /** @description Sign-in is required. */

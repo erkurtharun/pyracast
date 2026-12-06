@@ -9,6 +9,12 @@ Panel capacity and grid export limit are recorded in [the dated capacity list](p
 - Console: `GET|POST /admin/plants/{region}/details/` -> `src/pyracast/platform_admin/plants.py` `plant_details_page` -> `save_plant_details`, which calls `revise_pending_declaration` under a version check of the shown details and, for a changed location, `correct_location` (`location-change`).
 - Command `configure_plant`: `create_plant`, or `revise_plant_outcome` with `--plant-id` and an optional `--expected-revision`; actor is `--username`. Approval (`activate_submitted_plants`) reuses `_save_configuration`, see `plant-approval`.
 
+## Production connection and collection
+
+- A revised declaration keeps the existing directory check while the normalized EIC remains the same. The transaction moves the check to the final parameter revision and preserves its observed evidence, due time, attempts and automatic lease. Any queued operator choice needs confirmation for the new revision.
+- Replacing or clearing an EIC retires its lookup and cancels its work. Returning to an earlier code starts a new check. The transaction disables an enabled connection before it can schedule the new configuration's first batch when the edit clears a declared code or declares a different code from the connected feed. A blank declaration and a correction from blank to the connected code keep that identity and its plan mapping.
+- Activating a new configuration supersedes its predecessor's pending and delayed collection jobs. Workers check the configuration again before claiming or publishing, and retained readings keep their original configuration. The current connected feed receives a fresh [production range](epias-collection.md) for the new configuration.
+
 ## Sequence
 
 ```mermaid
@@ -87,12 +93,12 @@ sequenceDiagram
 
 ## Rules and invariants
 
-- Lock order is tenant, region, plant; `connect_epias` locks region then plant, so the region lock serializes it with a revision. The console details save takes the same locks before its version check, and its version covers the region revision, the review status and the shown values, so a form opened before an approval is refused.
+- Lock order is tenant, region, plant; Meter writers share the region and plant locks before taking the EIC and connection locks. The console details save takes the same locks before its version check, and its version covers the region revision, the review status and the shown values, so a form opened before an approval is refused.
 - `PUT` replaces the declared fields in this form. Settings always sends EIC, including an empty value when cleared. The API defaults omitted inverter capacity to null and the meter point to `net_export`. Numbers are compared as floats with negative zero normalized to zero (`parameters.without_negative_zero`).
 - `expected_revision` applies only to a change: an unchanged save from an older revision succeeds and writes nothing. `parameters_revision` advances with every change of the name or a declared value; a location revision change alone appends a configuration and keeps the parameters revision. The command overwrites without `--expected-revision` and prints the parameters revision it started from under the plant lock and the one it saved, or "unchanged".
 - On the configuration branch a revision is made only when a declared value or the approved location revision differs; a name-only save keeps the configuration, calibration, automation and EPİAŞ jobs. A revision starts uncalibrated because activations are per configuration (`forecasting.calibration_at`). A plant rename (`_rename`, on both branches) also renames the region unless it already has that name.
 - A plant in review records every technical edit in its submission, also when it was approved before; the submission awaits approval while its `base_configuration` is the plant's current configuration, and `PlantOutput.parameters` shows it, else the current configuration.
-- Only `pending` and `running` runs are superseded; earlier activations stay on their revision. Old EPİAŞ jobs are superseded lazily when claimed (`metering/jobs.py` `_current`).
+- Open calibration runs are superseded. Earlier activations keep their configuration. The revision transaction supersedes pending and delayed meter jobs from the previous configuration. Claims and publication recheck the configuration for running or redelivered work.
 - Validation exists in `PlantInput`, `PlantParameters` (the command and the console reach it too), the constraints and the browser; `PlantParameters` is authoritative and names the refused field. Production start cannot be later than the plant-local day or the earliest capacity row. A joint console edit validates the resulting dates under the existing region and plant locks. Tracking mounting changes the transfer (`plants/transfer.py`). Satellite outage references use horizontal geometry for fixed panels.
 - The console locks and checks the platform administrator before taking workspace locks on a details save. The declaration API reports field refusals under `fields` with the shared `invalid_request` message. It uses the same [EIC normalization rule as site onboarding](site-onboarding.md).
 

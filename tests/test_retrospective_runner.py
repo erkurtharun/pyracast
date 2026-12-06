@@ -48,7 +48,7 @@ from pyracast.trash import trash_region
 from pyracast.update_clock import morning_of, update_windows
 from tests.support.concurrency import committed_elsewhere, paused_in
 from tests.support.domain import System
-from tests.support.metering import FixtureClient, connect
+from tests.support.metering import connect
 from tests.support.method_issues import (
     capacity_of,
     enroll,
@@ -940,7 +940,6 @@ def test_cycle_publishes_newly_due_epias_jobs_before_considering_retrospective_w
     monkeypatch.setattr(timezone, "now", lambda: now)
     monkeypatch.setattr("pyracast.forecasts.runtime.datetime", SimpleNamespace(now=lambda _: now))
     monkeypatch.setattr("pyracast.metering.runtime.datetime", SimpleNamespace(now=lambda _: now))
-    monkeypatch.setattr("pyracast.metering.scheduler.get_epias_client", FixtureClient)
     broker = StubBroker()
     monkeypatch.setattr(dispatcher, "make_broker", lambda: broker)
     heartbeat = tmp_path / "dispatcher-heartbeat"

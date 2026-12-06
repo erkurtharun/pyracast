@@ -17,16 +17,22 @@ from django.views.decorators.debug import sensitive_post_parameters, sensitive_v
 from django.views.decorators.http import require_http_methods, require_POST
 from rest_framework.exceptions import ValidationError as APIValidationError
 
+from pyracast.accounts.authorization import Platform
 from pyracast.connections.contracts import ProviderError
 from pyracast.connections.models import SiteBinding
 from pyracast.connections.setup import SetupOutcome, save_provider_setup
-from pyracast.epias import TIMEZONE, EpiasCredentialsError, EpiasError
+from pyracast.epias import TIMEZONE
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.forecasts.models import HistoricalReferenceImport
 from pyracast.forecasts.quota import QuotaExceededError, RequestDeferredError
 from pyracast.forecasts.validation import validate_binding
 from pyracast.metering.models import EpiasConnection
-from pyracast.metering.operations import connect_epias, disconnect_epias
+from pyracast.metering.operations import (
+    connect_epias,
+    disconnect_epias,
+    reconnect_epias,
+    retry_eic_lookup,
+)
 from pyracast.method_forecasts.operator import (
     ProposedFacts,
     proposed_facts,
@@ -52,6 +58,7 @@ from pyracast.plants.parameters import declaration
 from pyracast.platform_admin.forms import (
     BindingActionForm,
     EpiasConnectionForm,
+    EpiasRevisionForm,
     ProviderSetupForm,
     ReviewDecisionForm,
     add_refusal,
@@ -59,6 +66,7 @@ from pyracast.platform_admin.forms import (
     validation_failure_message,
 )
 from pyracast.platform_admin.plants import ForecastDetailsForm, format_plain_decimal_value
+from pyracast.platform_admin.production_review import production_review
 from pyracast.platform_admin.read_models import review_context
 from pyracast.providers import adapter_for
 from pyracast.regions.models import (
@@ -81,6 +89,7 @@ SETUP_REFUSED = gettext_lazy(
 )
 RELOAD_PLANT = "reload_plant"
 DECLARATION_CHANGED_CODE = "declaration_changed"
+PRODUCTION_ACTIONS = ("epias_connect", "epias_disconnect", "epias_reconnect", "epias_retry")
 
 
 @dataclass(frozen=True)
@@ -93,6 +102,7 @@ class PlantPage:
     setup_form: ProviderSetupForm
     action_form: BindingActionForm
     epias_form: EpiasConnectionForm
+    epias_revision_form: EpiasRevisionForm
     forecast_details: ProposedFacts | None
     facts_form: ForecastDetailsForm | None
 
@@ -143,6 +153,8 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
     )
     plant = plants.first()
     connection = EpiasConnection.objects.filter(plant=plant).first() if plant else None
+    if connection is not None and plant is not None:
+        connection.plant = plant
     record = declaration(plant) if plant is not None else None
     data = form_data(request)
     facts = None
@@ -174,7 +186,7 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
             )
     if saves_facts and facts_form is None and plant is not None:
         facts_form = ForecastDetailsForm(data, prefix="facts")
-    use_review_form = action not in {"configure", "epias_connect", "epias_disconnect"} and not (
+    use_review_form = action not in (*PRODUCTION_ACTIONS, "configure") and not (
         saves_facts and facts_form is not None
     )
     return PlantPage(
@@ -194,9 +206,14 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
             data if action == "epias_connect" else None,
             prefix="epias",
             initial={
-                "provider_plant_id": connection.provider_plant_id if connection else None,
-                "expected_eic": connection.eic if connection else record.eic if record else "",
+                "expected_eic": record.eic if record else "",
+                "parameters_revision": plant.parameters_revision if plant else None,
+                "connection_revision": connection.revision if connection else None,
             },
+        ),
+        epias_revision_form=EpiasRevisionForm(
+            data if action in PRODUCTION_ACTIONS and action != "epias_connect" else None,
+            prefix="epias",
         ),
         forecast_details=facts,
         facts_form=facts_form,
@@ -332,26 +349,21 @@ def unknown(request: HttpRequest, page: PlantPage) -> None:
         page.action_form.add_error(None, str(SETUP_REFUSED))
 
 
-def _epias(page: PlantPage, operation: Callable[[Plant], Notice]) -> Notice | None:
-    form = page.epias_form
+def _epias(
+    page: PlantPage, form: forms.Form, operation: Callable[[Plant], Notice]
+) -> Notice | None:
+    if not form.is_valid():
+        return None
     try:
         if page.plant is None:
             raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
         return operation(page.plant)
-    except EpiasError as error:
+    except DomainError as error:
+        form.add_error(None, " ".join(error.messages))
+    except ObjectDoesNotExist, ValidationError:
         form.add_error(
             None,
-            _("EPİAŞ service credentials are unavailable. Contact the deployment operator.")
-            if isinstance(error, EpiasCredentialsError)
-            else _("EPİAŞ is currently unavailable. Try connecting again later."),
-        )
-    except (ObjectDoesNotExist, ValidationError) as error:
-        form.add_error(
-            None,
-            _("The EPİAŞ plant ID and EIC did not match. Check both identifiers.")
-            if isinstance(error, DomainError)
-            and error.code == ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH
-            else _(
+            _(
                 "The plant's technical details are unavailable or changed. "
                 "Approve the current technical details and reload before connecting."
             ),
@@ -361,30 +373,57 @@ def _epias(page: PlantPage, operation: Callable[[Plant], Notice]) -> Notice | No
 
 def epias_connect(request: HttpRequest, page: PlantPage) -> Notice | None:
     form = page.epias_form
-    if not form.is_valid():
-        return None
 
     def connect(plant: Plant) -> Notice:
-        if connect_epias(plant.pk, actor=_actor(request), **form.cleaned_data).changed:
-            return messages.SUCCESS, _(
-                "EPİAŞ connection saved. Initial production collection is queued."
-            )
-        return messages.INFO, _(
-            "This plant is already connected to this EPİAŞ plant. Nothing changed."
-        )
+        connect_epias(plant.pk, access=Platform(_actor(request)), **form.cleaned_data)
+        return messages.INFO, ""
 
-    return _epias(page, connect)
+    return _epias(page, form, connect)
+
+
+def epias_reconnect(request: HttpRequest, page: PlantPage) -> Notice | None:
+    form = page.epias_revision_form
+
+    def reconnect(plant: Plant) -> Notice:
+        revision = form.cleaned_data["connection_revision"]
+        if revision is None:
+            raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
+        reconnect_epias(plant.pk, access=Platform(_actor(request)), **form.cleaned_data)
+        return messages.INFO, ""
+
+    return _epias(page, form, reconnect)
+
+
+def epias_retry(request: HttpRequest, page: PlantPage) -> Notice | None:
+    form = page.epias_revision_form
+
+    def retry(plant: Plant) -> Notice:
+        retry_eic_lookup(
+            plant.pk,
+            access=Platform(_actor(request)),
+            parameters_revision=form.cleaned_data["parameters_revision"],
+        )
+        return messages.INFO, ""
+
+    return _epias(page, form, retry)
 
 
 def epias_disconnect(request: HttpRequest, page: PlantPage) -> Notice | None:
+    form = page.epias_revision_form
+
     def disconnect(plant: Plant) -> Notice:
-        if disconnect_epias(plant.pk, actor=_actor(request)):
+        if disconnect_epias(
+            plant.pk,
+            access=Platform(_actor(request)),
+            parameters_revision=form.cleaned_data["parameters_revision"],
+            connection_revision=form.cleaned_data["connection_revision"],
+        ):
             return messages.SUCCESS, _(
                 "EPİAŞ connection disconnected. Saved production remains available."
             )
         return messages.INFO, _("This plant is not connected to EPİAŞ.")
 
-    return _epias(page, disconnect)
+    return _epias(page, form, disconnect)
 
 
 def save_forecast_details(request: HttpRequest, page: PlantPage) -> Notice | None:
@@ -408,6 +447,8 @@ ACTIONS: dict[str, Action] = {
     "approve": approve,
     "epias_connect": epias_connect,
     "epias_disconnect": epias_disconnect,
+    "epias_reconnect": epias_reconnect,
+    "epias_retry": epias_retry,
     "save_forecast_details": save_forecast_details,
 }
 
@@ -494,7 +535,10 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             or page.action_form.has_error(NON_FIELD_ERRORS, DECLARATION_CHANGED_CODE)
             or stale_facts,
             "epias_form": page.epias_form,
+            "epias_revision_form": page.epias_revision_form,
             "epias_connection": page.epias_connection,
+            "production": production_review(plant, page.epias_connection, timezone.now()),
+            "plant": plant,
             "can_connect_epias": bool(
                 plant
                 and plant.current_configuration
@@ -519,7 +563,8 @@ def plant(request: HttpRequest, region_id: int, *, site: PlatformAdminSite) -> H
     if request.method == "POST":
         notice = ACTIONS.get(action or "", unknown)(request, page)
         if notice is not None:
-            messages.add_message(request, *notice)
+            if notice[1]:
+                messages.add_message(request, *notice)
             return redirect("admin:workspace_plant", region_id=page.region.pk)
     return _render(request, site, page)
 

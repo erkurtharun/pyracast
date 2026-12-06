@@ -1,5 +1,7 @@
 # Schedule and promote calibration in the background
 
+Preparation needs a current provider binding, a dated capacity and enough matched measurements. The background run has no requesting user when the evidence comes from the connected meter or an imported file. A calibration requested by a platform administrator records that administrator. Production collection can run on an approved plant before it has a provider binding.
+
 ## Entry points
 
 - `calibration_automation --username U --plant-id P (--on | --off)` changes the setting and

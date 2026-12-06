@@ -16,13 +16,17 @@ from pyracast.background.failures import (
     PhaseOutcome,
     broker_answers,
     log_failure,
+    publish_after_scheduling,
+    queue_full,
 )
 from pyracast.forecasts.models import DispatcherStatus
 from pyracast.forecasts.revalidation import dispatch_revalidations
 from pyracast.forecasts.runtime import dispatch_collections
-from pyracast.metering.official_schedule_discovery import dispatch_official_schedule_discovery
-from pyracast.metering.official_schedule_runtime import dispatch_official_schedule
-from pyracast.metering.runtime import dispatch_epias
+from pyracast.metering.jobs import expire_meter_jobs
+from pyracast.metering.market_admission import reserve
+from pyracast.metering.official_schedule_discovery import enqueue_discovery
+from pyracast.metering.official_schedule_scheduler import enqueue_official_schedule_jobs
+from pyracast.metering.scheduler import enqueue_due_epias_jobs
 from pyracast.method_forecasts.outage_runtime import dispatch_outage_detection
 from pyracast.method_forecasts.outage_shadow_runtime import dispatch_outage_shadow
 from pyracast.method_forecasts.retrospective_runtime import dispatch_retrospective
@@ -31,10 +35,9 @@ from pyracast.notifications.runtime import dispatch_notifications, publish_outbo
 from pyracast.orchestration.kinds import (
     CALIBRATION,
     COLLECTION,
+    MARKET_KINDS,
     METERING,
     METHOD_ISSUE,
-    OFFICIAL_SCHEDULE,
-    OFFICIAL_SCHEDULE_DISCOVERY,
     OUTAGE_DETECTION,
     OUTAGE_SHADOW,
     OUTBOUND_MAIL,
@@ -43,6 +46,7 @@ from pyracast.orchestration.kinds import (
     REVALIDATION,
     register_actors,
 )
+from pyracast.orchestration.onboarding import reconcile_production
 from pyracast.plants.runtime import dispatch_calibrations
 from pyracast.purge_warning import warn_before_purge
 from pyracast.retention import RETENTION
@@ -109,30 +113,43 @@ def _retention() -> PhaseOutcome:
     return PhaseOutcome()
 
 
-def _metering(
-    production: Actor[[int], None],
-    schedules: Actor[[int], None],
-    discovery: Actor[[int], None],
-    now: datetime,
-) -> PhaseOutcome:
-    published = 0
-    failure = ""
-    for dispatch in (
-        partial(dispatch_epias, production),
-        partial(dispatch_official_schedule, schedules, now=now),
-        partial(dispatch_official_schedule_discovery, discovery, now=now),
+def _schedule_market(now: datetime) -> None:
+    failed = 0
+    for schedule in (
+        reconcile_production,
+        partial(enqueue_due_epias_jobs, now=now),
+        partial(enqueue_official_schedule_jobs, now),
+        partial(enqueue_discovery, now),
+        partial(expire_meter_jobs, now),
     ):
         try:
-            published += dispatch() or 0
+            schedule()
         except ItemsFailedError as error:
-            published += error.published or 0
-            failure = failure or f"items_failed:{error.count}"
+            failed += error.count
             close_old_connections()
         except Exception as error:
-            log_failure(logger, "metering_publish_failed", error)
-            failure = failure or type(error).__name__
+            log_failure(logger, "metering_scheduling_failed", error)
+            failed += 1
             close_old_connections()
-    return PhaseOutcome(published=published, error=failure)
+    if failed:
+        raise ItemsFailedError(failed)
+
+
+def _publish_market(actors: Mapping[str, Actor[[int], None]], now: datetime) -> int:
+    if queue_full(actors[METERING.actor], logger) or not (chosen := reserve(now)):
+        return 0
+    kind, work_id = chosen
+    actors[kind].send(work_id)
+    return 1
+
+
+def dispatch_epias(actors: Mapping[str, Actor[[int], None]], *, now: datetime) -> int:
+    return publish_after_scheduling(
+        partial(_schedule_market, now),
+        partial(_publish_market, actors, now),
+        logger=logger,
+        phase="metering",
+    )
 
 
 def _outages(
@@ -175,12 +192,12 @@ def phases(actors: Mapping[str, Actor[[int], None]], now: datetime) -> tuple[Pha
         ("retention", _retention),
         (
             "metering",
-            partial(
-                _metering,
-                actors[METERING.actor],
-                actors[OFFICIAL_SCHEDULE.actor],
-                actors[OFFICIAL_SCHEDULE_DISCOVERY.actor],
-                now,
+            _published(
+                partial(
+                    dispatch_epias,
+                    {kind.actor: actors[kind.actor] for kind in MARKET_KINDS},
+                    now=now,
+                )
             ),
         ),
         (

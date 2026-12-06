@@ -25,7 +25,6 @@ from pyracast.incidents.detection_state import OutageReferenceDecision, OutageRe
 from pyracast.incidents.models import OutageCandidate, OutageCandidateEvidence, PlantIncident
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import EpiasConnectionRevision
-from pyracast.metering.operations import disconnect_epias
 from pyracast.method_forecasts import issue, outage_shadow_runtime
 from pyracast.method_forecasts.assemble import hours_on
 from pyracast.method_forecasts.inputs import WeatherSite, prepare
@@ -36,7 +35,7 @@ from pyracast.plants.models import MethodIssue, Plant, PlantConfiguration, Produ
 from pyracast.plants.outage_signals import OutageSignal
 from tests.support.domain import System
 from tests.support.invariants import stored_again
-from tests.support.metering import connect
+from tests.support.metering import connect, disconnect
 from tests.support.method_issues import LIVE_SLOT, capacity_of, enroll, neutral_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -252,7 +251,7 @@ def test_shadow_scope_uses_the_meter_at_the_forecast_reference(
     )
     with monkeypatch.context() as clock:
         clock.setattr(timezone, "now", lambda: LIVE_SLOT + timedelta(minutes=change_at))
-        assert disconnect_epias(plant.pk, actor=actor)
+        assert disconnect(plant, actor)
         if reconnect:
             replacement = connect(plant, actor)
             assert replacement.eic == meter.eic

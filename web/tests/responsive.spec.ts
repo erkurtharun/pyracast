@@ -23,11 +23,10 @@ async function setup(page: Page) {
     await mockApi(page);
     await page.route("**/production-source/", (route) =>
         route.fulfill({
-            json: {
+            json: answer("ProductionSourceOutput", {
                 connected: false,
-                credentials_available: true,
-                archived_days: 1,
-            },
+                update_failed: false,
+            }),
         }),
     );
     await page.route("**/api/**/outages/", (route) =>

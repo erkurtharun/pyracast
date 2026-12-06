@@ -24,7 +24,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def test_hour_precedence_preserves_zero_fallback_and_manual_quality(
     source: tuple[PlantConfiguration, EpiasConnection],
 ) -> None:
-    configuration, connection = source
+    configuration, _ = source
     realtime = acquisition(source, values=["9"] * 6)
     settlement = acquisition(
         source, "settlement_injection", values=["0", None, "-1", "bad", "4", "5"]
@@ -38,7 +38,7 @@ def test_hour_precedence_preserves_zero_fallback_and_manual_quality(
         energy_mwh=1,
         quality="invalid",
         source="manual",
-        recorded_by=connection.connected_by,
+        recorded_by=configuration.created_by,
     )
     rows, ids = select_measurements(configuration, start, end, NOW)
     assert [(row.energy_mwh, row.source, row.quality) for row in rows] == [
@@ -245,7 +245,7 @@ def test_latest_day_includes_provisional_but_only_completed_local_dates(
 def test_any_manual_quality_suppresses_provider_hour_with_pinned_watermark(
     source: tuple[PlantConfiguration, EpiasConnection], quality: str
 ) -> None:
-    configuration, connection = source
+    configuration, _ = source
     snapshot = acquisition(source, values=["9"])
     start, end = local_day_bounds(DAY, configuration.timezone)
     manual = ProductionObservation.objects.create(
@@ -256,7 +256,7 @@ def test_any_manual_quality_suppresses_provider_hour_with_pinned_watermark(
         energy_mwh=1,
         quality=quality,
         source="manual",
-        recorded_by=connection.connected_by,
+        recorded_by=configuration.created_by,
     )
     rows, ids = select_measurements(configuration, start, end, NOW)
     assert ids == []

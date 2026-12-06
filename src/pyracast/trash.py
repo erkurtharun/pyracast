@@ -32,6 +32,8 @@ from pyracast.incidents.models import (
     PlantIncident,
 )
 from pyracast.metering.models import (
+    EicLookup,
+    EicVerification,
     EpiasCollectionJob,
     EpiasConnection,
     EpiasConnectionRevision,
@@ -145,6 +147,8 @@ def trash_region(access: WorkspaceAccess, tenant_id: int, region_id: int) -> Reg
         now = timezone.now()
         region.deleted_at = now
         region.save(update_fields=("deleted_at",))
+        for plant in plants:
+            _disable_plant_meter(plant)
         # Without its earlier refusal, a job ended here is never taken for a planned skip.
         CollectionJob.objects.filter(
             binding__region=region,
@@ -197,6 +201,16 @@ def restore_region(access: WorkspaceAccess, tenant_id: int, region_id: int) -> R
         now = timezone.now()
         if (blocker := restore_blocker(region, now)) is not None:
             raise DomainError(blocker)
+        legacy = (
+            Plant.objects.select_for_update(of=("self",))
+            .filter(
+                region=region,
+                epiasconnection__enabled=True,
+            )
+            .order_by("pk")
+        )
+        for plant in legacy:
+            _disable_plant_meter(plant)
         region.deleted_at = region.purge_warning_sent_at = None
         region.save(update_fields=("deleted_at", "purge_warning_sent_at"))
         if region.approved_binding_id is not None:
@@ -208,6 +222,24 @@ def restore_region(access: WorkspaceAccess, tenant_id: int, region_id: int) -> R
             actor=actor, region=region, action=AuditAction.REGION_RESTORED, revision=region.revision
         )
         return region
+
+
+def _disable_plant_meter(plant: Plant) -> None:
+    held = EpiasConnection.objects.filter(plant=plant).values_list("eic", flat=True).first()
+    declared = (
+        EicLookup.objects.filter(
+            plant=plant,
+            parameters_revision=plant.parameters_revision,
+            retired_at__isnull=True,
+        )
+        .values_list("eic", flat=True)
+        .first()
+    )
+    EicLookup.lock_codes(held or "", declared or "")
+    if held is not None:
+        EpiasConnection.objects.select_for_update().get(plant=plant).disable()
+    if declared is not None:
+        EicLookup.cancel_plant_work(plant.pk)
 
 
 class _BudgetSpentError(Exception):
@@ -254,6 +286,14 @@ def _detach(queryset: QuerySet[Any], budget: _Budget, **values: object) -> None:
 
 
 def _purge_epias_history(plant: Plant, budget: _Budget) -> None:
+    retained_codes = (
+        EpiasConnectionRevision.objects.filter(connection__plant=plant)
+        .values_list("eic", flat=True)
+        .distinct()
+    )
+    EicLookup.lock_codes(*retained_codes)
+    _delete(EicVerification.objects.filter(lookup__plant=plant), budget)
+    _delete(EicLookup.objects.filter(plant=plant), budget)
     _delete(EpiasSnapshot.objects.filter(connection__plant=plant), budget)
     _delete(EpiasCollectionJob.objects.filter(connection__plant=plant), budget)
     _delete(OfficialScheduleHour.objects.filter(snapshot__mapping__plant=plant), budget)

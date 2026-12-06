@@ -7,12 +7,14 @@ from dramatiq import Actor, Broker
 from pyracast.background.actor import fresh_connections, job_actor
 from pyracast.forecasts.revalidation import deliver_revalidation
 from pyracast.forecasts.runtime import deliver
+from pyracast.metering.lookup import run_eic_lookup
 from pyracast.metering.official_schedule_discovery import (
     DISCOVERY_ACTOR,
     deliver_official_schedule_discovery,
 )
 from pyracast.metering.official_schedule_runtime import ACTOR, deliver_official_schedule
 from pyracast.metering.runtime import deliver_epias
+from pyracast.metering.settlement_directory import deliver_settlement_directory
 from pyracast.method_forecasts.outage_runtime import deliver_outage_detection
 from pyracast.method_forecasts.outage_shadow_runtime import deliver_outage_shadow
 from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
@@ -39,6 +41,16 @@ CALIBRATION = JobKind("calibrate_plant", "calibration", deliver_calibration)
 REMINDER = JobKind("send_forecast_reminder", MAIL_QUEUE, deliver_notification)
 OUTBOUND_MAIL = JobKind("send_outbound_mail", MAIL_QUEUE, deliver_outbound_mail)
 METERING = JobKind("collect_epias", "epias", deliver_epias)
+
+
+def deliver_lookup(lookup_id: int) -> None:
+    run_eic_lookup(lookup_id)
+
+
+EIC_LOOKUP = JobKind("look_up_eic", METERING.queue, fresh_connections(deliver_lookup))
+SETTLEMENT_DIRECTORY = JobKind(
+    "refresh_settlement_directory", METERING.queue, deliver_settlement_directory
+)
 OFFICIAL_SCHEDULE = JobKind(ACTOR, METERING.queue, deliver_official_schedule)
 OFFICIAL_SCHEDULE_DISCOVERY = JobKind(
     DISCOVERY_ACTOR, METERING.queue, deliver_official_schedule_discovery
@@ -52,14 +64,19 @@ OUTAGE_DETECTION = JobKind("detect_outages", "outages", fresh_connections(delive
 OUTAGE_SHADOW = JobKind(
     "evaluate_outage_shadow", "outages", fresh_connections(deliver_outage_shadow)
 )
+MARKET_KINDS = (
+    METERING,
+    EIC_LOOKUP,
+    SETTLEMENT_DIRECTORY,
+    OFFICIAL_SCHEDULE,
+    OFFICIAL_SCHEDULE_DISCOVERY,
+)
 KINDS = (
     COLLECTION,
     CALIBRATION,
     REMINDER,
     OUTBOUND_MAIL,
-    METERING,
-    OFFICIAL_SCHEDULE,
-    OFFICIAL_SCHEDULE_DISCOVERY,
+    *MARKET_KINDS,
     REVALIDATION,
     METHOD_ISSUE,
     RETROSPECTIVE_UNIT,

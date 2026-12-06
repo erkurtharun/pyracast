@@ -2,6 +2,8 @@
 
 A workspace administrator uses "Delete plant" in plant settings, which soft-deletes the whole site (the region) with its one plant and stops its collection, calibration and reminders. A plant has no trash of its own: it leaves and returns with its location. The recycle bin lists every trashed region and restores it within 30 days if the location is still free. After the deadline the row stays listed with `restore_blocker` set until the dispatcher starts purging it (`trash-retention-purge`).
 
+Moving a plant to the bin disables its production feed, cancels current directory verification and supersedes open collection jobs in the same transaction. Saved readings and connection revisions remain available for reuse. Restoring a plant makes it eligible for the usual EIC ownership check on a later metering cycle. A manual disconnect stays in force, and the system respects a verified handover to another workspace. The bounded purge removes lookup work together with the plant's other meter history.
+
 ## Entry points
 
 - Screen: `web/src/features/plant/workspace/settings-section.tsx` `SettingsSection` shows `MoveToRecycleBin` (`web/src/features/trash/move-to-recycle-bin.tsx`) under Technical details to admins: a confirmation naming the plant, saying that collection and reminders stop and bin days get no forecasts. It calls the region endpoint; the plant workspace exists only for a region with a plant, so a plantless site cannot be deleted from the web. After the delete the workspace reloads, returns to the portfolio and leaves an Undo notice there (`web/src/features/trash/recent-deletion.tsx`, see `plant-portfolio`). The portfolio's "Recycle bin" button opens `/app/w/{t}/trash/` (`TrashPage`) with `RecycleBin` (`web/src/features/trash/recycle-bin.tsx`). Rows are titled with the plant name. An administrator restores with POST `{}` and sees a "<name> restored." notice with "Open plant". The add-plant wizard also restores a binned plant at the entered coordinates (`site-onboarding`).
@@ -24,7 +26,7 @@ sequenceDiagram
         V-->>S: 403
     else admin
         V->>T: trash_region
-        T->>D: "lock tenant, recheck admin, lock region and plant, then deleted_at, jobs stale, calibrations superseded, deliveries cancelled or uncertain, AuditEvent"
+        T->>D: "lock tenant, recheck admin, lock region and plant, then deleted_at, forecasts stale, meter disabled, open meter jobs superseded, calibrations superseded, deliveries cancelled or uncertain, AuditEvent"
         V-->>S: "204, also when already trashed"
     end
     U->>S: "Restore"
@@ -49,6 +51,7 @@ sequenceDiagram
 | `notifications_reminderschedule` | R/W | Restore sets the reminder schedule's `effective_from = now` and advances its revision. |
 | `notifications_notificationdelivery` | W | Trash: pending and retry become `cancelled`; sending becomes `cancelled` when transmission has not started, else `uncertain` with its lease kept so a late outcome still lands (`definition_trashed`) |
 | `forecasts_collectionjob`, `plants_calibrationrun`, `plants_plantevent` | W | Trash: pending, retry, running jobs become `stale`, leases cleared; pending and running calibrations become `superseded` (reason `trashed`) with one `calibration_completed` event each |
+| `metering_epiasconnection`, `metering_epiascollectionjob`, `metering_eicverification` | W | Trash disables the feed, supersedes open meter jobs and cancels queued verification |
 | `connections_provideraccount` | W | Restore: `revalidation_due_at` brought forward to now when the approved binding awaits revalidation |
 | `regions_auditevent` | W | `region_trashed`/`region_restored` |
 
@@ -76,11 +79,11 @@ The recycle bin list is available to workspace administrators and [support visit
 
 ## Rules and invariants
 
-- Lock order: tenant, region, plant (trash); tenant, region, then the approved binding's provider account (restore). The tenant lock also serializes the location check with `submit_region` and location review. `purge_expired` takes no tenant lock.
+- Lock order: tenant, region, plant, EIC and meter connection when present (trash); tenant, region, then the approved binding's provider account (restore). The tenant lock also serializes the location check with `submit_region` and location review. `purge_expired` takes no tenant lock.
 - Trash is idempotent and never extends the deadline; restoring a region that is not trashed returns it unchanged.
 - Restore is strict (`now >= deleted_at + RETENTION` is expired) while purge is inclusive (`deleted_at <= now - RETENTION`), so no instant is both. `restore_blocker` reads purge state and deadline first, then the location, so a region past its deadline reports expiry even when its location is taken; it is computed in one query for the whole list.
 - Restore itself leaves collection jobs stale and calibrations superseded. Provider timing starts at approval. The next dispatch schedules or revives the latest due 05:40 UTC forecast slot (today's or yesterday's) and the history job for any open night window. Cancelled reminder deliveries stay cancelled, and resetting the reminder schedule's `effective_from` to now prevents earlier sends from being scheduled.
-- An approved plant still validated with an earlier key makes its provider account's revalidation due at once (`forecasts.revalidation.queue_revalidation`, flow `provider-credential-recovery`). Trash leaves EPIAS jobs untouched; a claim supersedes them while the region is trashed. A running job's lease is cleared on trash, so a late `publish` returns false. Clearing `purge_warning_sent_at` lets a region trashed again be warned again.
+- An approved plant still validated with an earlier key makes its provider account's revalidation due at once (`forecasts.revalidation.queue_revalidation`, flow `provider-credential-recovery`). The trash transaction supersedes pending and running meter jobs, clearing their job leases. The account permit remains held until the outstanding request finishes or its permit expires. Clearing `purge_warning_sent_at` lets a region trashed again be warned again.
 
 ## Tests
 

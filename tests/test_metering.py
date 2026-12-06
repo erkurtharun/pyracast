@@ -13,9 +13,9 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import close_old_connections, connection, connections
 from django.utils import timezone
 
-from pyracast.accounts.authorization import Member
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership, Tenant
-from pyracast.epias import EpiasClient, EpiasDay, EpiasError, EpiasPlant, EpiasReading
+from pyracast.epias import EpiasDay, EpiasError, EpiasPlant, EpiasReading
 from pyracast.forecasts.models import RequestAttempt
 from pyracast.metering.jobs import (
     LEASE_DURATION,
@@ -23,6 +23,7 @@ from pyracast.metering.jobs import (
     pending_epias_ids,
     run_epias_job,
 )
+from pyracast.metering.lookup import current_eic_lookup
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
@@ -31,7 +32,6 @@ from pyracast.metering.models import (
 )
 from pyracast.metering.operations import (
     connect_epias,
-    disconnect_epias,
 )
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
 from pyracast.metering.status import get_epias_status
@@ -47,6 +47,8 @@ from tests.support.metering import (
     connect,
     connected,
     day_data,
+    disconnect,
+    verify_queued_meter,
 )
 from tests.support.plant_operations import make_plant
 
@@ -56,7 +58,8 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def test_connection_scope_identity_and_missing_configuration(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    assert PROVIDER_PLANT.eic is not None
+    system, plant = make_plant(monkeypatch, eic=PROVIDER_PLANT.eic)
     client = FixtureClient()
     stranger = User.objects.create(username="stranger")
     with pytest.raises(PermissionDenied):
@@ -66,27 +69,32 @@ def test_connection_scope_identity_and_missing_configuration(
     with pytest.raises(PermissionDenied):
         get_epias_status(plant.pk, access=Member(stranger))
     with pytest.raises(PermissionDenied):
-        disconnect_epias(plant.pk, actor=stranger)
+        disconnect(plant, stranger)
     assert client.calls == 0
     assert get_epias_status(plant.pk, access=Member(system.member)).connected is False
-    disconnect_epias(plant.pk, actor=system.admin)
+    assert not disconnect(plant, system.admin)
     for kwargs, error in (
         ({"provider_plant_id": 0}, "invalid_epias_plant"),
         ({"provider_plant_id": True}, "invalid_epias_plant"),
         ({"expected_eic": ""}, "invalid_epias_plant"),
-        ({"provider_plant_id": 100}, "epias_plant_identity_mismatch"),
-        ({"expected_eic": "wrong"}, "epias_plant_identity_mismatch"),
+        ({"expected_eic": "48W0000000001234"}, "epias_plant_identity_mismatch"),
     ):
         values: dict[str, object] = {"provider_plant_id": 7, "expected_eic": PROVIDER_PLANT.eic}
         values.update(kwargs)
         with raises_code(error):
             connect_epias(
                 plant.pk,
-                actor=system.admin,
-                client=cast(EpiasClient, client),
+                access=Platform(system.admin),
+                parameters_revision=plant.parameters_revision,
+                connection_revision=None,
                 provider_plant_id=cast(int, values["provider_plant_id"]),
                 expected_eic=cast(str, values["expected_eic"]),
             )
+    verify_queued_meter(plant, system.admin, client, provider_plant_id=100)
+    lookup = current_eic_lookup(plant)
+    assert lookup is not None
+    assert lookup.manual_error == "epias_plant_identity_mismatch"
+    assert not EpiasConnection.objects.filter(plant=plant).exists()
     Plant.objects.filter(pk=plant.pk).update(current_configuration=None)
     with raises_code("configuration_unavailable"):
         connect(plant, system.admin)
@@ -99,7 +107,8 @@ def test_connection_scope_identity_and_missing_configuration(
 def test_connection_rechecks_changes_after_validation(
     monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    assert PROVIDER_PLANT.eic is not None
+    system, plant = make_plant(monkeypatch, eic=PROVIDER_PLANT.eic)
 
     def revoke() -> None:
         if change == "approval":
@@ -111,12 +120,12 @@ def test_connection_rechecks_changes_after_validation(
         else:
             Plant.objects.filter(pk=plant.pk).update(current_configuration=None)
 
-    if change == "admin":
-        with pytest.raises(PermissionDenied):
-            connect(plant, system.admin, FixtureClient(revoke))
-    else:
-        with raises_code("configuration_unavailable"):
-            connect(plant, system.admin, FixtureClient(revoke))
+    client = FixtureClient(revoke)
+    verify_queued_meter(plant, system.admin, client)
+    assert client.calls == 1
+    lookup = current_eic_lookup(plant)
+    assert lookup is not None
+    assert not hasattr(lookup, "verification")
     assert not EpiasConnection.objects.exists()
 
 
@@ -165,11 +174,16 @@ def test_daily_reconciliation_preserves_acquisitions_and_history(
     assert status.archived_days == 1
     assert status.last_success_at is not None
     assert RequestAttempt.objects.count() == requests
-    disconnect_epias(plant.pk, actor=system.admin)
+    disconnect(plant, system.admin)
     assert get_epias_status(plant.pk, access=Member(system.member)).connected is False
     event = PlantEvent.objects.get(plant=plant, action="epias_disconnected")
     assert event.actor_id == system.admin.pk
-    assert event.details == {"provider_plant_id": 7, "eic": linked.eic, "revision": 1}
+    assert event.details == {
+        "provider_plant_id": 7,
+        "eic": linked.eic,
+        "revision": 1,
+        "origin": "platform",
+    }
     assert enqueue_due_epias_jobs(now=next_day) == []
     assert EpiasSnapshot.objects.filter(pk=acquisitions[1].pk).exists()
     monkeypatch.setattr(timezone, "now", lambda: next_day + timedelta(hours=1))
@@ -287,7 +301,7 @@ def test_publication_rechecks_revocation_and_deletion(
         elif change == "configuration":
             Plant.objects.filter(pk=plant.pk).update(current_configuration=None)
         elif change == "disconnect":
-            disconnect_epias(plant.pk, actor=system.admin)
+            disconnect(plant, system.admin)
         else:
             linked.delete()
         return day_data(provider, day)
@@ -444,7 +458,7 @@ def test_reconnection_same_clock_starts_new_jobs_and_hides_previous_mapping(
     job = EpiasCollectionJob.objects.first()
     assert job is not None
     assert run_epias_job(job.pk, fetch=day_data, now=NOW)
-    disconnect_epias(plant.pk, actor=system.admin)
+    disconnect(plant, system.admin)
     reconnected = connect(plant, system.admin)
     assert reconnected.revision == linked.revision + 1
     assert EpiasCollectionJob.objects.filter(status="pending").count() == 90

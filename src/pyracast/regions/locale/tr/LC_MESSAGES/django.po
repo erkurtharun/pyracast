@@ -62,9 +62,6 @@ msgstr "Konum değişikliğini onayla"
 msgid "Approve plant"
 msgstr "Santrali onayla"
 
-msgid "Approve the plant's current technical details before connecting."
-msgstr "Bağlamadan önce santralin güncel teknik bilgilerini onaylayın."
-
 msgid "Approved"
 msgstr "Onaylandı"
 
@@ -103,9 +100,6 @@ msgstr "İptal edildi"
 
 msgid "Enter a number greater than zero."
 msgstr "Sıfırdan büyük bir sayı girin."
-
-msgid "Change EPİAŞ connection"
-msgstr "EPİAŞ bağlantısını değiştir"
 
 msgid "Check notification worker availability and the delivery deadline."
 msgstr ""
@@ -172,13 +166,6 @@ msgstr ""
 msgid "Connected"
 msgstr "Bağlı"
 
-msgid ""
-"Connecting verifies the identifiers with EPİAŞ and queues initial production"
-" collection."
-msgstr ""
-"Bağlantı, kimlikleri EPİAŞ üzerinden doğrular ve ilk üretim verisi toplama "
-"işini sıraya alır."
-
 msgid "Connection"
 msgstr "Bağlantı"
 
@@ -226,7 +213,7 @@ msgid "Disconnect EPİAŞ"
 msgstr "EPİAŞ bağlantısını kes"
 
 msgid "Disconnected"
-msgstr "Bağlı değil"
+msgstr "Bağlantı kesildi"
 
 msgid "Done"
 msgstr "Tamamlandı"
@@ -234,15 +221,8 @@ msgstr "Tamamlandı"
 msgid "EPİAŞ connection disconnected. Saved production remains available."
 msgstr "EPİAŞ bağlantısı kesildi. Kayıtlı üretim verileri erişilebilir kalır."
 
-msgid "EPİAŞ connection saved. Initial production collection is queued."
-msgstr ""
-"EPİAŞ bağlantısı kaydedildi. İlk üretim verisi toplama işi sıraya alındı."
-
 msgid "EPİAŞ is currently unavailable. Try connecting again later."
 msgstr "EPİAŞ şu anda kullanılamıyor. Daha sonra yeniden bağlanmayı deneyin."
-
-msgid "EPİAŞ plant"
-msgstr "EPİAŞ santrali"
 
 msgid "EPİAŞ plant ID"
 msgstr "EPİAŞ santral kimliği"
@@ -270,9 +250,6 @@ msgstr "Mevcut konumdan farklı bir konum girin."
 
 msgid "Enter an API key for the new account."
 msgstr "Yeni hesap için bir API anahtarı girin."
-
-msgid "Enter the plant's 16-character EIC to confirm its identity."
-msgstr "Santralin kimliğini doğrulamak için 16 karakterli EIC kodunu girin."
 
 msgid "Epias provider failure"
 msgstr "EPİAŞ sağlayıcı hatası"
@@ -540,9 +517,6 @@ msgstr "Yapılandırılmadı"
 
 msgid "Not confirmed"
 msgstr "Doğrulanmadı"
-
-msgid "Not connected to EPİAŞ."
-msgstr "EPİAŞ bağlantısı yok."
 
 msgid "Not sent"
 msgstr "Gönderilmedi"
@@ -906,9 +880,6 @@ msgstr "Revizyon"
 
 msgid "Running"
 msgstr "Çalışıyor"
-
-msgid "Save EPİAŞ connection"
-msgstr "EPİAŞ bağlantısını kaydet"
 
 msgid "Save limit"
 msgstr "Sınırı kaydet"
@@ -2322,9 +2293,6 @@ msgstr "Kaldırılacak bir sağlayıcı beklemesi yok."
 
 msgid "This plant is not connected to EPİAŞ."
 msgstr "Bu santral EPİAŞ'a bağlı değil."
-
-msgid "This plant is already connected to this EPİAŞ plant. Nothing changed."
-msgstr "Bu santral zaten bu EPİAŞ santraline bağlı. Hiçbir şey değişmedi."
 
 msgid "Fixture accounts are available only in development."
 msgstr "Deneme hesapları yalnızca geliştirme ortamında kullanılabilir."
@@ -3944,3 +3912,92 @@ msgid "%(counter)s visit"
 msgid_plural "%(counter)s visits"
 msgstr[0] "%(counter)s ziyaret"
 msgstr[1] "%(counter)s ziyaret"
+
+msgid "Production data"
+msgstr "Üretim verisi"
+
+msgid "Not connected"
+msgstr "Bağlı değil"
+
+msgid "Checking EIC"
+msgstr "EIC kontrol ediliyor"
+
+#, python-format
+msgid "EIC matched: %(name)s"
+msgstr "EIC eşleşti: %(name)s"
+
+msgid "EIC not found"
+msgstr "EIC bulunamadı"
+
+msgid "EIC matches several plants"
+msgstr "EIC birden çok santralle eşleşti"
+
+msgid "EIC connected to another plant:"
+msgstr "EIC başka santrale bağlı:"
+
+msgid "EIC connected to another plant."
+msgstr "EIC başka santrale bağlı."
+
+msgid "EIC also declared for"
+msgstr "EIC başka santralde de bildirildi:"
+
+msgid "EIC check failed"
+msgstr "EIC kontrol edilemedi"
+
+msgctxt "production lookup"
+msgid "Retry"
+msgstr "Yeniden dene"
+
+msgid "Connected · Review EIC match"
+msgstr "Bağlı · EIC eşleşmesini kontrol edin"
+
+msgid "Waiting for production readings"
+msgstr "Üretim verisi bekleniyor"
+
+msgid "Review previous connection"
+msgstr "Önceki bağlantıyı kontrol edin"
+
+msgid "Connect"
+msgstr "Bağla"
+
+msgid "Reconnect"
+msgstr "Yeniden bağla"
+
+msgid "Real-time"
+msgstr "Gerçek zamanlı"
+
+msgid "Settlement"
+msgstr "Uzlaştırma"
+
+#, python-format
+msgid "%(count)s day · latest %(date)s"
+msgid_plural "%(count)s days · latest %(date)s"
+msgstr[0] "%(count)s gün · son gün %(date)s"
+msgstr[1] "%(count)s gün · son gün %(date)s"
+
+#, python-format
+msgid "%(count)s day from file"
+msgid_plural "%(count)s days from file"
+msgstr[0] "Dosyadan %(count)s gün"
+msgstr[1] "Dosyadan %(count)s gün"
+
+msgid "Market data is temporarily unavailable."
+msgstr "Piyasa verisi geçici olarak kullanılamıyor."
+
+msgid "Production jobs waiting"
+msgstr "Bekleyen üretim işleri"
+
+msgid "Production jobs running"
+msgstr "Çalışan üretim işleri"
+
+msgid "EIC checks waiting"
+msgstr "Bekleyen EIC kontrolleri"
+
+msgid "EIC checks running"
+msgstr "Çalışan EIC kontrolleri"
+
+msgid "Market request running"
+msgstr "Piyasa isteği işleniyor"
+
+msgid "Market request waiting for a worker"
+msgstr "Piyasa isteği işlenmeyi bekliyor"

@@ -537,6 +537,12 @@ CASES: dict[str, Case] = {
         "EPİAŞ santral kimliği ile EIC eşleşmedi. Her iki kimliği denetleyin.",
         domain("DomainError", "epias_plant_identity_mismatch"),
     ),
+    "eic_connected_elsewhere": Case(
+        400,
+        "EIC connected to another plant.",
+        "EIC başka santrale bağl\u0131.",
+        domain("DomainError", "eic_connected_elsewhere"),
+    ),
     "incident_closed": Case(
         400,
         "This outage is no longer ongoing.",
@@ -1384,7 +1390,14 @@ def test_error_vocabulary_and_body_are_exported_to_openapi() -> None:
 
     schema = json.loads(OPENAPI.read_text(encoding="utf-8"))
     components = schema["components"]["schemas"]
-    assert components["ErrorCode"]["enum"] == [code.value for code in ErrorCode]
+    console_only = {
+        ErrorCode.INVALID_EPIAS_PLANT,
+        ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH,
+        ErrorCode.EIC_CONNECTED_ELSEWHERE,
+    }
+    assert components["ErrorCode"]["enum"] == [
+        code.value for code in ErrorCode if code not in console_only
+    ]
     error = components["Error"]
     assert error["required"] == ["code", "message"]
     assert error["properties"]["code"] == {"$ref": "#/components/schemas/ErrorCode"}

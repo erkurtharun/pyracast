@@ -115,8 +115,9 @@ def current_configuration(plant: Plant) -> PlantConfiguration:
 def _save_configuration(
     actor: User, plant: Plant, region: Region, parameters: PlantParameters
 ) -> None:
+    previous_configuration = plant.current_configuration_id
     _activate_configuration(actor, plant, region, parameters)
-    _enqueue_initial_metering(plant)
+    _enqueue_initial_metering(plant, previous_configuration)
 
 
 def _activate_configuration(
@@ -149,10 +150,12 @@ def _activate_configuration(
     )
 
 
-def _enqueue_initial_metering(plant: Plant) -> None:
-    from pyracast.metering.models import EpiasConnection
+def _enqueue_initial_metering(plant: Plant, previous_configuration: int | None) -> None:
+    from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
     from pyracast.metering.scheduler import enqueue_connection
 
+    if previous_configuration is not None:
+        EpiasCollectionJob.supersede_configuration(previous_configuration)
     connection = EpiasConnection.objects.filter(plant=plant, enabled=True).first()
     if connection is not None:
         enqueue_connection(connection, timezone.now(), initial=True)
@@ -272,6 +275,8 @@ def _save_plant_parameters(
     *,
     earliest_day: date | None,
 ) -> bool:
+    from pyracast.metering.models import EicLookup, EpiasConnection
+
     if block := plant_edit_block(region):
         raise DomainError(ErrorCode.PLANT_EDIT_BLOCKED, EDIT_BLOCK_MESSAGES[block])
     current = declared_parameters(plant)
@@ -295,15 +300,35 @@ def _save_plant_parameters(
             % {"date": date_format(earliest_day, "j F Y")},
             field="production_start",
         )
+    previous_eic = current.eic if current is not None else ""
+    previous_revision = plant.parameters_revision
+    changed = current != parameters
+    manages_lookup = changed and (current is not None or bool(parameters.eic))
+    held = None
+    if manages_lookup:
+        held_eic = EpiasConnection.objects.filter(plant=plant).values_list("eic", flat=True).first()
+        EicLookup.lock_codes(previous_eic, parameters.eic, held_eic or "")
+        if held_eic is not None:
+            held = EpiasConnection.objects.select_for_update().get(plant=plant)
     _rename(actor, plant, region, parameters.name)
+    activated = False
     if current is None or current.declared() != parameters.declared() or rebound:
         if approved:
-            _save_configuration(actor, plant, region, parameters)
+            _activate_configuration(actor, plant, region, parameters)
+            activated = True
         else:
             _submit(actor, plant, parameters)
-    if current is not None and current != parameters:
+    if current is not None and changed:
         plant.parameters_revision += 1
         plant.save(update_fields=("parameters_revision",))
+    if manages_lookup:
+        if held is not None and previous_eic != parameters.eic and held.eic != parameters.eic:
+            held.release_declaration()
+        EicLookup.record_declaration(
+            plant.pk, previous_revision, plant.parameters_revision, parameters.eic
+        )
+    if activated:
+        _enqueue_initial_metering(plant, configuration.pk if configuration is not None else None)
     return True
 
 
@@ -394,5 +419,4 @@ def request_calibration(
             capacity=capacity,
             comparison=current_activation(plant, configuration),
             requested_by=actor,
-            manual=True,
         )

@@ -109,7 +109,6 @@ BACK_EDGES: dict[tuple[str, str], str] = {
     ("plants.measurements", "metering.models"): "plant analytics read metering and incidents",
     ("plants.operations", "metering.models"): "plant configuration schedules metering",
     ("plants.operations", "metering.scheduler"): "plant configuration schedules metering",
-    ("plants.preparation", "metering.models"): "plant analytics read metering",
     ("plants.production", "metering.models"): "the production read returns serialized rows",
     ("plants.production", "plants.serializers"): "the production read returns serialized rows",
     ("providers", "connections.contracts"): "adapters take the binding row",

@@ -1,6 +1,9 @@
 import json
 import re
 import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -31,6 +34,10 @@ CREDENTIALS_REJECTED = "epias_credentials_rejected"
 
 
 class EpiasCall(StrEnum):
+    REALTIME_DIRECTORY = "realtime_directory"
+    SETTLEMENT_DIRECTORY = "settlement_directory"
+    REALTIME_GENERATION = "realtime_generation"
+    SETTLEMENT_INJECTION = "settlement_injection"
     SIGN_IN = "sign_in"
     PLANT_LIST = "plant_list"
     UNITS_BY_PLANT = "units_by_plant"
@@ -135,7 +142,23 @@ def kgup_day_bounds(target_date: date) -> tuple[datetime, datetime]:
     )
 
 
+_request_guard: ContextVar[Callable[[], None] | None] = ContextVar(
+    "epias_request_guard", default=None
+)
+
+
+@contextmanager
+def guard_requests(check: Callable[[], None]) -> Iterator[None]:
+    handle = _request_guard.set(check)
+    try:
+        yield
+    finally:
+        _request_guard.reset(handle)
+
+
 def _before(deadline: float | None) -> None:
+    if check := _request_guard.get():
+        check()
     if deadline is not None and time.monotonic() >= deadline:
         raise EpiasError("epias_deadline_exceeded")
 
@@ -383,12 +406,13 @@ class EpiasClient:
             ),
         )
 
-    def _tgt(self) -> str:
+    def _tgt(self, deadline: float | None) -> str:
         with self._ticket_lock:
             if self._rejected:
                 raise EpiasCredentialsError(CREDENTIALS_REJECTED)
             if self._ticket and time.monotonic() < self._ticket_expires:
                 return self._ticket
+            _before(deadline)
             answer = self._request(
                 "POST",
                 AUTH_URL,
@@ -415,7 +439,7 @@ class EpiasClient:
     ) -> dict[str, object]:
         """``deadline`` is a ``time.monotonic()`` value after which no request is sent."""
         _before(deadline)
-        ticket = self._tgt()
+        ticket = self._tgt(deadline)
         _before(deadline)
         answer = self._request(
             "GET" if body is None else "POST",
@@ -583,11 +607,13 @@ class EpiasClient:
             tuple(hours[stamp] for stamp in sorted(hours)),
         )
 
-    def list_plants(self) -> tuple[EpiasPlant, ...]:
-        return self._list_plants("powerplant-list")
+    def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
+        return self._list_plants("powerplant-list", EpiasCall.REALTIME_DIRECTORY, deadline)
 
-    def list_settlement_plants(self) -> tuple[EpiasPlant, ...]:
-        return self._list_plants("injection-quantity-powerplant-list")
+    def list_settlement_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
+        return self._list_plants(
+            "injection-quantity-powerplant-list", EpiasCall.SETTLEMENT_DIRECTORY, deadline
+        )
 
     def resolve_settlement_plant(self, eic: str) -> EpiasPlant | None:
         matches = matching_plants(self.list_settlement_plants(), eic)
@@ -595,8 +621,10 @@ class EpiasClient:
             raise EpiasError("ambiguous_epias_eic")
         return matches[0] if matches else None
 
-    def _list_plants(self, endpoint: str) -> tuple[EpiasPlant, ...]:
-        items = self._data(endpoint).get("items")
+    def _list_plants(
+        self, endpoint: str, call: EpiasCall, deadline: float | None
+    ) -> tuple[EpiasPlant, ...]:
+        items = self._data(endpoint, deadline=deadline, call=call).get("items")
         if not isinstance(items, list) or len(items) > 100_000:
             raise EpiasError("invalid_epias_schema")
         result: list[EpiasPlant] = []
@@ -655,6 +683,7 @@ class EpiasClient:
                     "page": {"number": number, "size": self._page_size},
                 },
                 deadline,
+                call=EpiasCall(source_kind),
             )
             page = _object(payload.get("page"))
             if (

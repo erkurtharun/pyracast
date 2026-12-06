@@ -15,7 +15,7 @@ from pyracast.accounts.models import OutboundMail, OutboundMailKind
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.errors import MESSAGES, ConflictError, ErrorCode
 from pyracast.forecasts.models import CollectionJob
-from pyracast.metering.models import EpiasCollectionJob
+from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.method_forecasts.scheduler import _pending
@@ -37,7 +37,7 @@ from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatu
 from pyracast.regions.operations import configure_binding, correct_location, submit_region
 from pyracast.regions.review import SETUP_CHANGED
 from tests.support.domain import declared_start
-from tests.support.metering import FixtureClient, connect
+from tests.support.metering import PROVIDER_PLANT, FixtureClient, verify_queued_meter
 from tests.support.method_email import issue
 from tests.support.method_issues import HISTORY_FROM, enrol_capacity
 from tests.support.notifications import LOCAL_MAIL, member_set
@@ -399,16 +399,19 @@ def test_approved_plant_can_save_technical_details_and_connect_metering(
     site_free.region.refresh_from_db()
     assert plant_edit_block(site_free.region) is None
 
+    assert PROVIDER_PLANT.eic is not None
+    start = declared_start(site_free.plant) - timedelta(days=1)
     plant = revise_plant(
         Member(site_free.member),
         site_free.tenant.pk,
         site_free.region.pk,
         site_free.plant.pk,
         PlantParameters(
-            production_start=declared_start(site_free.plant),
+            production_start=start,
             mounting_type="fixed",
             name=site_free.plant.name,
             inverter_capacity_mw=110,
+            eic=PROVIDER_PLANT.eic,
         ),
     )
     configuration = plant.configurations.get(revision=2)
@@ -422,7 +425,12 @@ def test_approved_plant_can_save_technical_details_and_connect_metering(
     assert configuration.binding_id is None
 
     metering = FixtureClient()
-    connection = connect(plant, site_free.operator, metering)
+    verify_queued_meter(plant, site_free.operator, metering)
+    connection = EpiasConnection.objects.get(plant=plant)
     assert connection.enabled
     assert metering.calls == 1
-    assert EpiasCollectionJob.objects.filter(connection=connection).count() == 90
+    assert list(
+        EpiasCollectionJob.objects.filter(connection=connection).values_list(
+            "target_date", flat=True
+        )
+    ) == [start]

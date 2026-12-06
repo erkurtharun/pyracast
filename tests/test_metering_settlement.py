@@ -16,7 +16,8 @@ from pyracast.epias import (
 )
 from pyracast.metering.jobs import pending_epias_ids, run_epias_job
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection, EpiasSnapshot
-from pyracast.metering.scheduler import enqueue_due_epias_jobs
+from pyracast.metering.scheduler import enqueue_due_epias_jobs, settlement_candidate
+from pyracast.metering.settlement_directory import refresh_settlement_directory
 from pyracast.plants.models import Plant, ProductionObservation
 from pyracast.regions.models import Region
 from tests.support.domain import NOW
@@ -91,6 +92,9 @@ def test_unpublished_and_partial_settlement_remain_missing_and_reconcile_in_next
     revised = EpiasCollectionJob.objects.get(
         pk__in=identifiers, source_kind="settlement_injection", target_date=job.target_date
     )
+    EpiasCollectionJob.objects.filter(pk__in=identifiers, source_kind="realtime_generation").update(
+        status="succeeded"
+    )
     rows = (
         ()
         if empty
@@ -136,7 +140,9 @@ def test_existing_connections_resolve_eic_outside_locks_with_daily_bound_and_rev
     calls: list[str] = []
 
     class Resolver(SettlementClient):
-        def list_settlement_plants(self) -> tuple[EpiasPlant, ...]:
+        def list_settlement_plants(
+            self, *, deadline: float | None = None
+        ) -> tuple[EpiasPlant, ...]:
             assert not connection.in_atomic_block
             calls.append("list")
             if outcome == "failure":
@@ -145,21 +151,31 @@ def test_existing_connections_resolve_eic_outside_locks_with_daily_bound_and_rev
                 EpiasConnection.objects.filter(pk=linked.pk).update(revision=2, eic="changed-eic")
             return () if outcome == "missing" else (SETTLEMENT,)
 
-    monkeypatch.setattr("pyracast.metering.scheduler.get_epias_client", lambda: Resolver())
-    identifiers = enqueue_due_epias_jobs(now=NEXT_NIGHT + timedelta(hours=1))
+    monkeypatch.setattr("pyracast.metering.settlement_directory.get_epias_client", Resolver)
+    now = NEXT_NIGHT + timedelta(hours=1)
+    identifiers = enqueue_due_epias_jobs(now=now)
+    assert len(identifiers) == 7
+    assert calls == []
+    EpiasCollectionJob.objects.filter(pk__in=identifiers).update(status="succeeded")
+    refresh_settlement_directory(linked.pk, now=now)
     linked.refresh_from_db()
     assert linked.settlement_plant_id == (7001 if outcome == "resolved" else None)
-    expected_jobs = 97 if outcome == "revision_changed" else 19 if outcome == "resolved" else 7
-    assert len(identifiers) == expected_jobs
     if outcome == "resolved":
         settlement_jobs = EpiasCollectionJob.objects.filter(source_kind="settlement_injection")
         assert settlement_jobs.count() == 12
         assert settlement_jobs.earliest("target_date").target_date == date(2025, 11, 1)
         assert settlement_jobs.latest("target_date").period_end_day == date(2026, 10, 31)
         assert EpiasCollectionJob.objects.filter(source_kind="realtime_generation").count() == 97
-    if outcome != "revision_changed":
-        assert enqueue_due_epias_jobs(now=NEXT_NIGHT + timedelta(hours=2)) == identifiers
-        assert calls == (["list", "list"] if outcome == "failure" else ["list"])
+    assert calls == ["list"]
+    if outcome == "failure":
+        assert linked.settlement_checked_at is not None
+        assert settlement_candidate(now + timedelta(minutes=30)) is None
+        refresh_settlement_directory(
+            linked.pk, now=linked.settlement_checked_at + timedelta(days=1)
+        )
+        assert calls == ["list", "list"]
+    if outcome in {"resolved", "missing"}:
+        assert settlement_candidate(now + timedelta(hours=2)) is None
     assert (linked.settlement_checked_at is None) == (outcome == "revision_changed")
 
 
@@ -231,7 +247,7 @@ def test_settlement_discovery_stops_before_http_when_configuration_is_unavailabl
     def forbidden() -> EpiasClient:
         pytest.fail("Unavailable configurations must not access provider credentials.")
 
-    monkeypatch.setattr("pyracast.metering.scheduler.get_epias_client", forbidden)
-    assert enqueue_due_epias_jobs(now=NOW + timedelta(days=1)) == []
+    monkeypatch.setattr("pyracast.metering.settlement_directory.get_epias_client", forbidden)
+    assert not refresh_settlement_directory(linked.pk, now=NEXT_NIGHT)
     linked.refresh_from_db()
     assert linked.settlement_checked_at is None

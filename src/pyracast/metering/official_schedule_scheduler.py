@@ -42,11 +42,6 @@ PUBLICATION_GAPS = (EpiasJobError.UNPUBLISHED_DATA, EpiasJobError.PARTIAL_DATA)
 _RETURNING_JOBS = Q(automatic_returns__gt=0, recheck_requested_at__isnull=True)
 
 
-def days_begun(now: datetime) -> Q:
-    # A plan is requested only from its own delivery day.
-    return Q(target_date__lte=now.astimezone(TIMEZONE).date())
-
-
 def schedule_plants() -> QuerySet[Plant]:
     return Plant.objects.active().filter(
         approved_at_current_revision("region__"), region__timezone=TIMEZONE.key

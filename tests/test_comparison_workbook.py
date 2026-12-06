@@ -72,14 +72,14 @@ def test_first_kgup_and_company_keep_their_labels_values_and_access_in_compariso
         (
             "first_kgup",
             12,
-            "İlk KGÜP" if language == "tr" else "First KGÜP",
-            "İlk KGÜP (MWh)" if language == "tr" else "First KGÜP (MWh)",
+            "\u0130lk KGÜP" if language == "tr" else "First KGÜP",
+            "\u0130lk KGÜP (MWh)" if language == "tr" else "First KGÜP (MWh)",
         ),
         (
             "company",
             14,
             "Bildirilen plan" if language == "tr" else "Submitted plan",
-            "Santral planı (MWh)" if language == "tr" else "Plant plan (MWh)",
+            "Santral plan\u0131 (MWh)" if language == "tr" else "Plant plan (MWh)",
         ),
     ):
         query = dates | {"plan_mode": "live", "plan_source": source}

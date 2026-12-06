@@ -8,6 +8,21 @@ from drf_spectacular.settings import spectacular_settings
 from rest_framework import serializers
 
 from pyracast.api.permissions import ROUTE_POLICIES, Access, Policy
+from pyracast.errors import ErrorCode
+from pyracast.plants.models import PlantEventAction
+
+_CONSOLE_ONLY_CHOICES = {
+    "ErrorCode": frozenset(
+        {
+            ErrorCode.INVALID_EPIAS_PLANT,
+            ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH,
+            ErrorCode.EIC_CONNECTED_ELSEWHERE,
+        }
+    ),
+    "PlantEventActionEnum": frozenset(
+        {PlantEventAction.EPIAS_CONNECTED, PlantEventAction.EPIAS_DISCONNECTED}
+    ),
+}
 
 REFUSALS = {
     "400": "The request input was refused.",
@@ -109,16 +124,19 @@ def error_components(result: dict[str, Any], **_kwargs: Any) -> dict[str, Any]:
 
 
 def stored_vocabularies(result: dict[str, Any], **kwargs: object) -> dict[str, Any]:
-    """Publish every enumeration of ENUM_NAME_OVERRIDES, also those no customer endpoint uses."""
     schemas = result.setdefault("components", {}).setdefault("schemas", {})
     for name, path in spectacular_settings.ENUM_NAME_OVERRIDES.items():
         choices = deep_import_string(path) if isinstance(path, str) else None
         if (
-            name not in schemas
+            (name not in schemas or name in _CONSOLE_ONLY_CHOICES)
             and isinstance(choices, type)
             and issubclass(choices, models.TextChoices)
         ):
-            schema = build_choice_field(serializers.ChoiceField(choices=choices.choices))
+            excluded = _CONSOLE_ONLY_CHOICES.get(name, frozenset())
+            published = [
+                (value, label) for value, label in choices.choices if value not in excluded
+            ]
+            schema = build_choice_field(serializers.ChoiceField(choices=published))
             schema.pop("x-spec-enum-id", None)
             schemas[name] = schema
     result["components"]["schemas"] = dict(sorted(schemas.items()))

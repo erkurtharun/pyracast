@@ -422,7 +422,7 @@ class ForecastTimeField(SingleQueryValue, serializers.RegexField):
 
 
 _CUSTOMER_PLAN_SOURCES: dict[PlanSource, str] = {
-    "epias_first_kgup": "epias_first_kgup",
+    "epias_first_kgup": "first_kgup",
     "company": "company",
 }
 _INTERNAL_PLAN_SOURCES = {public: internal for internal, public in _CUSTOMER_PLAN_SOURCES.items()}

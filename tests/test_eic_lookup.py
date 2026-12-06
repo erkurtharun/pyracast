@@ -29,15 +29,18 @@ from pyracast.accounts.models import (
     WorkspaceRole,
 )
 from pyracast.epias import EpiasCall, EpiasError, EpiasPlant
-from pyracast.metering import operations, scheduler
+from pyracast.metering import scheduler
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
     EpiasConnectionRevision,
+    EpiasJobStatus,
     EpiasSnapshot,
     EpiasSourceKind,
+    OfficialScheduleJob,
     OfficialScheduleMapping,
     OfficialScheduleSource,
+    ScheduleDiscoveryJob,
 )
 from pyracast.metering.official_schedule_scheduler import eligible_collection_mappings
 from pyracast.notifications.models import NotificationDelivery
@@ -62,6 +65,7 @@ from tests.support.calibration_preparation import add_days
 from tests.support.concurrency import behind_open_transaction, committed_elsewhere
 from tests.support.domain import make_system
 from tests.support.ob4 import site_free_approval
+from tests.support.official_schedule import stored_snapshot
 from tests.support.plant_training import actual_snapshot_for
 from tests.support.settlement_calibration import settlement
 
@@ -101,16 +105,10 @@ class Directories:
         self.calls.append("settlement")
         return self.settlement
 
-    def resolve_settlement_plant(self, eic: str) -> EpiasPlant | None:
-        matches = [plant for plant in self.list_settlement_plants() if plant.eic == eic]
-        return matches[0] if len(matches) == 1 else None
-
 
 @pytest.fixture
 def directories(monkeypatch: pytest.MonkeyPatch) -> Directories:
     provider = Directories()
-    monkeypatch.setattr(operations, "get_epias_client", lambda: provider)
-    monkeypatch.setattr(scheduler, "get_epias_client", lambda: provider, raising=False)
     if LOOKUP_ACTOR in register_actors(StubBroker()):
         monkeypatch.setattr(
             import_module("pyracast.metering.lookup"), "get_epias_client", lambda: provider
@@ -998,8 +996,12 @@ def test_disconnect_is_held_across_cycles_and_renames_until_verified_reconnect(
     queue_connection(admin, plant, action="epias_reconnect")
     assert directories.calls == ["realtime", "settlement"]
     cycle.check(lookup.pk)
-    linked.refresh_from_db()
-    assert (linked.enabled, linked.revision, linked.disconnected_by_id) == (True, 2, None)
+    reconnected = EpiasConnection.objects.get(pk=linked.pk)
+    assert (reconnected.enabled, reconnected.revision, reconnected.disconnected_by_id) == (
+        True,
+        2,
+        None,
+    )
     assert directories.calls == ["realtime", "settlement"] * 2
     assert list(
         PlantEvent.objects.filter(plant=plant, action="epias_connected")
@@ -1241,6 +1243,7 @@ def legacy_connection(
         plant=plant,
         provider_plant_id=REALTIME.id,
         settlement_plant_id=settlement_id,
+        settlement_checked_at=NOW,
         eic=EIC,
         name="Retained meter",
         connected_by=operator,
@@ -1275,6 +1278,14 @@ def test_a_legacy_enabled_feed_survives_an_unrelated_edit_or_declaring_its_eic(
         connection_revision=revision,
         plant_eic=EIC,
         pms_plant_id=971,
+    )
+    stored_snapshot(mapping, NOW.date(), NOW)
+    OfficialScheduleJob.objects.create(
+        mapping=mapping,
+        target_date=NOW.date(),
+        available_at=NOW,
+        status=EpiasJobStatus.SUCCEEDED,
+        attempts=1,
     )
     scheduler.enqueue_connection(linked, NOW, initial=True)
     jobs = EpiasCollectionJob.objects.filter(connection=linked)
@@ -1368,6 +1379,12 @@ def test_lookup_preserves_existing_positive_identity_and_enriches_only_a_missing
     admin, operator = verified_admin()
     approve(plant, admin)
     linked = legacy_connection(plant, operator, stored_settlement)
+    ScheduleDiscoveryJob.objects.create(
+        connection_revision=EpiasConnectionRevision.objects.get(connection=linked),
+        available_at=NOW,
+        status=EpiasJobStatus.SUCCEEDED,
+        attempts=1,
+    )
     scheduler.enqueue_connection(linked, NOW, initial=True)
     jobs = EpiasCollectionJob.objects.filter(connection=linked)
     initial = dict(jobs.values_list("pk", "status"))

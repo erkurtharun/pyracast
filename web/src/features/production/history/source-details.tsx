@@ -18,14 +18,13 @@ export function ProductionSourceDetails({ scope }: { scope: PlantScope }) {
                 {(source) => (
                     <>
                         <p>
-                            <strong>{source.name || "EPİAŞ"}</strong> ·{" "}
                             {source.connected
                                 ? t("connected")
                                 : t("not_connected")}
                         </p>
                         {!source.connected && <p>{t("source_disconnected")}</p>}
-                        {source.connected && source.last_error && (
-                            <Notice error>{source.last_error}</Notice>
+                        {source.update_failed && (
+                            <Notice error>{t("update_failed")}</Notice>
                         )}
                     </>
                 )}

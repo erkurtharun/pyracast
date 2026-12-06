@@ -20,7 +20,7 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Point
 from pyracast.plants.capacity import capacity_rows, history_start
-from pyracast.plants.measurements import select_plant_meter
+from pyracast.plants.measurements import MeterHourPolicy, select_plant_meter
 from pyracast.plants.models import MethodIssue, PlantCapacity, PlantMethodFacts
 
 from .assemble import (
@@ -148,6 +148,7 @@ def prepare(
     weather_ids: list[int] | None = None,
     target_days: tuple[date, ...] | None = None,
     meter_known_by: datetime | None = None,
+    meter_policy: MeterHourPolicy = MeterHourPolicy.COMPLETE_PAIRS,
 ) -> Prepared:
     plant, slot = site.plant, site.slot
     first = history_start(site.facts.history_from, site.capacity)
@@ -159,6 +160,7 @@ def prepare(
         meter_end if meter_known_by is None else meter_start,
         slot if meter_known_by is None else meter_known_by,
         snapshot_ids=snapshot_ids,
+        meter_policy=meter_policy,
     )
     meter = tuple(MeterHour(row.starts_at, row.energy_mwh) for row in rows)
     weather = tuple(_weather(site, as_of, weather_ids))
@@ -192,6 +194,8 @@ def prepare(
         "meter_snapshot_ids": sorted({row.snapshot.pk for row in rows if row.snapshot is not None}),
         "provider_outcomes": errors,
     }
+    if meter_policy != MeterHourPolicy.WHOLE_HOURS:
+        manifest["meter_policy"] = meter_policy.value
     if target_days is not None:
         manifest["target_days"] = [day.isoformat() for day in target_days]
     if meter_known_by is not None:
@@ -216,6 +220,7 @@ def prepare_recorded_issue(row: MethodIssue) -> Prepared:
         meter_known_by=(
             datetime.fromisoformat(stored["meter_known_by"]) if "meter_known_by" in stored else None
         ),
+        meter_policy=MeterHourPolicy(stored.get("meter_policy", MeterHourPolicy.WHOLE_HOURS)),
     )
 
 

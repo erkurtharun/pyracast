@@ -131,7 +131,7 @@ def test_settlement_only_automatically_prepares_and_pins_revision(
     stored_again(settlement(connection, config, date(2025, 1, 1)), readings=[None])
     run = prepare_calibration(plant.pk)
     assert run is not None
-    assert run.requested_by == system.member
+    assert run.requested_by is None
     assert run.window_end == date(2026, 11, 7)
     assert run.production_snapshot_ids == [s.pk for s in snapshots]
     later = settlement(connection, config, date(2026, 11, 7), value=27, minute=1)

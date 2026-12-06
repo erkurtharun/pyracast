@@ -1,9 +1,13 @@
 from dataclasses import dataclass
 from datetime import date, datetime
+from math import isfinite
+from zoneinfo import ZoneInfo
 
-from django.db.models import Count, Max, Min, Q, QuerySet
+from django.db.models import Count, DateField, ExpressionWrapper, Max, Min, Q, QuerySet, Value
+from django.db.models.functions import TruncDate
 
 from pyracast.accounts.authorization import WorkspaceAccess, authorize
+from pyracast.epias import TIMEZONE
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
@@ -14,6 +18,45 @@ from pyracast.metering.models import (
     EpiasState,
 )
 from pyracast.plants.models import Plant
+from pyracast.plants.operations import configuration_is_current
+
+
+@dataclass(frozen=True, slots=True)
+class ProductionSource:
+    connected: bool
+    update_failed: bool = False
+
+
+def production_source(plant_id: int, *, access: WorkspaceAccess) -> ProductionSource:
+    plant = (
+        Plant.objects.active().select_related("region", "current_configuration").get(pk=plant_id)
+    )
+    authorize(access, plant.region.tenant_id)
+    connection = EpiasConnection.objects.filter(plant=plant, enabled=True).first()
+    if connection is None:
+        return ProductionSource(connected=False)
+    configuration = plant.current_configuration
+    if configuration is None or not configuration_is_current(configuration):
+        return ProductionSource(connected=True)
+    previous_market_day = ExpressionWrapper(
+        TruncDate("scheduled_for", tzinfo=TIMEZONE) - Value(1), output_field=DateField()
+    )
+    status = (
+        EpiasCollectionJob.objects.filter(
+            connection=connection,
+            configuration=configuration,
+            connection_revision=connection.revision,
+            source_kind=EpiasSourceKind.REALTIME_GENERATION,
+            provider_plant__id=connection.provider_plant_id,
+            provider_plant__eic=connection.eic,
+            target_date=previous_market_day,
+        )
+        .exclude(status=EpiasJobStatus.SUPERSEDED)
+        .order_by("-target_date", "-scheduled_for", "-pk")
+        .values_list("status", flat=True)
+        .first()
+    )
+    return ProductionSource(connected=True, update_failed=status == EpiasJobStatus.FAILED)
 
 
 @dataclass(frozen=True)
@@ -132,3 +175,48 @@ def _source_identity(connection: EpiasConnection) -> Q:
             job__provider_plant__id=connection.settlement_plant_id,
         )
     return sources & Q(job__provider_plant__eic=connection.eic)
+
+
+def connection_reading_days(connection: EpiasConnection, now: datetime) -> set[date]:
+    configuration = connection.plant.current_configuration
+    if configuration is None:
+        return set()
+    snapshots = (
+        EpiasSnapshot.objects.filter(
+            _source_identity(connection),
+            connection=connection,
+            configuration=configuration,
+            collected_at__lte=now,
+            available_at__lte=now,
+        )
+        .exclude(Q(job__status=EpiasJobStatus.SUPERSEDED) | Q(readings=[]))
+        .values_list("readings", flat=True)
+        .iterator(chunk_size=100)
+    )
+    zone = ZoneInfo(configuration.timezone)
+    days: set[date] = set()
+    for readings in snapshots:
+        for row in readings:
+            if (
+                not isinstance(row, dict)
+                or row.get("total_mwh") is None
+                or row.get("reported") is False
+            ):
+                continue
+            try:
+                start = datetime.fromisoformat(row["period_start"])
+                end = datetime.fromisoformat(row["period_end"])
+                energy = float(row["total_mwh"])
+            except KeyError, OverflowError, TypeError, ValueError:
+                continue
+            if (
+                isfinite(energy)
+                and energy >= 0
+                and start.tzinfo is not None
+                and end.tzinfo is not None
+                and start < end <= now
+            ):
+                day = start.astimezone(zone).date()
+                if day >= configuration.production_start:
+                    days.add(day)
+    return days

@@ -15,7 +15,8 @@ from pyracast.epias import AUTH_URL, BASE_URL, EpiasClient
 from pyracast.forecasts.models import DispatcherStatus, ForecastSnapshot
 from pyracast.metering import scheduler as metering_scheduler
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
-from pyracast.metering.scheduler import enqueue_due_epias_jobs
+from pyracast.metering.scheduler import enqueue_due_epias_jobs, settlement_candidate
+from pyracast.metering.settlement_directory import refresh_settlement_directory
 from pyracast.orchestration import dispatcher as command
 from pyracast.orchestration.kinds import METERING, OFFICIAL_SCHEDULE_DISCOVERY
 from pyracast.plants import automation
@@ -242,7 +243,13 @@ def test_due_connections_share_one_settlement_list_request(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, _, first = connected(monkeypatch)
-    second = connect(sibling_plant(system), system.admin)
+    second = EpiasConnection.objects.create(
+        plant=sibling_plant(system),
+        provider_plant_id=8,
+        eic="40X0000000000002",
+        name="Other provider plant",
+        connected_by=system.admin,
+    )
     EpiasConnection.objects.update(settlement_checked_at=None)
     lists: list[httpx.Request] = []
 
@@ -254,20 +261,27 @@ def test_due_connections_share_one_settlement_list_request(
         return httpx.Response(
             200,
             json={
-                "items": [{"id": 7001, "eic": PROVIDER_PLANT.eic, "name": "n", "shortName": "s"}]
+                "items": [
+                    {"id": 7001, "eic": PROVIDER_PLANT.eic, "name": "n", "shortName": "s"},
+                    {"id": 7002, "eic": second.eic, "name": "n", "shortName": "s"},
+                ]
             },
         )
 
     client = epias_client(httpx.MockTransport(handler))
-    monkeypatch.setattr("pyracast.metering.scheduler.get_epias_client", lambda: client)
-    enqueue_due_epias_jobs(now=NEXT_NIGHT + timedelta(hours=1))
+    monkeypatch.setattr("pyracast.metering.settlement_directory.get_epias_client", lambda: client)
+    now = NEXT_NIGHT + timedelta(hours=1)
+    enqueue_due_epias_jobs(now=now)
+    assert lists == []
+    EpiasCollectionJob.objects.update(status="succeeded")
+    assert refresh_settlement_directory(first.pk, now=now)
 
     assert len(lists) == 1
     assert set(
         EpiasConnection.objects.filter(pk__in=(first.pk, second.pk)).values_list(
             "settlement_plant_id", flat=True
         )
-    ) == {7001}
+    ) == {7001, 7002}
 
 
 def test_a_failed_settlement_lookup_is_retried_after_a_short_delay(
@@ -284,18 +298,23 @@ def test_a_failed_settlement_lookup_is_retried_after_a_short_delay(
         return httpx.Response(503)
 
     client = epias_client(httpx.MockTransport(handler))
-    monkeypatch.setattr("pyracast.metering.scheduler.get_epias_client", lambda: client)
+    monkeypatch.setattr("pyracast.metering.settlement_directory.get_epias_client", lambda: client)
     failed_at = NEXT_NIGHT + timedelta(hours=1)
     enqueue_due_epias_jobs(now=failed_at)
+    assert lists == []
+    EpiasCollectionJob.objects.update(status="succeeded")
+    assert not refresh_settlement_directory(linked.pk, now=failed_at)
     assert len(lists) == 1
     assert "code=epias_request_failed" in pyracast_logs.text
     linked.refresh_from_db()
     assert linked.settlement_plant_id is None
     assert linked.settlement_checked_at is not None
 
-    enqueue_due_epias_jobs(now=failed_at + timedelta(minutes=30))
+    assert settlement_candidate(failed_at + timedelta(minutes=30)) is None
     assert len(lists) == 1
-    enqueue_due_epias_jobs(now=failed_at + timedelta(hours=1))
+    assert not refresh_settlement_directory(
+        linked.pk, now=linked.settlement_checked_at + timedelta(days=1)
+    )
     assert len(lists) == 2
 
 

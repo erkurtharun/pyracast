@@ -191,6 +191,7 @@ def _mapping_error(error: EpiasError) -> str:
     if isinstance(error, EpiasCredentialsError):
         return _("EPİAŞ access is unavailable. Check the platform provider credentials.")
     known = {
+        "market_account_unavailable": _("Market data is temporarily unavailable."),
         "epias_schedule_identity_mismatch": _(
             "The organization, UEVÇB ID and EIC do not match the catalog on the effective date."
         ),

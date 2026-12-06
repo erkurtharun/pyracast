@@ -2,10 +2,8 @@ from datetime import datetime
 
 from django.db.models import Q, QuerySet
 
-from pyracast.background.lease import claimable, holding
-from pyracast.plants.models import active_plant
-from pyracast.regions.models import approved_at_current_revision
-from pyracast.update_clock import QUALIFIED_ZONES
+from pyracast.background.lease import holding
+from pyracast.plants.morning_work import available_slots, issuable_plant
 
 from .models import MethodSlotJob, SlotStatus
 
@@ -13,18 +11,11 @@ WAITING = (SlotStatus.PENDING, SlotStatus.RETRY)
 
 
 def issuable() -> Q:
-    return (
-        active_plant("plant__")
-        & approved_at_current_revision("plant__region__")
-        & Q(plant__region__timezone__in=QUALIFIED_ZONES)
-    )
+    return issuable_plant("plant__")
 
 
 def claimable_slots(now: datetime) -> QuerySet[MethodSlotJob]:
-    return MethodSlotJob.objects.filter(
-        Q(status__in=WAITING) | claimable(SlotStatus.RUNNING, now),
-        available_at__lte=now,
-    )
+    return MethodSlotJob.objects.filter(available_slots(now))
 
 
 def due_slot_jobs(now: datetime) -> QuerySet[MethodSlotJob]:

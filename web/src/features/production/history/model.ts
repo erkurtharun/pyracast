@@ -111,7 +111,6 @@ export function sameInterval(a: Bounds, b: Bounds) {
 export type RevertOutcome =
     { kind: "restore"; energy: number } | { kind: "remove" } | { kind: "none" };
 
-// The EPİAŞ value is named only for an exact reading no other entry overlaps; `rows` are the day's, this one included.
 export function revertOutcome(
     row: Pick<Interval, "starts_at" | "ends_at" | "provider_originals">,
     rows: readonly Pick<Interval, "observation">[],

@@ -17,7 +17,6 @@ from pyracast.forecasts.models import CollectionJob
 from pyracast.forecasts.scheduler import enqueue_due
 from pyracast.metering.jobs import claim_epias_job, pending_epias_ids, run_epias_job
 from pyracast.metering.models import EpiasCollectionJob
-from pyracast.metering.operations import disconnect_epias
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.plants import training
@@ -28,7 +27,7 @@ from pyracast.trash import trash_region
 from tests.support.domain import NOW, FakeAdapter, make_system
 from tests.support.invariants import lease_violations
 from tests.support.jobs import calculate, collect
-from tests.support.metering import connected, day_data
+from tests.support.metering import connected, day_data, disconnect
 from tests.support.notification_transmission import replying
 from tests.support.notifications import SLOT, ready
 from tests.support.plant_operations import make_plant, request_run
@@ -234,7 +233,7 @@ def test_metering_lease_writers_keep_the_lease_with_the_running_status(
     assert lease_violations() == CLEAN
 
     assert claim_epias_job(fourth.pk, NOW) is not None
-    disconnect_epias(plant.pk, actor=system.admin)
+    disconnect(plant, system.admin)
     fourth.refresh_from_db()
     assert fourth.status == "superseded"
     assert lease_violations() == CLEAN

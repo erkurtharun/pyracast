@@ -5,7 +5,7 @@ from datetime import date, datetime
 from pyracast.forecast_method.contract import Member
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.measurements import select_plant_meter
-from pyracast.plants.models import MethodIssue, MethodIssueStatus
+from pyracast.plants.models import MethodIssue, MethodIssueStatus, PlantConfiguration
 from pyracast.update_clock import catch_up_checks, window_checks
 
 from .assemble import daylight_starts, horizons, hours_on, slot_day
@@ -25,12 +25,22 @@ def checked_days(site: WeatherSite) -> tuple[date, ...]:
 
 
 def meter_day_complete(site: WeatherSite) -> bool:
-    plant = site.plant
-    today = slot_day(site.slot, plant.timezone)
+    configuration = (
+        PlantConfiguration.objects.filter(plant_id=site.facts.plant_id, created_at__lte=site.slot)
+        .order_by("-revision")
+        .values_list("production_start", "timezone")
+        .first()
+    )
+    if configuration is None:
+        return False
+    production_start, zone = configuration
+    today = slot_day(site.slot, zone)
     yesterday = today - DAY
-    start, end = local_day_bounds(yesterday, plant.timezone)
+    if yesterday < production_start:
+        return False
+    start, end = local_day_bounds(yesterday, zone)
     rows, _ = select_plant_meter(site.facts.plant, start, end, site.slot)
-    daylight = daylight_starts(plant.site, hours_on(yesterday, plant.timezone))
+    daylight = daylight_starts(site.plant.site, hours_on(yesterday, zone))
     return bool(daylight) and daylight <= {row.starts_at for row in rows}
 
 

@@ -67,11 +67,14 @@ def test_epias_queue_redelivery_archives_once_per_job(monkeypatch: pytest.Monkey
     monkeypatch.setattr("pyracast.metering.jobs.get_epias_client", lambda: FixtureClient())
     broker = StubBroker()
     actor = METERING.make_actor(broker)
-    assert dispatch_epias(actor) == 2
-    assert dispatch_epias(actor) == 2
+    assert dispatch_epias(actor) == 1
+    assert dispatch_epias(actor) == 0
+    actor.send(ready_ids[0])
     worker = Worker(broker, worker_threads=2, worker_timeout=100)
     worker.start()
     try:
+        broker.join(actor.queue_name, timeout=10000, fail_fast=True)
+        assert dispatch_epias(actor) == 1
         broker.join(actor.queue_name, timeout=10000, fail_fast=True)
         worker.join()
     finally:
