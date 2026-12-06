@@ -4,7 +4,6 @@ from typing import Any
 import segno
 from allauth.account.models import EmailAddress
 from allauth.mfa.models import Authenticator
-from allauth.mfa.recovery_codes.internal.auth import RecoveryCodes
 from allauth.mfa.totp.internal.auth import TOTP, generate_totp_secret, validate_totp_code
 from django.contrib.auth.models import User
 from django.contrib.auth.password_validation import validate_password
@@ -97,7 +96,7 @@ class Command(OperatorCommand):
         self.stdout.write(
             f"Platform administrator {address} is ready. Username: {user.username}.\n"
             "At the first sign-in, enter the code mailed to this address, then the authenticator "
-            "code; then save the recovery codes in Account settings."
+            "code; then add a passkey on the console's Passkeys page."
         )
 
     def eligible(self, address: str, *, lock: bool = False) -> User | None:
@@ -156,4 +155,3 @@ class Command(OperatorCommand):
                 verified=False,
             )
         TOTP.activate(user, secret)
-        RecoveryCodes.activate(user)

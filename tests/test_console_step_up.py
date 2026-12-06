@@ -35,7 +35,7 @@ from tests.support.account_sessions import (
     session_key,
 )
 from tests.support.api import verified_admin
-from tests.support.auth_lifecycle import totp_code
+from tests.support.auth_lifecycle import PASSWORD, totp_code
 from tests.support.step_up import call, with_proof
 
 pytestmark = pytest.mark.django_db
@@ -155,41 +155,62 @@ EVIDENCE: dict[str, tuple[str, float, bool, bool]] = {
 }
 
 
+@pytest.mark.django_db(databases=["default", "auth_cache"], transaction=True)
 @pytest.mark.parametrize("evidence", EVIDENCE)
 def test_the_console_and_the_api_agree_on_recent_mfa_evidence(evidence: str) -> None:
     method, age, reauthenticated, recent = EVIDENCE[evidence]
     NotificationSettings.objects.update_or_create(pk=1, defaults={"max_recipients": 5})
     client, user = verified_admin(confirmed=False)
+    user.set_password(PASSWORD)
+    user.save(update_fields=["password"])
+    client.force_login(user)
+    with_proof(client, user, "mfa", age=0, reauthenticated=False, **factor_of(user))
     extra = factor_of(user) if method == "mfa" else {}
-    RecoveryCodes.activate(user)
     if evidence != "sign-in only":
         with_proof(client, user, method, age=age, reauthenticated=reauthenticated, **extra)
 
-    api = client.get("/api/auth/browser/v1/account/authenticators/recovery-codes")
     console = client.post(
         reverse("admin:workspace_settings"), {"max_recipients": 8, "expected_max_recipients": 5}
     )
+    api = call(
+        client,
+        "post",
+        "account/password/change",
+        {"current_password": PASSWORD, "new_password": PASSWORD + "-new"},
+    )
 
+    assert api.status_code == 401
+    user.refresh_from_db()
     if recent:
-        assert api.status_code == 200
+        assert api.json()["meta"]["password_changed"] is True
+        assert user.check_password(PASSWORD + "-new")
         assert console.status_code == 302
         assert NotificationSettings.objects.get().max_recipients == 8
     else:
-        assert api.status_code == 401
         assert [error["code"] for error in api.json()["errors"]] == [
             "mfa_reauthentication_required"
         ]
+        assert user.check_password(PASSWORD)
         assert refused(console)
         assert NotificationSettings.objects.get().max_recipients == 5
 
 
 def test_evidence_of_a_removed_authenticator_is_not_recent() -> None:
     client, user = verified_admin(confirmed=False)
+    user.set_password(PASSWORD)
+    user.save(update_fields=["password"])
+    client.force_login(user)
+    with_proof(client, user, "mfa", age=0, reauthenticated=False, **factor_of(user))
     codes = Authenticator.objects.create(user=user, type="recovery_codes", data={})
     with_proof(client, user, "mfa", age=0, reauthenticated=True, type=codes.type, id=codes.pk)
     codes.delete()
 
-    api = client.get("/api/auth/browser/v1/account/authenticators/recovery-codes")
+    api = call(
+        client,
+        "post",
+        "account/password/change",
+        {"current_password": PASSWORD, "new_password": PASSWORD + "-new"},
+    )
     console = client.post(reverse("admin:workspace_settings"), {})
 
     assert api.status_code == 401

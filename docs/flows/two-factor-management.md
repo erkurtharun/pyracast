@@ -1,10 +1,16 @@
 # Two-factor management
 
-A signed-in customer opens Account settings to enrol a TOTP authenticator from a QR code, replace the one-time recovery codes, and remove the authenticator again. Each call is a django-allauth headless view; Pyracast subclasses the TOTP and recovery-code views to run each write in one transaction under the account's locks and to demand a fresh proof: any confirmation for enrolment, an authenticator confirmation for removal and recovery codes. Staff and superusers cannot self-enrol or remove TOTP (their factor comes from the operator command `bootstrap_admin`, flow `platform-admin-bootstrap`); they only manage recovery codes.
+A signed-in customer opens Account settings to enrol a TOTP authenticator from a QR code, replace
+one-time recovery codes or remove the authenticator. Each write runs under the account locks and
+requires fresh confirmation. Removal and recovery-code management require an authenticator
+confirmation. The platform administrator [manages passkeys in the console](operator-passkeys.md).
 
 ## Entry points
 
-- On **Account** (`/app/account/`), **Passkeys** follows the email address. The section shows its loading state while it reads the customer's authenticators. Members and workspace administrators can manage their saved keys even when the browser cannot enrol one. Platform staff and superusers see an explanation of their operator-provisioned authenticator.
+- On **Account** (`/app/account/`), **Passkeys** follows the email address. The section shows its
+  loading state while it reads the customer's authenticators. Members and workspace
+  administrators can manage saved keys even when the browser cannot enrol one. The platform
+  account sees a **Manage passkeys** link to the console.
 - Customers can add a named passkey. `GET .../account/authenticators/webauthn` requires a verified primary address and fresh confirmation. It requests a discoverable credential with user verification required. `POST` confirms the registration through allauth and fido2 under the account lock, revokes other sessions, and shows newly generated recovery codes once. `DELETE` takes the current customer's authenticator IDs and requires a fresh authenticator proof. Removing the last primary authenticator also retires its recovery codes. The private key stays with the customer's authenticator or passkey provider.
 
 - `web/src/features/account/two-factor-settings.tsx` `TwoFactorSettings` (view state machine, hosted by `AccountSecurity`) with `authenticator-setup.tsx` `AuthenticatorSetup`, `recovery-codes.tsx` `RecoveryCodes`, the parts in `two-factor/` (`status-tag`, `load-error`, `enabled-panel`, `confirm-step`, `model.ts` `parseAuthenticators`) and the shared prompt `step-up.tsx` (`step-up-reauthentication`).
@@ -42,7 +48,7 @@ sequenceDiagram
     end
     S->>V: POST recovery-codes or DELETE totp
     V->>D: BEGIN, lock account rows, check session row and authority
-    alt DELETE totp by staff
+    alt totp or recovery-code management by staff or superusers
         V-->>S: 403
     else no MFA proof within 300 s
         V-->>S: 401 mfa_reauthentication_required, prompt, one replay
@@ -69,9 +75,12 @@ sequenceDiagram
 ## Authorization
 
 - Anonymous callers get 401 `is_authenticated: false` from allauth `AuthenticatedAPIView.dispatch`, before the Pyracast `handle`; CSRF runs first.
-- Staff and superusers: `ManageTOTPView.handle` raises `PermissionDenied` for every method, so `handler403` answers `{"code": "permission_denied"}` with `Cache-Control: private, no-store`; recovery codes stay open to them.
+- Staff and superusers receive 403 for every method of TOTP and recovery-code management.
+  Existing platform recovery codes remain valid in the bridge until the first verified passkey.
 - Enrolment (GET totp for a secret, POST totp) needs one confirmation within 300 s by any factor (`judged_confirmation`, one clock reading per request); the secret is issued only after it. The activation code then counts as a confirmation by the new authenticator within the same window (`record_activation_proof`).
-- Removal and recovery codes (GET, HEAD, POST) need `step_up.require_recent_mfa`: an MFA record (`totp` or `recovery_codes`, `reauthenticated`, finite `at` in the window) whose authenticator still exists for that user. Any 401 names only the account's strongest factor.
+- Removal and recovery codes (GET, HEAD, POST) need `step_up.require_recent_mfa`: a
+  reauthenticated MFA record within the window whose authenticator still exists for the user.
+  Any 401 names only the account's strongest factor.
 
 ## Failure paths
 
@@ -80,7 +89,7 @@ sequenceDiagram
 | Wrong code, or rate limited (`login_failed` under `mfa-auth-user-<pk>`: 5 per 10 min and 100 per day; no per-client allowance for enrolment) | 400, message on `code`; checked after the confirmation. A refusal by the limit keeps no slot; a refused code check after the limit writes `second_factor_locked` |
 | No confirmation on GET or POST totp | 401 with the strongest factor's flow; the UI asks, and an activation then asks for a fresh code instead of replaying |
 | No MFA proof on DELETE totp or recovery codes | 401 `mfa_reauthentication_required`, message "Enter your authenticator code or a recovery code."; password proof of an account with an authenticator is refused 403 at the reauthentication |
-| Staff GET, POST or DELETE totp | 403 |
+| Staff or superuser requests TOTP or recovery-code management | 403 |
 | Unverified address | 409 on GET totp, 400 on POST totp |
 | Stored secret cannot be read | 403 `permission_denied`; line `mfa_secret_unreadable` |
 | Same session busy for more than 5 s | 429 `session_busy`, `Retry-After: 1`, one client retry |
@@ -93,7 +102,8 @@ sequenceDiagram
 - Lock order: session advisory lock (whole request), then the account's rows in `processes.credential_write`, then the session row; the MFA freshness check runs after the locks, so a concurrent removal cannot slip in.
 - Activation and replacement end the other sessions once, in their own transaction (`mfa_views.finish_factor_change`: `sessions_revoked`, reasons `mfa_added`, `mfa_reset`) and store their notice there; removal ends them through `authenticator_removed` (`mfa_removed`). The `mfa_*` lines leave with the commit, so a rolled-back write writes none. Any such change also ends every pending code or sign-in step of the account. Using a generated recovery code or showing codes ends none; using a recovery code migrated from another system removes it from the stored data and so ends them.
 - Recovery codes are shown only by the answer that creates them (activation `meta.recovery_codes`, replacement `data.unused_codes`); a later GET answers counts. Activation creates codes only when none exist, and the screen never shows existing codes. Removing TOTP also deletes the recovery codes. A user who lost both factors is reset by the operator command `reset_mfa` (flow `platform-admin-bootstrap`).
-- The UI hides setup and removal when `session.user.mfa_required`, offers Generate or Replace codes after a confirmation step, and shows added and last-used dates and the unused-code count.
+- The customer UI offers setup, removal and recovery-code generation or replacement. It shows
+  added and last-used dates and the unused-code count.
 
 ## Tests
 

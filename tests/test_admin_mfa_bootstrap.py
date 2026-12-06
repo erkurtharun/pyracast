@@ -116,7 +116,8 @@ def test_the_first_administrator_is_created_from_the_operator_terminal(
     factor = Authenticator.objects.get(user=user, type="totp")
     assert secret not in str(factor.data)
     assert MFAAdapter().decrypt(factor.data["secret"]) == secret
-    assert Authenticator.objects.filter(user=user, type="recovery_codes").count() == 1
+    assert not Authenticator.objects.filter(user=user, type="recovery_codes").exists()
+    assert "then add a passkey on the console's Passkeys page." in shown
     assert " ".join(secret[index : index + 4] for index in range(0, len(secret), 4)) in shown
     assert "issuer=Pyracast" in shown
     assert any(block in shown for block in "▀▄█")

@@ -1,24 +1,33 @@
 # Platform console access: MFA gate, SPA hand-off, confirmation, shared shell and logout
 
-The [support visit](support-visit.md) entry checks the same recent authenticator proof on the
-workspace page. When confirmation is due, the entry form submits the reason and code together.
-A visit's console record lists "Data viewed" ("Görüntülenen veriler"): each recorded resource, the
-site's plant name and the time.
+The [support visit](support-visit.md) entry checks the same recent proof on the workspace page.
+A passkey prompt confirms the operator's submission. During the code bridge the form submits the
+reason and code together. A visit's console record lists "Data viewed" ("Görüntülenen veriler"):
+each recorded resource, the site's plant name and the time.
 
-A platform administrator reaches `/admin/` either through the SPA hand-off (`can_admin` in the session projection) or by opening a console URL directly. Django admits the request only for an active staff superuser whose session holds TOTP or recovery-code evidence for a live authenticator; everyone else is bounced to the SPA. Every console request, reading included, needs a sign-in or confirmation by the authenticator within the last hour, and every write a confirmation within 300 s. The outcome is a server-rendered console page inside one shared shell, or a redirect to `/app/`.
+A platform administrator reaches `/admin/` through the SPA hand-off (`can_admin` in the session
+projection) or a console URL. Django admits active staff superusers whose sessions have evidence
+from a live authenticator. A [passkey](operator-passkeys.md) supplies that proof once activated.
+Until then, the bootstrap authenticator app and existing recovery codes still work. Console
+reads need a sign-in or confirmation within one hour. Console changes need confirmation within
+300 seconds.
 
 ## Entry points
 
 - `GET|POST /admin/login/` - `pyracast.platform_admin.site.PlatformAdminSite.login` (`never_cache`, outside the gate). Actor: anyone. The return address `next` is kept only when `navigation.console_path` accepts it (same origin, under `/admin/`, no unsafe segments), else `/admin/`. A permitted administrator goes to it; an anonymous visitor to `/app/?next=<it>`; a signed-in account without console access to `/app/`, with an `authorization_denied` line (`platform_admin_required`, view `admin/login/`).
 - Every other console route (workspace pages, record browser, `jsi18n/`) is built by `PlatformAdminSite.admin_view`: Django's gate (`has_permission` = `authorization.has_platform_admin_session`), then `confirmed` (the proof window of the method), then `failures.contained`.
 - `GET /admin/` - `PlatformAdminSite.landing`: follows once a console path a provider sign-in stored in the session (`CONSOLE_RETURN`, checked again with `console_path`), else renders the overview.
-- `GET|POST /admin/confirm/` - `pyracast.platform_admin.access.confirm`: asks for an authenticator or recovery code and returns to `next` (console paths only).
+- `GET|POST /admin/confirm/` - `pyracast.platform_admin.access.confirm`: asks for a passkey or a bridge code and returns to the validated console path in `next`.
+- `GET /admin/passkeys/` opens the platform account's [passkey management](operator-passkeys.md).
 - `POST /admin/logout/` - `access.logout` (`auth.logout`, then `/app/`); outside the gate.
 - `POST /admin/language/` - `access.language` (shell switcher; stores the account preference, returns to `next`).
 - `GET /admin/password_change/` - `RedirectView` to `/app/account/`.
 - SPA: `web/src/features/session/entry.tsx` `Entry` (at `/app/`, for `can_admin` it does `window.location.replace` to the checked `next` or `/admin/`) and the `Administration` link in `web/src/features/workspace/workspace-shell.tsx`.
-- Shell: `src/pyracast/regions/templates/admin/workspace/base.html`, `admin-workspace.css`, `admin-workspace.js`. The rail draws the brand kit's mark (decorative, fills from `.brand-mark-sun` and `.brand-mark-bar`) beside "Pyracast console", which also names the site header, site title, index title, page titles, eyebrow and the rail navigation. "Account security" opens `/app/account/`, which offers "Pyracast console" to return and uses the [platform account navigation rules](workspace-switching.md). `admin-workspace.css` declares every console colour once in its one `:root` (the brand families under the web names and values, the `--teal-*` accent and `--success`, `--success-soft`, `--success-line` for positive badges, completed steps and default notices); rules and console templates write no colour literal.
-- Operator: `pyracast bootstrap_admin` creates the administrator and its TOTP factor (`platform-admin-bootstrap`).
+- Shell: `src/pyracast/regions/templates/admin/workspace/base.html`, `admin-workspace.css`, `admin-workspace.js`. The rail draws the brand kit's mark (decorative, fills from `.brand-mark-sun` and `.brand-mark-bar`) beside "Pyracast console", which also names the site header, site title, index title, page titles, eyebrow and the rail navigation. "Passkeys" opens the console's passkey management; "Account security" opens `/app/account/`, which offers "Pyracast console" to return and uses the [platform account navigation rules](workspace-switching.md). `admin-workspace.css` declares every console colour once in its one `:root` (the brand families under the web names and values, the `--teal-*` accent and `--success`, `--success-soft`, `--success-line` for positive badges, completed steps and default notices); rules and console templates write no colour literal.
+- The shell offers **Add a passkey** while the administrator is on the code bridge. Its static
+  `admin-passkeys.js` uses the same-origin WebAuthn reauthentication endpoint and a CSRF
+  token from the form. `pyracast bootstrap_admin` creates the administrator and its TOTP bridge
+  (`platform-admin-bootstrap`).
 
 ## Sequence
 
@@ -36,8 +45,8 @@ sequenceDiagram
         D-->>U: "302 /admin/login/?next=/admin/plants/"
         U->>D: "GET /admin/login/?next=/admin/plants/"
         D-->>U: "302 /app/?next=/admin/plants/"
-        U->>S: "open /app/, sign in with password and TOTP"
-        S->>D: "POST /api/auth/browser/v1/auth/login, then auth/2fa/authenticate"
+        U->>S: "open /app/, sign in with a passkey or password and second factor"
+        S->>D: "complete sign-in and any second-factor stage"
         D->>DB: "store mfa authentication record in django_session"
         S->>D: "GET /api/session/"
         D-->>S: "can_admin true"
@@ -47,8 +56,8 @@ sequenceDiagram
     end
     U->>D: "POST /admin/settings/ without a recent confirmation"
     D-->>U: "403 confirmation page, nothing stored"
-    U->>D: "POST /admin/confirm/ with a code"
-    D->>DB: "lock account rows, check code, record reauthentication, rotate session key"
+    U->>D: "confirm by WebAuthn assertion or bridge code"
+    D->>DB: "lock account rows, check proof, record reauthentication, rotate session key"
     D-->>U: "302 back to the console page"
     U->>D: "POST /admin/logout/ with CSRF token"
     D->>DB: "logout() deletes the django_session and device rows"
@@ -68,12 +77,17 @@ sequenceDiagram
 ## Authorization
 
 - Console gate: `has_platform_admin_session` runs on every `admin_view` request, `confirm/` included. Role flags and the authenticator row are read live, so demotion or factor removal applies on the next click.
-- MFA evidence (`security.has_mfa_evidence`): an active user and a session record bound to this user with method `mfa`, type `totp` or `recovery_codes`, whose id names a current authenticator of the user.
-- Console proof: every GET, HEAD or OPTIONS console request needs `has_mfa_evidence(within=CONSOLE_PROOF)`: a sign-in or reauthentication by an enrolled authenticator within `PYRACAST_CONSOLE_PROOF_SECONDS` (1 h). Without it the 403 confirmation page asks for a code and returns to the requested path. The page's Cancel leads to `next` while this proof still opens it, otherwise to `/app/` (also after a wrong code).
-- Confirmation: every console request that is not GET, HEAD or OPTIONS, language switch included, needs `has_mfa_evidence(within=CONFIRMATION)`: a reauthentication by an enrolled authenticator within `ACCOUNT_REAUTHENTICATION_TIMEOUT` (300 s); a sign-in never counts. A refused write leads with "Nothing was saved" and returns to the page of its Referer. A change of the administrator's credential state ends confirmations given before it. Sign-out, `confirm/` and support entry are exempt from this route-level check. Support entry still needs the console proof and checks its own code when confirmation is due. The code is checked under the account's locks (`processes.confirmation`), which are released before the visit transaction or an error page.
+- MFA evidence (`security.has_mfa_evidence`) requires an active user and an `mfa` record in that
+  user's session naming a live authenticator by both type and ID.
+- GET, HEAD and OPTIONS use `CONSOLE_PROOF` (one hour). The 403 confirmation page returns to
+  the requested path. **Cancel** leads there while the hourly proof holds, otherwise to `/app/`.
+- Unsafe requests, including the language switch, use `CONFIRMATION` (300 seconds from
+  reauthentication). A refused write leads with **Nothing was saved** and returns to the console
+  page from its Referer. A credential change ends earlier confirmations. Sign-out and
+  confirmation itself are exempt. [Support entry](support-visit.md) applies its own proof checks.
 - Other console writes of business data take no account locks: one that passed its check before a credential change committed completes, and the next request is refused.
-- Login side: `AuthenticationBackend` and `SocialAccountAdapter` refuse staff or superusers without TOTP.
-- Customer passkeys provide no console evidence. Promotion to staff also prevents a previously enrolled customer key from completing passwordless sign-in, second-factor sign-in or reauthentication.
+- Password and provider sign-in refuse staff or superusers without a provisioned TOTP factor or
+  passkey. Customer accounts never satisfy the role gate.
 - SPA: `SessionUserOutput.get_can_admin` uses the same predicate and only steers navigation; domain operations the console calls re-check `require_platform_admin` (active staff superuser, no MFA). `/admin/login/` and `get_can_admin` must keep equal rules, or `/admin/` and `/app/` would redirect to each other.
 - CSRF: `CsrfViewMiddleware` rejects a POST without token with 403 before the gate runs, `/admin/login/` and `/admin/logout/` included.
 
@@ -82,9 +96,9 @@ sequenceDiagram
 | Condition | Result |
 | --- | --- |
 | Anonymous, customer, staff without superuser, superuser without MFA evidence, inactive | 302 `/admin/login/?next=<path>`, then 302 `/app/?next=<path>` (anonymous) or `/app/` (signed in without access); POST bodies discarded |
-| Read on any gated route without a proof by the authenticator in the last hour | 403 confirmation page; the code returns to the requested path |
+| Read on a gated route without proof in the last hour | 403 confirmation page with the requested console path as its destination |
 | Unsafe method on any gated route without recent confirmation | 403 confirmation page (HTML, also for scripts), nothing stored |
-| `confirm/` with a wrong code | 400, the form again; a valid code answers 302 to `next`; other methods 405 |
+| `confirm/` with a wrong bridge code or without the requested passkey proof | 400, the form again. A successful confirmation answers 302 to `next`. Other methods answer 405 |
 | Logout or language via GET | 405 (logout for any identity; language after the gate) |
 | Language outside `en`, `tr` | 400 |
 | Idle over 30 days, age over 90 days or session markers missing | `SessionLifetime` records `session_expired` and calls `logout()`; the request is anonymous (first row) |

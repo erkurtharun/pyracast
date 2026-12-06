@@ -1,5 +1,5 @@
 {% extends "admin/workspace/base.html" %}
-{% load i18n %}
+{% load i18n l10n %}
 {% block title %}{{ tenant.name }}{% endblock %}
 {% block heading %}{{ tenant.name }}{% endblock %}
 {% block backlink %}<a href="{% url 'admin:workspace_tenants' %}" class="back-link">{% translate "Workspaces" %}</a>{% endblock %}
@@ -24,9 +24,11 @@
     {% if support_return %}
       <a href="{{ support_workspace_url }}">{% translate "Return to visit" %}</a>
     {% else %}
-      <form method="post" action="{% url 'admin:workspace_support_open' tenant.pk %}">
+      <form method="post" action="{% url 'admin:workspace_support_open' tenant.pk %}"{% if support_passkey %} data-passkey-action="support" data-passkey-confirm="{{ passkey_confirm_url }}" data-passkey-fresh-for="{{ support_passkey_milliseconds|unlocalize }}"{% endif %}>
         {% csrf_token %}
         {{ support_proof.non_field_errors }}
+        {% if support_passkey_refused %}<p class="notice notice--warning" role="alert">{% translate "Confirm with your passkey, then start the visit again." %}</p>{% endif %}
+        {% if support_passkey %}{% include "admin/workspace/passkey_feedback.html" %}{% endif %}
         <div class="support-entry">
           {% include "admin/workspace/field.html" with field=support_entry.reason %}
           {% if support_proof %}{% include "admin/workspace/field.html" with field=support_proof.code %}{% endif %}

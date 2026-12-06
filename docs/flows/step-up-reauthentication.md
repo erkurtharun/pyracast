@@ -4,13 +4,18 @@ A signed-in user attempts a sensitive account operation (set or change the passw
 
 ## Entry points
 
-- Customers with a passkey can choose it in the shared MFA confirmation prompt. `GET|POST .../auth/webauthn/reauthenticate` requires device user verification, checks the current customer's credential under the account locks, and records fresh MFA evidence through the existing session-key rotation. Signing in with a passkey alone never satisfies this prompt.
+- A signed-in account with a passkey can use it in the shared MFA confirmation prompt. The
+  platform console calls the same `GET|POST .../auth/webauthn/reauthenticate` endpoint. It
+  requires device user verification, checks the current account's credential under the account
+  locks and records fresh evidence while rotating the session key. A passkey sign-in leaves
+  confirmation due. A refused assertion writes one `reauthentication_failed` line.
 
 - UI: `web/src/features/account/step-up.tsx` (`stepUpMode`, `useStepUp`, `StepUpPrompt`) hosts `security-reauthentication.tsx` `ReauthenticationForm`; asking screens are `account-security.tsx` (`PasswordChange`), `two-factor-settings.tsx`, `linked-accounts.tsx` and `email-change.tsx`.
 - `POST /api/auth/browser/v1/auth/reauthenticate` -> `pyracast.accounts.headless.ReauthenticateView` (allauth view with `inputs.ReauthenticateInput`: password not stripped, max 1024; runs in `processes.confirmation`).
 - `POST .../auth/2fa/reauthenticate` -> `pyracast.accounts.mfa_views.ReauthenticateView` (`inputs.SecondFactorReauthenticateInput`: TOTP or recovery code; also in `confirmation`).
 - `POST .../auth/reauthenticate/code/request` -> `headless.RequestReauthenticationCodeView`; `.../code/confirm` -> `ConfirmReauthenticationCodeView`. No resend route exists.
-- `POST /admin/confirm/` -> `platform_admin.access.confirm`: the console's own authenticator confirmation (`ConfirmationForm`), recorded as the same proof.
+- `POST /admin/confirm/` -> `platform_admin.access.confirm`: checks a bridge code through
+  `ConfirmationForm` or returns to the console after the WebAuthn endpoint has recorded the proof.
 - Each of these views (not the console form) accepts only the account's strongest factor (`step_up.StrongestFactor`, `security.strongest_factor`); any other answers 403.
 - Gates that produce the 401: `processes.authorize_credential_write` (via `credential_write`) in the password, address, TOTP, recovery-code, provider and address-completion views; allauth's gate through `AccountAdapter.is_reauthentication_required` (`ACCOUNT_REAUTHENTICATION_*`, `MFA_REAUTHENTICATION_REQUIRED`, `SOCIALACCOUNT_REAUTHENTICATION_REQUIRED` in `src/pyracast/settings.py`); `step_up.require_recent_mfa` over `security.has_mfa_evidence(within=CONFIRMATION)` for TOTP removal, recovery codes and a password change of an account with an authenticator; every unsafe console request checks the same window in `PlatformAdminSite` (flow `admin-console-access`). `step_up.StepUpAnswers` turns allauth's reauthentication answer into the step-up 401.
 
@@ -65,7 +70,10 @@ sequenceDiagram
 
 - All reauth views require an authenticated session, else 401 with `is_authenticated` false. A factor other than the strongest answers 403 before any check, rate-limit use or mail. CSRF is enforced on every POST.
 - The gate accepts the latest `reauthenticated` record of method `password`, `code` or `mfa` younger than 300 s, and only while the session's authority record equals the account's credential state (`end_stale_reauthentication` clears the flag at the next request, the records and the sign-in stay). `credential_write` also answers the 401 when the record differs from the locked state, whether or not the request carried a proof. A session's own completed credential write keeps its record for the state it left.
-- The stricter MFA gate asks for an `mfa` record of type `totp` or `recovery_codes`, `reauthenticated`, finite `at` younger than 300 s, whose `id` is a still-existing authenticator of the user. Regenerating recovery codes deletes the row a recovery-code proof points to, so viewing them again asks again.
+- The MFA gate needs a reauthenticated `mfa` record inside 300 seconds, naming a live
+  authenticator of the signed-in account by type and ID. Regenerating recovery codes deletes
+  the row a recovery-code proof points to. For a passkey-specific gate, use
+  `has_passkey_evidence(request, within=CONFIRMATION)`.
 - GET `account/authenticators` and `account/providers` are not gated.
 
 ## Failure paths

@@ -282,10 +282,13 @@ docker compose --env-file deploy/release.env -f deploy/compose.yaml exec api \
 Verify mail first: the first sign-in mails a code to this address. The command asks for a
 password and shows the authenticator setup once, in this terminal only. For an existing account
 the address must be verified on it, or be its only, primary address; otherwise nothing is
-stored. A lost or compromised authenticator is removed with
+stored. After sign-in, add a passkey from the console's **Passkeys** page and finish by verifying
+with that key. Add a second passkey on another device, then check that it can sign in and confirm
+a console change with the first device offline. If every platform passkey is lost, use
 `pyracast reset_mfa --email ADDRESS --reason lost_device|compromised`, which ends the account's
-sessions and mails it a notice; then run `bootstrap_admin` again. Both commands take `--dry-run`
-([platform-admin-bootstrap](flows/platform-admin-bootstrap.md)).
+sessions and mails it a notice, then run `bootstrap_admin` to reopen the code bridge. Both
+commands take `--dry-run`. See [platform administrator bootstrap](flows/platform-admin-bootstrap.md)
+and [operator passkeys](flows/operator-passkeys.md).
 
 `pyracast check_mail --send-to ADDRESS` in the `api` container sends one test mail; without
 `--send-to` it only opens the transport, as each release does (a failure is a warning in the

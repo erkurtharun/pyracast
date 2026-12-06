@@ -17,7 +17,10 @@ sequenceDiagram
     participant C as Console
     participant D as PostgreSQL
     participant W as Workspace API
-    A->>C: Submit reason and current authenticator proof
+    A->>C: Start support visit with a reason
+    opt confirmation due
+        A->>C: Confirm with passkey or bridge code
+    end
     C->>D: Lock account, close any previous visit and record entry
     C-->>A: 303 to the workspace
     A->>W: Read with session tag and visit ID
@@ -53,10 +56,13 @@ sequenceDiagram
 
 ## Authorization
 
-Entry requires the console's one-hour authenticator proof before it looks up a workspace. When
-the five-minute confirmation is due, the workspace form checks and saves the code under the account's
-locks. The visit opens in its own transaction. Reopening the same visit returns to its original deadline.
-A visit requires both headers, the original session, current platform authority and a matching
+Entry checks the console's one-hour proof before it looks up the workspace. When the five-minute
+confirmation is due, pressing **Start support visit** opens the passkey prompt and submits that
+form after success. Closing the prompt preserves the reason and returns focus to the button.
+The entry rechecks the live passkey confirmation under the account locks. During the bootstrap
+bridge, the form sends the reason and authenticator code together and checks and saves the code
+under the account locks. The visit opens in its own transaction. Reopening the same visit returns
+to its original deadline. A visit requires both headers, the original session, current platform authority and a matching
 workspace. Then one rule decides every tenant route: a GET or HEAD answers as for the workspace
 administrator, and every other method, and every route a member uses for themself (`personal`: seen
 marks, withdrawal and proposals), answers `permission_denied` before the view runs. A route added
@@ -72,6 +78,7 @@ A new document outside the visited workspace opens without the visit, and reopen
 
 - Entry without the console proof answers 403 with the confirmation page and returns to the
   console workspace after confirmation. Invalid entry fields answer 400 on the workspace page.
+- A passkey entry without fresh confirmation answers 400 with the reason kept and no visit opened.
 - Writes and personal routes answer `permission_denied`. Expired or mismatched visits answer
   `support_ended`.
   Before returning a read, the API locks the account and visit and checks the live authority.

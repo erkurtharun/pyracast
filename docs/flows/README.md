@@ -114,6 +114,7 @@ sections and a row here.
 | Flow | Covers |
 | --- | --- |
 | [platform-admin-bootstrap](platform-admin-bootstrap.md) | Create a platform administrator and reset an authenticator by CLI |
+| [operator-passkeys](operator-passkeys.md) | Add, use, remove and recover a platform administrator's passkeys |
 | [account-erasure](account-erasure.md) | Erase an account by anonymization from the CLI |
 | [admin-console-access](admin-console-access.md) | Platform console access: MFA gate, SPA hand-off, confirmation, shared shell and logout |
 | [admin-overview-and-operations](admin-overview-and-operations.md) | Console overview, plant list and operations health |

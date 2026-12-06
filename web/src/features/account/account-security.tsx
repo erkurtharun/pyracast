@@ -123,20 +123,30 @@ export function AccountSecurity({
     hasPassword: boolean;
     email: string;
 }) {
+    const passkeys = useTranslations("Passkeys");
     const [totpRevision, setTotpRevision] = useState(0);
     return (
         <>
-            <PasskeySettings
-                email={email}
-                totpRevision={totpRevision}
-                mfaRequired={mfaRequired}
-            />
+            {mfaRequired ? (
+                <section
+                    className="panel narrow"
+                    aria-labelledby="account-passkeys"
+                >
+                    <h2 id="account-passkeys">{passkeys("title")}</h2>
+                    <a href="/admin/passkeys/">{passkeys("manage")}</a>
+                </section>
+            ) : (
+                <PasskeySettings email={email} totpRevision={totpRevision} />
+            )}
             <PasswordChange hasPassword={hasPassword} email={email} />
-            <TwoFactorSettings
-                mfaRequired={mfaRequired}
-                email={email}
-                onTotpChange={() => setTotpRevision((revision) => revision + 1)}
-            />
+            {!mfaRequired && (
+                <TwoFactorSettings
+                    email={email}
+                    onTotpChange={() =>
+                        setTotpRevision((revision) => revision + 1)
+                    }
+                />
+            )}
             <LinkedAccounts email={email} hasPassword={hasPassword} />
             <SignedInDevices />
         </>

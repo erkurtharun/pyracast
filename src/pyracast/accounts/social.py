@@ -3,7 +3,6 @@ from typing import Any, cast
 from allauth.account import signals as account_signals
 from allauth.account.models import EmailAddress
 from allauth.headless.adapter import DefaultHeadlessAdapter
-from allauth.mfa.models import Authenticator
 from allauth.socialaccount import signals as social_signals
 from allauth.socialaccount.adapter import DefaultSocialAccountAdapter
 from allauth.socialaccount.internal import statekit
@@ -23,6 +22,7 @@ from pyracast.accounts.audit import SecurityEvent, record_security_event, refusa
 from pyracast.accounts.authorization import requires_admin_mfa
 from pyracast.accounts.cache import AuthenticationCache
 from pyracast.accounts.processes import identified_accounts, lock_account
+from pyracast.accounts.security import holds_operator_factor
 from pyracast.accounts.session_cookie import SessionStore
 from pyracast.db import violated_constraint
 
@@ -212,11 +212,7 @@ class SocialAccountAdapter(DefaultSocialAccountAdapter):
             # read without its lock.
             record_social_refusal(request, provider, "identity_changed", user)
             raise PermissionDenied("The provider identity changed during the sign-in.")
-        if (
-            user is not None
-            and requires_admin_mfa(user)
-            and not Authenticator.objects.filter(user=user, type=Authenticator.Type.TOTP).exists()
-        ):
+        if user is not None and requires_admin_mfa(user) and not holds_operator_factor(user):
             record_social_refusal(request, provider, "mfa_not_provisioned", user)
             raise PermissionDenied("Administrator sign-in requires a provisioned authenticator.")
 
