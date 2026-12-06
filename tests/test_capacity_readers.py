@@ -682,6 +682,7 @@ def test_the_outage_recheck_keeps_a_pending_recheck_and_skips_history_before_its
     earliest = TODAY - timedelta(days=400)
     response = site.save("correct", entry=2, **(SECOND | {"first_day": "2026-03-06"}))
     assert response.status_code == 200, response.content
+    OutageDetectionScan.objects.filter(pk=scan.pk).update(processed_through=date(2026, 1, 10))
     response = site.save("correct", revision=2, entry=1, **(FIRST | {"dc_capacity_mw": 122}))
     assert response.status_code == 200, response.content
     scan.refresh_from_db()
