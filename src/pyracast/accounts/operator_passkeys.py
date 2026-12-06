@@ -8,7 +8,6 @@ from allauth.mfa.base.internal.flows import delete_and_cleanup
 from allauth.mfa.models import Authenticator
 from allauth.mfa.webauthn.internal import auth, flows
 from django.contrib.auth.models import User
-from django.core.exceptions import PermissionDenied
 from django.db.models import QuerySet
 from django.http import HttpRequest
 from django.utils.translation import gettext as _
@@ -16,7 +15,6 @@ from fido2.webauthn import AttestedCredentialData, UserVerificationRequirement
 
 from pyracast.accounts.adapters import acting_on_judged_confirmation
 from pyracast.accounts.audit import SecurityEvent, record_security_event
-from pyracast.accounts.authorization import is_platform_admin
 from pyracast.accounts.models import OutboundMailKind
 from pyracast.accounts.passkey_ceremony import bind_ceremony, invalid_passkey
 from pyracast.accounts.processes import credential_write, end_confirmations
@@ -43,10 +41,9 @@ def begin_registration(request: HttpRequest, user: User) -> dict[str, Any]:
 
 def _credential_data(registration: dict[str, Any]) -> AttestedCredentialData:
     response = auth.parse_registration_response(registration)
-    data = response.response.attestation_object.auth_data.credential_data
-    if data is None:
-        raise invalid_passkey()
-    return data
+    return cast(
+        AttestedCredentialData, response.response.attestation_object.auth_data.credential_data
+    )
 
 
 def stage_passkey(path: str, *, name: str, registration: dict[str, Any]) -> dict[str, Any]:
@@ -55,13 +52,6 @@ def stage_passkey(path: str, *, name: str, registration: dict[str, Any]) -> dict
     )
     bind_ceremony(path, {**state, "registration": registration, "name": name})
     return dict(options)
-
-
-def _locked_operator(request: HttpRequest) -> User:
-    user = User.objects.get(pk=cast(User, request.user).pk)
-    if not is_platform_admin(user):
-        raise PermissionDenied
-    return user
 
 
 def _retire_bridge(request: HttpRequest, user: User) -> None:
@@ -89,7 +79,7 @@ def activate_passkey(
         raise invalid_passkey() from None
 
     with credential_write(request):
-        user = _locked_operator(request)
+        user = cast(User, request.user)
         if not has_mfa_evidence(request, within=CONFIRMATION):
             raise ReauthenticationRequired
         if auth.get_authenticator_by_credential_id(user, credential.credential_id) is not None:
@@ -110,7 +100,7 @@ def activate_passkey(
 
 def remove_passkey(request: HttpRequest, key_id: int) -> Removal:
     with credential_write(request):
-        user = _locked_operator(request)
+        user = cast(User, request.user)
         keys = operator_passkeys(user)
         key = keys.get(pk=key_id)
         if keys.count() == 1:

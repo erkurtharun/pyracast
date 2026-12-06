@@ -255,10 +255,8 @@ class ReauthenticateView(PasskeyCeremony, views.ReauthenticateWebAuthnView):
     failure_event = SecurityEvent.REAUTHENTICATION_FAILED
 
     def handle(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:
-        if not request.user.is_authenticated:
-            return ForbiddenResponse(request)
         with confirmation(request):
-            user = User.objects.filter(pk=request.user.pk, is_active=True).first()
+            user = User.objects.filter(pk=cast(User, request.user).pk, is_active=True).first()
             if user is None or (
                 strongest_factor(user) is not Factor.MFA
                 and not (request.method == "POST" and requires_admin_mfa(user))
