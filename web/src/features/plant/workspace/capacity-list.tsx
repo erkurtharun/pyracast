@@ -349,6 +349,25 @@ function CapacityEditor({
         !!attempt &&
         JSON.stringify(operation(data)) === JSON.stringify(attempt.body);
 
+    function rebase(current: Plant, previous: CapacityRow) {
+        const next = current.capacity.rows.find(
+            (candidate) => candidate.entry === previous.entry,
+        );
+        update(current);
+        setDraft({
+            ...draft,
+            revision: current.capacity.revision,
+            row: next,
+            day: next && !dayEdited ? next.first_day : day,
+            conflict: !next
+                ? "deleted"
+                : sameCapacity(previous, next)
+                  ? "nearby"
+                  : { previous, current: next },
+        });
+        return next;
+    }
+
     async function save(data: FormData) {
         const body = attempt && repeats(data) ? attempt.body : operation(data);
         try {
@@ -360,21 +379,7 @@ function CapacityEditor({
             );
             const current = capacityConflict(error, plant.id);
             if (current && row) {
-                const next = current.capacity.rows.find(
-                    (candidate) => candidate.entry === row.entry,
-                );
-                update(current);
-                setDraft({
-                    ...draft,
-                    revision: current.capacity.revision,
-                    row: next,
-                    day: next && !dayEdited ? next.first_day : day,
-                    conflict: !next
-                        ? "deleted"
-                        : sameCapacity(row, next)
-                          ? "nearby"
-                          : { previous: row, current: next },
-                });
+                rebase(current, row);
                 return;
             }
             if (error instanceof ApiError && error.fields.first_day)
@@ -402,10 +407,8 @@ function CapacityEditor({
         } catch (error) {
             const current = capacityConflict(error, plant.id);
             if (current) {
-                update(current);
-                const next = current.capacity.rows.find(
-                    (candidate) => candidate.entry === deletion.row.entry,
-                );
+                const seen = row ?? deletion.row;
+                const next = rebase(current, seen);
                 if (!next) {
                     own.confirm();
                     saved(current);
@@ -414,9 +417,7 @@ function CapacityEditor({
                         kind: "confirm",
                         base: current.capacity,
                         row: next,
-                        changed: sameCapacity(deletion.row, next)
-                            ? "nearby"
-                            : "row",
+                        changed: sameCapacity(seen, next) ? "nearby" : "row",
                     });
                 } else {
                     setDeletion({
@@ -534,7 +535,10 @@ function CapacityEditor({
                                     onClick={() =>
                                         setDeletion({
                                             kind: "confirm",
-                                            base: plant.capacity,
+                                            base: {
+                                                ...plant.capacity,
+                                                revision,
+                                            },
                                             row: shownRow,
                                         })
                                     }

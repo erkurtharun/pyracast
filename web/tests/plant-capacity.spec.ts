@@ -346,7 +346,9 @@ test("only one correction can open and deleting shows the preceding values and s
 
 const nearbyDelete =
     "A nearby change was edited meanwhile. Check the result and delete again.";
-for (const { scenario, shown, rows, notice, result, listed } of [
+const nearbyEdit =
+    "A nearby change was edited meanwhile. Check the list and save again.";
+for (const { scenario, shown, rows, notice, result, listed, kept } of [
     {
         scenario: "the row itself changed",
         shown: [current, past],
@@ -354,6 +356,7 @@ for (const { scenario, shown, rows, notice, result, listed } of [
         notice: "This change was edited meanwhile. Check the result and delete again.",
         result: "From 8 March 2026: export limit 93.01 MW · Panel capacity 121.08 MWp.",
         listed: "Export limit 93.01 MW · Panel capacity 121.08 MWp",
+        kept: { limit: "100", panels: "140", notice: conflict },
     },
     {
         scenario: "the row before changed the result",
@@ -362,6 +365,7 @@ for (const { scenario, shown, rows, notice, result, listed } of [
         notice: nearbyDelete,
         result: "From 8 March 2026: export limit 87 MW · Panel capacity 121.08 MWp.",
         listed: "Export limit 87 MW · Panel capacity 121.08 MWp",
+        kept: { limit: "100", panels: "130.48", notice: nearbyEdit },
     },
     {
         scenario: "the row after changed and the result stayed",
@@ -370,6 +374,7 @@ for (const { scenario, shown, rows, notice, result, listed } of [
         notice: nearbyDelete,
         result: "From 8 March 2026: export limit 93.01 MW · Panel capacity 121.08 MWp.",
         listed: "Export limit 110 MW · Panel capacity 141 MWp",
+        kept: { limit: "100", panels: "130.48", notice: nearbyEdit },
     },
 ]) {
     test(`a delete conflict when ${scenario} shows the list again and asks for confirmation`, async ({
@@ -395,8 +400,42 @@ for (const { scenario, shown, rows, notice, result, listed } of [
         await expect(
             form.capacity.getByText(listed, { exact: true }),
         ).toHaveCount(1);
+        await confirmation.getByRole("button", { name: "Cancel" }).click();
+        await expect(form.limit).toHaveValue(kept.limit);
+        await expect(form.panels).toHaveValue(kept.panels);
+        await expect(
+            form.capacity.getByRole("status").filter({ hasText: kept.notice }),
+        ).toBeVisible();
     });
 }
+
+test("a delete opened after the list refreshed sends the revision the correction showed", async ({
+    page,
+}) => {
+    await page.clock.install({ time: new Date("2026-12-10T12:00:00Z") });
+    let listing = snapshot();
+    await mockCapacity(page, { read: () => listing });
+    const changed = [{ ...current, dc_capacity_mw: 140 }, past];
+    const writes: Operation[] = [];
+    await page.route("**/plants/21/capacity/", (route) => {
+        writes.push(route.request().postDataJSON());
+        return route.fulfill({ status: 409, json: stale(changed) });
+    });
+    const form = await openCapacity(page);
+    await form.row(/Since 8 March 2026/).click();
+    listing = snapshot(changed, 4);
+    await page.clock.fastForward(120_000);
+    await expect(form.panels).toHaveValue("130.48");
+    await form.remove.click();
+    const confirmation = form.capacity.getByRole("region", {
+        name: "Delete this change?",
+    });
+    await confirmation.getByRole("button", { name: "Delete" }).click();
+    await expect(confirmation).toContainText(
+        "This change was edited meanwhile. Check the result and delete again.",
+    );
+    expect(writes).toEqual([{ operation: "delete", revision: 3, entry: 2 }]);
+});
 
 test("a moved correction refused for a nearby change keeps the typed day and values", async ({
     page,
