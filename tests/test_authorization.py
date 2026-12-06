@@ -1,7 +1,10 @@
+import ast
 import itertools
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any
 
 import pytest
 from django.contrib.auth.models import AnonymousUser, User
@@ -11,59 +14,24 @@ from django.http import HttpResponseBase
 from django.test import Client
 from django.utils import timezone
 
-from pyracast.accounts import support
+from pyracast.accounts import authorization, support
 from pyracast.accounts.authorization import (
-    Member,
-    Support,
-    confirm_access,
     is_platform_admin,
     require_platform_admin,
     requires_admin_mfa,
-    tenant_membership,
 )
-from pyracast.accounts.models import Membership, SupportClosing, Tenant, WorkspaceRole
+from pyracast.accounts.models import (
+    Membership,
+    SupportClosing,
+    SupportVisit,
+    Tenant,
+    WorkspaceRole,
+)
 from pyracast.errors import ErrorCode, ForbiddenError
 from tests.support.support_visits import operator_in_visit
 
-
-@pytest.mark.django_db(transaction=True)
-def test_a_workspace_reader_carries_visibility_and_only_its_own_membership() -> None:
-    tenant, administrator, viewer, _ = _workspace()
-    admin_row = Membership.objects.get(tenant=tenant, user=administrator)
-    viewer_row = Membership.objects.get(tenant=tenant, user=viewer)
-    _, visit = operator_in_visit(tenant)
-
-    for access, expected in (
-        (Member(admin_row), (True, admin_row)),
-        (Member(viewer_row), (False, viewer_row)),
-        (Support(visit), (True, None)),
-    ):
-        reader = confirm_access(access, tenant.pk)
-        assert (reader.tenant_id, reader.administrator, reader.membership) == (tenant.pk, *expected)
-
-    Membership.objects.filter(pk=admin_row.pk).update(role=WorkspaceRole.VIEWER)
-    demoted = confirm_access(Member(admin_row), tenant.pk)
-    assert demoted.administrator is False
-    assert demoted.membership is not None
-    assert demoted.membership.role == WorkspaceRole.VIEWER
-
-
-@pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("end", ["closed", "expired", "other_workspace"])
-def test_a_visit_reader_requires_an_open_visit_to_that_workspace(
-    end: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    tenant = Tenant.objects.create(name="Visited workspace")
-    _, visit = operator_in_visit(tenant)
-    if end == "closed":
-        support.close(visit, SupportClosing.LEFT)
-    if end == "expired":
-        monkeypatch.setattr(timezone, "now", lambda: visit.ends_at)
-    if end == "other_workspace":
-        tenant = Tenant.objects.create(name="Another workspace")
-    with pytest.raises(ForbiddenError) as refused:
-        confirm_access(Support(visit), tenant.pk)
-    assert refused.value.code == ErrorCode.SUPPORT_ENDED
+SOURCE = Path(__file__).resolve().parents[1] / "src" / "pyracast"
+AUTHORITIES = ("authorize", "authorize_change")
 
 
 def _workspace() -> tuple[Tenant, User, User, User]:
@@ -76,21 +44,158 @@ def _workspace() -> tuple[Tenant, User, User, User]:
     return tenant, administrator, viewer, outsider
 
 
-@pytest.mark.django_db
-def test_tenant_membership_returns_the_active_row_with_the_required_role() -> None:
+def _authority(name: str, access: Any, tenant_id: int, **options: Any) -> Any:
+    with transaction.atomic():
+        return getattr(authorization, name)(access, tenant_id, **options)
+
+
+def _refusal(name: str, access: Any, tenant_id: int, **options: Any) -> ErrorCode:
+    with pytest.raises(ForbiddenError) as refused:
+        _authority(name, access, tenant_id, **options)
+    return refused.value.code
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("name", AUTHORITIES)
+def test_a_member_acts_with_their_current_role_and_only_their_own_membership(name: str) -> None:
     tenant, administrator, viewer, outsider = _workspace()
-    assert tenant_membership(viewer, tenant.pk).role == WorkspaceRole.VIEWER
-    assert tenant_membership(viewer, tenant.pk, role=WorkspaceRole.VIEWER).user == viewer
-    assert tenant_membership(administrator, tenant.pk, role=WorkspaceRole.ADMIN, lock=True)
-    with pytest.raises(PermissionDenied, match="administrator"):
-        tenant_membership(viewer, tenant.pk, role=WorkspaceRole.ADMIN)
-    with pytest.raises(PermissionDenied, match="make this change directly"):
-        tenant_membership(administrator, tenant.pk, role=WorkspaceRole.VIEWER)
-    with pytest.raises(PermissionDenied, match="not a member"):
-        tenant_membership(outsider, tenant.pk)
+    admin_row = Membership.objects.get(tenant=tenant, user=administrator)
+    viewer_row = Membership.objects.get(tenant=tenant, user=viewer)
+
+    assert _authority(
+        name, authorization.Member(administrator), tenant.pk
+    ) == authorization.Authority(tenant.pk, administrator, True, admin_row)
+    assert _authority(name, authorization.Member(viewer), tenant.pk) == authorization.Authority(
+        tenant.pk, viewer, False, viewer_row
+    )
+    assert _authority(
+        name, authorization.Member(viewer), tenant.pk, role=WorkspaceRole.VIEWER
+    ) == authorization.Authority(tenant.pk, viewer, False, viewer_row)
+    assert (
+        _refusal(name, authorization.Member(outsider), tenant.pk) == ErrorCode.MEMBERSHIP_REQUIRED
+    )
+    assert (
+        _refusal(name, authorization.Member(viewer), tenant.pk, role=WorkspaceRole.ADMIN)
+        == ErrorCode.WORKSPACE_ADMIN_REQUIRED
+    )
+    assert (
+        _refusal(name, authorization.Member(administrator), tenant.pk, role=WorkspaceRole.VIEWER)
+        == ErrorCode.ADMIN_EDITS_DIRECTLY
+    )
+
+    demoted = authorization.Member(administrator)
+    Membership.objects.filter(pk=admin_row.pk).update(role=WorkspaceRole.VIEWER)
+    authority = _authority(name, demoted, tenant.pk)
+    assert (authority.administrator, authority.membership.role) == (False, WorkspaceRole.VIEWER)
     User.objects.filter(pk=viewer.pk).update(is_active=False)
-    with pytest.raises(PermissionDenied, match="not a member"):
-        tenant_membership(viewer, tenant.pk)
+    assert _refusal(name, authorization.Member(viewer), tenant.pk) == ErrorCode.MEMBERSHIP_REQUIRED
+
+
+@pytest.mark.django_db(transaction=True)
+def test_an_open_visit_reads_as_the_administrator_without_a_membership() -> None:
+    tenant = Tenant.objects.create(name="Visited workspace")
+    _, visit = operator_in_visit(tenant)
+    assert authorization.authorize(authorization.Support(visit), tenant.pk) == (
+        authorization.Authority(tenant.pk, visit.user, True, None)
+    )
+    assert (
+        authorization.authorize(
+            authorization.Support(visit), tenant.pk, role=WorkspaceRole.ADMIN
+        ).administrator
+        is True
+    )
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("end", ["closed", "expired", "other_workspace"])
+def test_a_visit_reads_only_while_open_and_only_its_workspace(
+    end: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant = Tenant.objects.create(name="Visited workspace")
+    _, visit = operator_in_visit(tenant)
+    if end == "closed":
+        support.close(visit, SupportClosing.LEFT)
+    if end == "expired":
+        monkeypatch.setattr(timezone, "now", lambda: visit.ends_at)
+    if end == "other_workspace":
+        tenant = Tenant.objects.create(name="Another workspace")
+    assert _refusal("authorize", authorization.Support(visit), tenant.pk) == (
+        ErrorCode.SUPPORT_ENDED
+    )
+
+
+def _while_held[T](call: Callable[[], T], *locks: Callable[[], object]) -> tuple[T | Any, float]:
+    def run() -> tuple[T | Any, float]:
+        started = time.monotonic()
+        try:
+            return call(), time.monotonic() - started
+        except PermissionDenied as error:
+            return error, time.monotonic() - started
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=1) as pool, transaction.atomic():
+        for lock in locks:
+            lock()
+        return pool.submit(run).result(timeout=30)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_visit_is_refused_a_change_at_once_without_reading_or_locking() -> None:
+    tenant = Tenant.objects.create(name="Visited workspace")
+    _, visit = operator_in_visit(tenant)
+    result, elapsed = _while_held(
+        lambda: _authority("authorize_change", authorization.Support(visit), tenant.pk),
+        lambda: Tenant.objects.select_for_update().get(pk=tenant.pk),
+        lambda: SupportVisit.objects.select_for_update().get(pk=visit.pk),
+        lambda: User.objects.select_for_update().get(pk=visit.user_id),
+    )
+    assert isinstance(result, ForbiddenError)
+    assert result.code == ErrorCode.PERMISSION_DENIED
+    assert elapsed < 2
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("name", AUTHORITIES)
+@pytest.mark.parametrize(
+    ("flags", "allowed"),
+    [
+        ({}, True),
+        ({"is_staff": False}, False),
+        ({"is_superuser": False}, False),
+        ({"is_active": False}, False),
+    ],
+)
+def test_the_console_acts_as_the_administrator_only_as_an_active_staff_superuser(
+    name: str, flags: dict[str, bool], allowed: bool
+) -> None:
+    tenant = Tenant.objects.create(name="Workspace")
+    operator = User.objects.create_user(
+        username="operator", is_staff=True, is_superuser=True, **flags
+    )
+    access = authorization.Platform(operator)
+    if allowed:
+        assert _authority(name, access, tenant.pk) == authorization.Authority(
+            tenant.pk, operator, True, None
+        )
+    else:
+        assert _refusal(name, access, tenant.pk) == ErrorCode.PLATFORM_ADMIN_REQUIRED
+
+
+def test_one_mechanism_decides_authority_below_the_api() -> None:
+    for name in ("confirm_access", "tenant_membership", "authorize_workspace_admin", "Reader"):
+        assert not hasattr(authorization, name), name
+    flagged = sorted(
+        f"{path.relative_to(SOURCE)}:{node.lineno}"
+        for path in SOURCE.rglob("*.py")
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+        and any(
+            argument.arg == "platform"
+            for argument in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs)
+        )
+    )
+    assert flagged == []
 
 
 @pytest.mark.parametrize(
@@ -114,26 +219,14 @@ def test_anonymous_visitor_is_not_a_platform_administrator() -> None:
     assert not requires_admin_mfa(AnonymousUser())
 
 
-def _held_tenant[T](tenant: Tenant, call: Callable[[], T]) -> tuple[T | PermissionDenied, float]:
-    def run() -> tuple[T | PermissionDenied, float]:
-        started = time.monotonic()
-        try:
-            return call(), time.monotonic() - started
-        except PermissionDenied as error:
-            return error, time.monotonic() - started
-        finally:
-            connection.close()
-
-    with ThreadPoolExecutor(max_workers=1) as pool, transaction.atomic():
-        Tenant.objects.select_for_update().get(pk=tenant.pk)
-        return pool.submit(run).result(timeout=30)
-
-
 @pytest.mark.django_db(transaction=True)
 def test_an_outsider_is_refused_before_the_tenant_lock_is_requested() -> None:
     tenant, _, _, outsider = _workspace()
-    result, elapsed = _held_tenant(
-        tenant, lambda: tenant_membership(outsider, tenant.pk, role="admin", lock=True)
+    result, elapsed = _while_held(
+        lambda: _authority(
+            "authorize_change", authorization.Member(outsider), tenant.pk, role="admin"
+        ),
+        lambda: Tenant.objects.select_for_update().get(pk=tenant.pk),
     )
     assert isinstance(result, PermissionDenied)
     assert elapsed < 2
@@ -148,8 +241,9 @@ def test_workspace_lists_answer_without_waiting_for_the_tenant_lock(
     tenant, administrator, _, outsider = _workspace()
     client = Client(raise_request_exception=False)
     client.force_login(administrator if identity == "administrator" else outsider)
-    response, elapsed = _held_tenant(
-        tenant, lambda: client.get(f"/api/tenants/{tenant.pk}/{collection}/")
+    response, elapsed = _while_held(
+        lambda: client.get(f"/api/tenants/{tenant.pk}/{collection}/"),
+        lambda: Tenant.objects.select_for_update().get(pk=tenant.pk),
     )
     assert isinstance(response, HttpResponseBase)
     assert response.status_code == status

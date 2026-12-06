@@ -7,6 +7,7 @@ from django.contrib.auth.models import User
 from django.test import Client
 
 from pyracast.accounts.models import Membership, Tenant, WorkspaceInvitation
+from pyracast.api.permissions import PLANT, REGION, TENANT
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.operations import reject_request
 from pyracast.incidents.models import OutageCandidate, PlantIncident
@@ -86,6 +87,29 @@ class WorkspaceScreens:
             "source": self.plant_path + "production-source/",
             "forecast": self.plant_path + "forecast/?date=2026-11-09",
             "comparison": self.plant_path + "performance/",
+        }
+
+    def route_reads(self) -> dict[str, tuple[str, ...]]:
+        paths = self.paths()
+        plant = self.plant_path
+        return {
+            TENANT + "change-requests/": (paths["pending"], paths["history"], paths["mine"]),
+            TENANT + "change-requests/<int:request_id>/": (paths["proposal"], paths["decided"]),
+            TENANT + "invitations/": (paths["invitations"],),
+            TENANT + "members/": (paths["members"],),
+            TENANT + "sites/": (paths["sites"],),
+            TENANT + "trash/regions/": (paths["trash"],),
+            REGION + "location-change-requests/": (paths["location"],),
+            REGION + "plants/": (self.region_path(self.plant) + "plants/",),
+            REGION + "reminders/": (paths["email"], paths["hidden_email"]),
+            PLANT + "days/": (plant + "days/",),
+            PLANT + "forecast/": (paths["forecast"],),
+            PLANT + "outage-candidates/": (paths["candidates"],),
+            PLANT + "outages/": (paths["outages"],),
+            PLANT + "performance/": (paths["comparison"],),
+            PLANT + "performance/export/": (plant + "performance/export/",),
+            PLANT + "production-source/": (paths["source"],),
+            PLANT + "production/": (paths["production"],),
         }
 
 

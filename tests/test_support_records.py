@@ -11,6 +11,8 @@ from rest_framework.pagination import PageNumberPagination
 
 from pyracast.accounts import support
 from pyracast.accounts.models import SupportClosing, SupportScreen, Tenant
+from pyracast.api import permissions
+from pyracast.api.permissions import PLANT, ROUTE_POLICIES, TENANT
 from tests.support.api import verified_admin
 from tests.support.domain import make_system
 from tests.support.support_visits import (
@@ -246,3 +248,43 @@ def test_opening_from_two_synchronized_sessions_keeps_one_visit(previous_visit: 
         assert visits().objects.get(closed_at__isnull=True).tenant_id == other.pk
     else:
         assert closed.closing == "replaced"
+
+
+def test_a_read_is_named_by_its_route_without_ids() -> None:
+    names = {route: permissions.resource_of(route) for route in ROUTE_POLICIES}
+    assert [
+        route
+        for route, name in names.items()
+        if "<" in name or "api/tenants" in name or name.endswith("/") or len(name) > 100
+    ] == []
+    assert names[PLANT + "forecast/"] == "regions/plants/forecast"
+    assert names[TENANT + "change-requests/<int:request_id>/approve/"] == "change-requests/approve"
+    assert names[TENANT + "trash/regions/"] == "trash/regions"
+
+
+def test_the_first_read_of_each_resource_and_site_is_recorded_once(
+    monkeypatch: pytest.MonkeyPatch, pyracast_logs: pytest.LogCaptureFixture
+) -> None:
+    screens = workspace_screens(monkeypatch)
+    client, visit = operator_in_visit(screens.tenant)
+    headers = support_headers(client, visit)
+    forecast = screens.paths()["forecast"]
+    export = screens.plant_path + "performance/export/"
+    region = screens.plant.region_id
+    assert client.head(forecast, headers=headers).status_code == 200
+    assert client.head(export, headers=headers).status_code == 200
+    assert not reads().objects.exists()
+    for _ in range(2):
+        assert client.get(forecast, headers=headers).status_code == 200
+    assert client.get(export, headers=headers).status_code == 200
+    expected = [
+        ("regions/plants/forecast", region),
+        ("regions/plants/performance/export", region),
+    ]
+    assert list(reads().objects.order_by("pk").values_list("resource", "site_id")) == expected
+    lines = [
+        json.loads(record.message)
+        for record in pyracast_logs.records
+        if '"support_read"' in record.message
+    ]
+    assert [(line["view"], line["site_id"]) for line in lines] == expected

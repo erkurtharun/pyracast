@@ -652,18 +652,29 @@ async function checkPopulatedVisit(page: Page, language: "en" | "tr") {
         expect(storage.web).not.toContain(value);
 }
 
-test("disallowed addresses return a bound visit to Plants before loading a screen", async ({
+test("an address the app does not know under the visited workspace shows the not-found page", async ({
+    page,
+}) => {
+    await visitPage(page);
+    await serveWorkspaceScreens(page);
+    for (const path of [`${workspace}future/`, `${site}unknown/`]) {
+        await page.goto(path);
+        await expect(
+            page.getByRole("heading", { name: "Page not found", exact: true }),
+        ).toBeVisible();
+        await expect(page).toHaveURL(path);
+    }
+});
+
+test("the account and other workspaces return a bound visit to Plants before loading a screen", async ({
     page,
 }) => {
     const session = await visitPage(page);
     await serveWorkspaceScreens(page);
-    for (const path of [`${site}unknown/`, `${workspace}unknown/`]) {
-        await page.goto(path);
-        await expect(page).toHaveURL(workspace);
-    }
+    await page.goto(workspace);
     const dashboard = enCore.Dashboard;
     const nav = page.getByRole("navigation", { name: dashboard.navigation });
-    for (const path of ["/app/account/", "/app/w/3/", `${workspace}unknown/`]) {
+    for (const path of ["/app/account/", "/app/w/3/"]) {
         await nav.getByRole("button", { name: dashboard.members }).click();
         await expect(page).toHaveURL(`${workspace}members/`);
         await page.evaluate(
@@ -1405,10 +1416,7 @@ for (const language of ["en", "tr"] as const) {
         Support,
     } = translations;
     const forbidden = [
-        tabs.downloadPlantCSV,
         tabs.saveConfiguration,
-        Forecast.download_csv,
-        ForecastPerformance.download_excel,
         Outages.reportOutage,
         RecycleBin.deletePlant,
         RegionSettings.requestLocationChange,
@@ -1548,6 +1556,55 @@ for (const language of ["en", "tr"] as const) {
             tabs.emailReminders,
         ]);
         await readOnlyTabs(page, tabs.settings);
+    });
+
+    test(`a ${language} visit downloads production values and the comparison workbook`, async ({
+        page,
+    }) => {
+        const session = await visitPage(page, language);
+        await serveWorkspaceScreens(page);
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.route("**/plants/21/performance/**", (route) =>
+            route.fulfill({ json: hourlyComparison() }),
+        );
+        const exports: Record<string, string>[] = [];
+        await page.route("**/plants/21/performance/export/**", (route) => {
+            exports.push(route.request().headers());
+            return route.fulfill({
+                contentType:
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                headers: {
+                    "Content-Disposition":
+                        'attachment; filename="comparison.xlsx"',
+                },
+                body: "workbook",
+            });
+        });
+
+        await page.goto(`${site}production/?date=2026-11-09`);
+        await expect(
+            page.getByRole("button", {
+                name: translations.ProductionHistory.download_csv,
+                exact: true,
+            }),
+        ).toBeVisible();
+        await page
+            .getByRole("navigation", { name: tabs.productionViews })
+            .getByRole("button", { name: tabs.comparison, exact: true })
+            .click();
+        const workbook = page.getByRole("button", {
+            name: ForecastPerformance.download_excel,
+            exact: true,
+        });
+        await expect(workbook).toBeVisible();
+        await expectAccessibleScreen(page, "Comparison download");
+        await workbook.click();
+        await expect.poll(() => exports.length).toBe(1);
+        expect(exports[0]?.["x-support-visit"]).toBe(String(support.visit_id));
+        expect(exports[0]?.["x-session-tag"]).toBe(session.headers);
+        await expect(
+            page.getByRole("region", { name: Support.label }),
+        ).toBeVisible();
     });
 
     test(`a denied forecast keeps the visit and the plant screen in ${language}`, async ({

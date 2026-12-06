@@ -243,3 +243,31 @@ def test_support_visit_filters_and_times_use_the_console_record(
     assert f"Forecast · {system.region.pk} · {formatted(read.read_at)}".encode() in detail.content
     assert b"Removed plant" not in detail.content
     assert str(closed.started_at).encode() not in detail.content
+
+
+@pytest.mark.parametrize(
+    ("language", "title"), [("en", "Data viewed"), ("tr", "Görüntülenen veriler")]
+)
+def test_the_console_lists_the_data_viewed_in_a_visit_oldest_first(
+    language: str, title: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    screens = workspace_screens(monkeypatch)
+    client, visit = operator_in_visit(screens.tenant)
+    UserLanguagePreference.objects.update_or_create(
+        user=visit.user, defaults={"language": language}
+    )
+    headers = support_headers(client, visit)
+    paths = screens.paths()
+    for name in ("sites", "forecast", "members"):
+        assert client.get(paths[name], headers=headers).status_code == 200, name
+    detail = client.get(f"/admin/accounts/supportvisit/{visit.pk}/change/")
+    assert detail.status_code == 200
+    html = detail.content.decode()
+    assert title in html
+    rows = (
+        "<p>sites · ",
+        f"<p>regions/plants/forecast · {screens.plant.name} · ",
+        "<p>members · ",
+    )
+    positions = [html.index(row) for row in rows]
+    assert positions == sorted(positions)
