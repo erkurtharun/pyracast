@@ -60,6 +60,7 @@ export function controlsOf(addresses: Addresses, form: Form) {
 
 export function bodyOf(answer: Answer, addresses: Addresses, draft: Draft) {
     const form = formOf(answer, draft);
+    const base = (edited(draft) ? draft.base : undefined) ?? answer;
     const controls = controlsOf(addresses, form);
     const address_roles: NonNullable<Body["address_roles"]> = [];
     const member_roles: NonNullable<Body["member_roles"]> = [];
@@ -77,8 +78,8 @@ export function bodyOf(answer: Answer, addresses: Addresses, draft: Draft) {
         include_workspace_members: form.include,
         recipients: entered(form.rows),
         hide_recipients: form.hide,
-        expected_revision:
-            (edited(draft) ? draft.base : undefined) ?? answer.revision,
+        expected_revision: base.revision,
+        expected_member_set: base.member_set ?? "",
         ...(address_roles.length > 0 && { address_roles }),
         ...(member_roles.length > 0 && { member_roles }),
     } satisfies Body;

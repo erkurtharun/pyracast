@@ -3,7 +3,10 @@ import { expect, test, type Page } from "./support/test";
 import { accessibilityViolations } from "./support/accessibility";
 import { errorBody } from "./support/errors";
 import { readsApplied, trackReads } from "./support/session";
+import english from "../messages/en/workspace.json";
+import turkish from "../messages/tr/workspace.json";
 import {
+    mockApi,
     openReminders,
     paged,
     plain,
@@ -26,7 +29,6 @@ const SENTENCE =
     "Every recipient of the forecast email will see the To and Cc addresses below.";
 const CHANGED =
     "Could not be saved. The forecast email settings or the workspace members changed meanwhile.";
-const CONFLICT = `${CHANGED} Your edits are kept; check them and save again.`;
 const REFUSED = "Could not be saved.";
 const UNKNOWN = "It is not known whether it was saved.";
 const KEPT = (text: string) => `${text} Your edits are kept.`;
@@ -267,26 +269,40 @@ async function speak(page: Page, language: "en" | "tr") {
     ).toBeVisible();
 }
 
+// A write without a member token carries the one of a fresh read, as the form does after opening.
 function caller(page: Page) {
     const url = "/api/tenants/1/regions/1/reminders/";
     return (method: string, body?: object, path = "") =>
         page.evaluate(
-            async ({ url, method, body }) => {
-                const response = await fetch(url, {
+            async ({ url, path, method, body }) => {
+                const bound =
+                    body && !("expected_member_set" in body)
+                        ? {
+                              ...body,
+                              expected_member_set:
+                                  (await (await fetch(url)).json())
+                                      .member_set ?? undefined,
+                          }
+                        : body;
+                const response = await fetch(url + path, {
                     method,
                     headers: { "content-type": "application/json" },
-                    body: body && JSON.stringify(body),
+                    body: bound && JSON.stringify(bound),
                 });
                 return { status: response.status, json: await response.json() };
             },
-            { url: url + path, method, body },
+            { url, path, method, body },
         );
 }
 
 async function saveElsewhere(page: Page, body: object) {
     const call = caller(page);
-    const revision = (await call("GET")).json.revision;
-    const current = { ...body, expected_revision: revision };
+    const read = (await call("GET")).json;
+    const current = {
+        expected_member_set: read.member_set ?? undefined,
+        ...body,
+        expected_revision: read.revision,
+    };
     const preview = await call("POST", current, "preview/");
     expect(preview.status).toBe(200);
     const stored = await call("PUT", {
@@ -755,7 +771,7 @@ test("a language switch while the read after a save is held and fails leaves no 
     }
 });
 
-test("after a conflict Save returns only with the read that follows, and the next review carries its revision", async ({
+test("after a conflict Save returns only with the read that follows, the form shows what is stored and the next review carries its revision", async ({
     page,
 }) => {
     const { answerLater } = await reminderApi(page, {
@@ -778,7 +794,7 @@ test("after a conflict Save returns only with the read that follows, and the nex
             "reminder_schedule_changed",
         ]);
         await following.committed;
-        await expect(line(page, CONFLICT)).toBeFocused();
+        await expect(line(page, CHANGED)).toBeFocused();
         await expect(saveButton(page)).toHaveCount(0);
         await expect(typedFields(page)).toHaveCount(0);
         const answered = answerTo(page, await following.request);
@@ -788,7 +804,8 @@ test("after a conflict Save returns only with the read that follows, and the nex
         following.release();
     }
     await expect(saveButton(page)).toBeEnabled();
-    await expect(time(page, 1)).toHaveValue("09:00");
+    await expect(time(page, 1)).toHaveValue("10:00");
+    await time(page, 1).fill("09:00");
     const { previewed } = await review(page);
     expect(previewed).toMatchObject({ expected_revision: 1, times: ["09:00"] });
 });
@@ -916,7 +933,7 @@ test("the review freezes the draft, a changed draft is reviewed again and the sa
     await expect(enabled).toBeChecked();
 });
 
-test("a digest that differs at the save closes the review, keeps the draft and the next save reviews the new answer", async ({
+test("a digest that differs at the save closes the review, shows what is stored and the next save reviews the new answer", async ({
     page,
 }) => {
     const { persons } = await reminderApi(page, {
@@ -945,11 +962,11 @@ test("a digest that differs at the save closes the review, keeps the draft and t
         "reminder_disclosure_changed",
     ]);
     await expect(dialog(page)).toHaveCount(0);
-    await expect(line(page, CONFLICT)).toBeFocused();
+    await expect(line(page, CHANGED)).toBeFocused();
     const read = await reading;
     expect(after(write, isRead)[0]).toBe(read);
     await read.response();
-    await expect(time(page, 1)).toHaveValue("09:00");
+    await expect(time(page, 1)).toHaveValue("08:00");
     await expect(listed(savedView(page))).toHaveText([
         "To",
         ADMIN,
@@ -957,8 +974,9 @@ test("a digest that differs at the save closes the review, keeps the draft and t
         MEMBER,
         OUTSIDE,
     ]);
+    await time(page, 1).fill("09:00");
     await review(page);
-    await expect(line(page, CONFLICT)).toHaveCount(0);
+    await expect(line(page, CHANGED)).toHaveCount(0);
     await expect(listed(dialog(page))).toHaveText([
         "To",
         ADMIN,
@@ -973,7 +991,7 @@ test("a digest that differs at the save closes the review, keeps the draft and t
 });
 
 for (const after of [true, false])
-    test(`a save whose answer is ${after ? "lost after the write" : "a server failure before the write"} says the outcome is unknown, keeps the draft and reviews the next save on what is stored`, async ({
+    test(`a save whose answer is ${after ? "lost after the write" : "a server failure before the write"} says the outcome is unknown and keeps the draft with its revision, so ${after ? "the next save is refused and shows what is stored" : "the next save is reviewed"}`, async ({
         page,
     }) => {
         const { answerLater, failNext } = await reminderApi(page, {
@@ -1016,11 +1034,18 @@ for (const after of [true, false])
         );
         await expect(radio(page, MEMBER, "To")).toBeChecked();
         await expect(line(page, KEPT(UNKNOWN))).toBeVisible();
-        const { previewed } = await review(page);
-        expect(previewed).toMatchObject({
-            expected_revision: after ? 1 : 0,
+        const preview = nextRequest(page, isPreview);
+        await saveButton(page).click();
+        expect((await preview).postDataJSON()).toMatchObject({
+            expected_revision: 0,
             member_roles: [{ memberships: [2], address: MEMBER, role: "to" }],
         });
+        if (after) {
+            await expect(line(page, CHANGED)).toBeFocused();
+            await expect(dialog(page)).toHaveCount(0);
+            await expect(radio(page, MEMBER, "To")).toBeChecked();
+            return;
+        }
         await confirmButton(page).click();
         await expect(line(page, SAVED_LINE)).toBeFocused();
     });
@@ -1111,7 +1136,7 @@ test("a new typed address offers its role only once it is saved", async ({
     await expect(line(page, ONCE_SAVED)).toHaveCount(0);
 });
 
-test("a choice for a member who leaves is removed with a line naming the choice and the address, and the rest of the draft stays", async ({
+test("a choice for a member who leaves is removed with a line naming the choice and the address, the rest of the draft stays and its save is refused because the members changed", async ({
     page,
 }) => {
     const { persons } = await reminderApi(page, {
@@ -1129,12 +1154,16 @@ test("a choice for a member who leaves is removed with a line naming the choice 
     await expect(line(page, DROPPED("Bcc", MEMBER))).toBeVisible();
     await expect(radio(page, THIRD, "To")).toBeChecked();
     await expect(time(page, 1)).toHaveValue("09:00");
-    const { body } = await saveVisible(page);
+    const refused = nextRequest(page, isPreview);
+    await saveButton(page).click();
+    const body = (await refused).postDataJSON();
     expect(body.member_roles).toEqual([
         { memberships: [3], address: THIRD, role: "to" },
     ]);
     expect(body.times).toEqual(["09:00"]);
+    await expect(line(page, CHANGED)).toBeFocused();
     await expect(line(page, DROPPED("Bcc", MEMBER))).toHaveCount(0);
+    await expect(time(page, 1)).toHaveValue("08:00");
 });
 
 test("a choice on a typed address whose row went elsewhere is dropped and named, never moved to the member who now holds the address", async ({
@@ -1273,7 +1302,7 @@ for (const [difference, spelled] of [
         ]);
     });
 
-for (const cause of ["a departure hides everyone", "the address becomes typed"])
+for (const cause of ["a member departs", "the address becomes typed"])
     test(`when ${cause}, focus on a removed member control moves to the panel heading`, async ({
         page,
     }) => {
@@ -1285,13 +1314,17 @@ for (const cause of ["a departure hides everyone", "the address becomes typed"])
         });
         await openReminders(page);
         await time(page, 1).fill("09:00");
-        await radio(page, MEMBER, "Default").focus();
-        if (cause === "a departure hides everyone") depart(3);
+        const departure = cause === "a member departs";
+        await radio(page, departure ? THIRD : MEMBER, "Default").focus();
+        if (departure) depart(3);
         else await saveElsewhere(page, { ...SAVED, recipients: [MEMBER] });
         await refetch(page);
-        if (cause === "a departure hides everyone") {
-            await expect(line(page, DEPARTURE)).toBeVisible();
-            await expect(group(page, MEMBER)).toHaveCount(0);
+        if (departure) {
+            await expect(group(page, THIRD)).toHaveCount(0);
+            await expect(hideBox(page)).not.toBeChecked();
+            await expect(radio(page, MEMBER, "Default")).toBeChecked();
+            await expect(radio(page, ADMIN, "Default")).toBeChecked();
+            await expect(line(page, DEPARTURE)).toHaveCount(0);
         } else
             await expect(
                 page.getByRole("listitem").filter({ hasText: MEMBER }),
@@ -1315,6 +1348,7 @@ for (const reviewing of [false, true])
         await asRole(page, () => "admin");
         await trackReads(page, reminders);
         await openReminders(page);
+        const token = (await caller(page)("GET")).json.member_set;
         const enabled = page.getByLabel("Send forecast email for this plant");
         const language = page.getByLabel("Language", { exact: true });
         await time(page, 1).fill("09:00");
@@ -1332,7 +1366,11 @@ for (const reviewing of [false, true])
             await refetch(page);
             await expectEmailOff(page);
             await expect(typedFields(page)).toHaveCount(0);
-            await saveElsewhere(page, { ...SAVED, times: ["10:00"] });
+            await saveElsewhere(page, {
+                ...SAVED,
+                times: ["10:00"],
+                expected_member_set: token,
+            });
             await replacement;
             await readsApplied(page, reminders);
             revoked = false;
@@ -1490,7 +1528,7 @@ for (const ending of ["refused", "saved", "changed", "unknown"] as const)
                 {
                     refused: LOST,
                     saved: SAVED_LINE,
-                    changed: CONFLICT,
+                    changed: CHANGED,
                     unknown: KEPT(UNKNOWN),
                 }[ending],
             ),
@@ -1810,7 +1848,7 @@ test("a typed choice whose row is removed and typed again applies again without 
 });
 
 for (const variant of ["save", "preview", "refusal"] as const)
-    test(`a ${variant === "preview" ? "review" : "save"} answered ${variant === "refusal" ? "403" : "409"} without a body ${variant === "refusal" ? "clears the draft and reads the tenants" : "keeps the draft and reviews the next save on the read that follows"}, with a line that names no cause`, async ({
+    test(`a ${variant === "preview" ? "review" : "save"} answered ${variant === "refusal" ? "403" : "409"} without a body ${variant === "refusal" ? "clears the draft and reads the tenants" : "keeps the draft with its revision, so the next save meets the change made meanwhile"}, with a line that names no cause`, async ({
         page,
     }) => {
         const { failNext } = await reminderApi(page, {
@@ -1857,11 +1895,15 @@ for (const variant of ["save", "preview", "refusal"] as const)
             return;
         }
         await expect(time(page, 1)).toHaveValue("09:00");
-        const { previewed } = await review(page);
-        expect(previewed).toMatchObject({
-            expected_revision: 1,
+        const preview = nextRequest(page, isPreview);
+        await saveButton(page).click();
+        expect((await preview).postDataJSON()).toMatchObject({
+            expected_revision: 0,
             times: ["09:00"],
         });
+        await expect(line(page, CHANGED)).toBeFocused();
+        await expect(dialog(page)).toHaveCount(0);
+        await expect(time(page, 1)).toHaveValue("10:00");
     });
 
 for (const code of ["csrf_failed", "workspace_admin_required"] as const)
@@ -1934,7 +1976,7 @@ test("a save whose outcome is unknown and whose following read carries no addres
     await expect(line(page, KEPT(UNKNOWN))).toHaveCount(0);
 });
 
-test("a draft is saved against the read it was started on, so a save over a later change elsewhere is refused until the read that follows the refusal", async ({
+test("a draft is saved against the read it was started on, so a save over a later change elsewhere is refused and the form shows what is stored", async ({
     page,
 }) => {
     const { answerLater } = await reminderApi(page, {
@@ -1968,14 +2010,15 @@ test("a draft is saved against the read it was started on, so a save over a late
             include_workspace_members: true,
             expected_revision: 0,
         });
-        await expect(line(page, CONFLICT)).toBeFocused();
+        await expect(line(page, CHANGED)).toBeFocused();
         const answered = answerTo(page, await following.request);
         following.release();
         await answered;
     } finally {
         following.release();
     }
-    await expect(include).toBeChecked();
+    await expect(include).not.toBeChecked();
+    await include.check();
     await saveElsewhere(page, {
         ...HIDDEN,
         include_workspace_members: false,
@@ -1995,8 +2038,8 @@ test("a draft is saved against the read it was started on, so a save over a late
         409,
         "reminder_schedule_changed",
     ]);
-    await expect(line(page, CONFLICT)).toBeFocused();
-    await expect(include).toBeChecked();
+    await expect(line(page, CHANGED)).toBeFocused();
+    await expect(include).not.toBeChecked();
 });
 
 test("an explicit Default kept over a newer stored choice is refused with the revision conflict", async ({
@@ -2030,7 +2073,7 @@ test("an explicit Default kept over a newer stored choice is refused with the re
         409,
         "reminder_schedule_changed",
     ]);
-    await expect(line(page, CONFLICT)).toBeFocused();
+    await expect(line(page, CHANGED)).toBeFocused();
     await expect(dialog(page)).toHaveCount(0);
 });
 
@@ -2263,7 +2306,7 @@ test("the review, the outside mark, a dropped choice, a review without To or Cc 
     await expect(
         line(
             page,
-            "Kaydedilemedi. Bu arada tahmin e-postası ayarları veya çalışma alanı üyeleri değişti. Düzenlemeleriniz duruyor; kontrol edip yeniden kaydedin.",
+            "Kaydedilemedi. Bu arada tahmin e-postası ayarları veya çalışma alanı üyeleri değişti.",
         ),
     ).toBeFocused();
     await expect(save).toBeEnabled();
@@ -2583,28 +2626,223 @@ test("a saved Cc with nobody in To shows the warning in the saved view and the r
     await expect(radio(page, ADMIN, "Cc")).toBeChecked();
 });
 
-test("a schedule hidden by a departure says so in the saved view, keeps the choices and is reviewed on its next visible save", async ({
+test("a hidden schedule shows the ordinary summary and keeps the stored choices", async ({
     page,
 }) => {
-    await reminderApi(page, {
+    const { depart } = await reminderApi(page, {
         recipients: [],
-        members: [ADMIN, { membership: 2, primary: MEMBER, choice: "bcc" }],
+        members: [
+            ADMIN,
+            { membership: 2, primary: MEMBER, choice: "bcc" },
+            THIRD,
+        ],
         includeMembers: true,
-        hiddenByDeparture: true,
+        hidden: false,
     });
     await openReminders(page);
-    await expect(line(savedView(page), DEPARTURE)).toBeVisible();
+    depart(3);
+    await refetch(page);
+    await expect(group(page, THIRD)).toHaveCount(0);
+    await expect(hideBox(page)).not.toBeChecked();
+    await hideBox(page).check();
+    await saveButton(page).click();
+    await expect(line(page, SAVED_LINE)).toBeFocused();
+    await expect(line(savedView(page), HIDDEN_TODAY)).toBeVisible();
+    await expect(line(savedView(page), DEPARTURE)).toHaveCount(0);
     await expect(hideBox(page)).toBeChecked();
     await expect(page.getByRole("radio")).toHaveCount(0);
     await hideBox(page).uncheck();
     await expect(radio(page, MEMBER, "Bcc")).toBeChecked();
-    await expect(line(savedView(page), DEPARTURE)).toBeVisible();
+    await expect(line(savedView(page), HIDDEN_TODAY)).toBeVisible();
     const { body } = await saveVisible(page);
     expect(body).toMatchObject({ hide_recipients: false });
     expect(body).not.toHaveProperty("member_roles");
-    await expect(line(savedView(page), DEPARTURE)).toHaveCount(0);
     await expect(listed(savedView(page))).toHaveText(["To", ADMIN]);
 });
+
+test("the forecast email translations describe the saved visibility choice", () => {
+    expect(english.Reminders).not.toHaveProperty("hiddenByDeparture");
+    expect(turkish.Reminders).not.toHaveProperty("hiddenByDeparture");
+});
+
+for (const [hidden, reviewing] of [
+    [false, false],
+    [false, true],
+    [true, false],
+] as const)
+    test(`a ${hidden ? "hidden" : "visible"} save refused because another tab removed a member${reviewing ? " during the review" : ""} replaces the draft with the stored list`, async ({
+        page,
+        context,
+    }) => {
+        const supplier = "supplier@example.test";
+        const obsolete = "obsolete@example.test";
+        const { depart } = await reminderApi(page, {
+            recipients: [MEMBER, supplier, obsolete],
+            members: TEAM,
+            includeMembers: true,
+            hidden,
+        });
+        const membersPage = await context.newPage();
+        await mockApi(membersPage);
+        await membersPage.route(
+            "**/api/tenants/1/members/2/",
+            async (route) => {
+                expect(route.request().method()).toBe("DELETE");
+                depart(2);
+                await route.fulfill({ status: 204 });
+            },
+        );
+        await membersPage.goto("/app/");
+        await openReminders(page);
+        await address(page, 2).fill("orders@example.test");
+        if (reviewing) await review(page);
+        const removed = await membersPage.evaluate(
+            async () =>
+                (await fetch("/api/tenants/1/members/2/", { method: "DELETE" }))
+                    .status,
+        );
+        expect(removed).toBe(204);
+
+        await (reviewing ? confirmButton(page) : saveButton(page)).click();
+        await expect(line(page, CHANGED)).toBeFocused();
+        await expect(typedFields(page)).toHaveCount(2);
+        await expect(address(page, 1)).toHaveValue(supplier);
+        await expect(address(page, 2)).toHaveValue(obsolete);
+        let body: Record<string, unknown>;
+        if (hidden) {
+            const write = nextRequest(page, isWrite);
+            await saveButton(page).click();
+            body = (await write).postDataJSON();
+            await expect(line(page, SAVED_LINE)).toBeFocused();
+        } else {
+            ({ body } = await saveVisible(page));
+        }
+
+        expect(body.recipients).toEqual([supplier, obsolete]);
+        expect(body.hide_recipients).toBe(hidden);
+        expect((await caller(page)("GET")).json.addresses.recipients).toEqual([
+            supplier,
+            obsolete,
+        ]);
+    });
+
+for (const hidden of [false, true])
+    for (const early of [true, false])
+        test(`a ${hidden ? "hidden" : "visible"} retry after an unacknowledged save is refused, shows the stored list and saves it when the member leaves ${early ? "before" : "after"} the read that follows`, async ({
+            page,
+        }) => {
+            const alice = "alice@example.test";
+            const { answerLater, depart, failNext } = await reminderApi(page, {
+                recipients: [OUTSIDE],
+                members: [ADMIN, alice],
+                includeMembers: true,
+                hidden,
+            });
+            await openReminders(page);
+            await address(page, 1).fill(alice);
+            if (!hidden) await review(page);
+            const write = answerLater("PUT");
+            failNext("PUT", "after", "lost");
+            try {
+                await (hidden ? saveButton(page) : confirmButton(page)).click();
+                const request = await write.request;
+                if (early) depart(2);
+                const refresh = nextRequest(page, isRead);
+                const lost = page.waitForEvent(
+                    "requestfailed",
+                    (failed) => failed === request,
+                );
+                write.release();
+                await lost;
+                const response = await (await refresh).response();
+                expect((await response!.json()).addresses.recipients).toEqual(
+                    early ? [] : [alice],
+                );
+                await expect(line(page, KEPT(UNKNOWN))).toBeFocused();
+                await expect(address(page, 1)).toHaveValue(alice);
+            } finally {
+                write.release();
+            }
+
+            if (!early) depart(2);
+            const retry = nextRequest(page, hidden ? isWrite : isPreview);
+            await saveButton(page).click();
+            expect((await retry).postDataJSON()).toMatchObject({
+                recipients: [alice],
+                expected_revision: 0,
+            });
+            await expect(line(page, CHANGED)).toBeFocused();
+            await expect(typedFields(page)).toHaveCount(1);
+            await expect(address(page, 1)).toHaveValue("");
+            expect(
+                (await caller(page)("GET")).json.addresses.recipients,
+            ).toEqual([]);
+            await expect(saveButton(page)).toBeEnabled();
+            let body: Record<string, unknown>;
+            if (hidden) {
+                const write = nextRequest(page, isWrite);
+                await saveButton(page).click();
+                body = (await write).postDataJSON();
+                await expect(line(page, SAVED_LINE)).toBeFocused();
+            } else {
+                ({ body } = await saveVisible(page));
+            }
+            expect(body.recipients).toEqual([]);
+            await expect(typedFields(page)).toHaveCount(1);
+            await expect(address(page, 1)).toHaveValue("");
+        });
+
+for (const hidden of [true, false])
+    for (const joins of [false, true])
+        test(`a ${hidden ? "hidden" : "visible"} draft opened before a member ${joins ? "joined" : "left"} is refused, shows the stored list and saves after the reload`, async ({
+            page,
+        }) => {
+            const alice = "alice@example.test";
+            const { depart, persons } = await reminderApi(page, {
+                recipients: [OUTSIDE],
+                members: [ADMIN, alice],
+                includeMembers: false,
+                hidden,
+            });
+            const opened = page.waitForResponse(
+                (response) => isPanelRead(response.request()) && response.ok(),
+            );
+            await openReminders(page);
+            const token = (await (await opened).json()).member_set;
+            expect(token).toMatch(DIGEST);
+            await page
+                .getByRole("button", { name: "Add address", exact: true })
+                .click();
+            await address(page, 2).fill(alice);
+            if (joins) persons.push({ membership: 3, primary: JOINER });
+            else depart(2);
+
+            const refused = nextRequest(page, hidden ? isWrite : isPreview);
+            await saveButton(page).click();
+            expect((await refused).postDataJSON()).toMatchObject({
+                recipients: [OUTSIDE, alice],
+                expected_member_set: token,
+            });
+            await expect(line(page, CHANGED)).toBeFocused();
+            await expect(typedFields(page)).toHaveCount(1);
+            await expect(address(page, 1)).toHaveValue(OUTSIDE);
+            expect(
+                (await caller(page)("GET")).json.addresses.recipients,
+            ).toEqual([OUTSIDE]);
+
+            let body: Record<string, unknown>;
+            if (hidden) {
+                const write = nextRequest(page, isWrite);
+                await saveButton(page).click();
+                body = (await write).postDataJSON();
+                await expect(line(page, SAVED_LINE)).toBeFocused();
+            } else {
+                ({ body } = await saveVisible(page));
+            }
+            expect(body.recipients).toEqual([OUTSIDE]);
+            expect(body.expected_member_set).toMatch(DIGEST);
+            expect(body.expected_member_set).not.toBe(token);
+        });
 
 test("the forecast email history shows its columns, the data time of a stale late email without an age or late mark and the roles recorded for sent and uncertain emails to the administrator", async ({
     page,
@@ -3018,42 +3256,49 @@ test("the mock combines the choices of several members of one address and keeps 
 });
 
 for (const schedule of ["hidden", "visible", "unsaved"] as const)
-    test(`the mock's departure of a member from a ${schedule === "unsaved" ? "plant without a schedule changes only the person" : `${schedule} schedule removes the member's typed rows${schedule === "visible" ? ", hides every recipient" : ""} and advances the revision once`}`, async ({
-        page,
-    }) => {
-        const ALIAS = "alias@example.test";
-        const { depart, persons } = await reminderApi(page, {
-            recipients: [OUTSIDE, MEMBER, ALIAS],
-            members: TEAM,
-            hidden: schedule === "hidden",
-            unsaved: schedule === "unsaved",
-        });
-        await page.goto("/app/");
-        const call = caller(page);
-        persons[1]!.verified = [MEMBER, ALIAS];
-        const before = (await call("GET")).json;
-        depart(2);
-        const after = (await call("GET")).json;
-        if (schedule === "unsaved") {
-            expect(after).toEqual({
-                ...before,
-                workspace_member_count: 1,
-                addresses: {
-                    ...before.addresses,
-                    workspace_recipients: [ADMIN],
-                    members: [before.addresses.members[0]],
-                },
+    for (const typed of [false, true]) {
+        const name =
+            schedule === "unsaved"
+                ? `a member's departure without a saved schedule changes only the member list (${typed ? "typed" : "member only"})`
+                : `a member's departure keeps a ${schedule} schedule's mode and changes its revision only for deleted addresses (${typed ? "typed" : "member only"})`;
+        test(name, async ({ page }) => {
+            const alias = "alias@example.test";
+            const { depart, persons } = await reminderApi(page, {
+                recipients: typed ? [OUTSIDE, MEMBER, alias] : [OUTSIDE],
+                members: TEAM,
+                hidden: schedule === "hidden",
+                unsaved: schedule === "unsaved",
             });
-            return;
-        }
-        expect(before.addresses.recipients).toEqual([OUTSIDE, MEMBER, ALIAS]);
-        expect([
-            after.addresses.recipients,
-            after.revision,
-            after.hide_recipients,
-            after.hidden_by_departure,
-        ]).toEqual([[OUTSIDE], 1, true, schedule === "visible"]);
-    });
+            await page.goto("/app/");
+            const call = caller(page);
+            persons[1]!.verified = [MEMBER, alias];
+            const before = (await call("GET")).json;
+            depart(2);
+            const after = (await call("GET")).json;
+
+            if (schedule === "unsaved") {
+                expect(after.member_set).toMatch(DIGEST);
+                expect(after.member_set).not.toBe(before.member_set);
+                expect(after).toEqual({
+                    ...before,
+                    member_set: after.member_set,
+                    workspace_member_count: 1,
+                    addresses: {
+                        ...before.addresses,
+                        workspace_recipients: [ADMIN],
+                        members: [before.addresses.members[0]],
+                    },
+                });
+                return;
+            }
+            expect(before.addresses.recipients).toEqual(
+                typed ? [OUTSIDE, MEMBER, alias] : [OUTSIDE],
+            );
+            expect(after.addresses.recipients).toEqual([OUTSIDE]);
+            expect(after.revision).toBe(typed ? 1 : 0);
+            expect(after.hide_recipients).toBe(schedule === "hidden");
+        });
+    }
 
 test("the mock refuses each malformed request with the status, code and member the server names", async ({
     page,

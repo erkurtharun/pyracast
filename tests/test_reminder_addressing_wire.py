@@ -47,6 +47,7 @@ from tests.support.notifications import (
     confirmed_put,
     links,
     mailboxes,
+    member_bound,
     moved,
     parsed,
     smtp_wire,
@@ -195,7 +196,9 @@ def request(system: System, suffix: str = "", **changes: Any) -> Any:
     if not suffix:
         return confirmed_put(client, url(system), body_of(system, **changes))
     return client.post(
-        url(system, suffix), body_of(system, **changes), content_type="application/json"
+        url(system, suffix),
+        member_bound(client, url(system), body_of(system, **changes)),
+        content_type="application/json",
     )
 
 
@@ -729,9 +732,9 @@ def test_a_member_address_the_validator_refuses_skips_a_list_holding_its_mailbox
     assert answer(system)["state"] == "invalid_recipient"
 
 
-def stored_mode(system: System) -> tuple[int, bool, bool]:
+def stored_mode(system: System) -> tuple[int, bool]:
     schedule = ReminderSchedule.objects.get(region=system.region)
-    return schedule.revision, schedule.hide_recipients, schedule.hidden_by_departure
+    return schedule.revision, schedule.hide_recipients
 
 
 @pytestdb
@@ -762,7 +765,7 @@ def test_a_hidden_member_moving_to_an_address_that_is_not_plain_skips_the_list_u
     ] == [(STRASSE_ACE, "to", "bcc")]
     assert shown["hide_recipients"] is False
     assert stored_mode(system) == before
-    assert before[1:] == (False, False)
+    assert before[1:] == (False,)
     moved(holder, STRASSE_ACE)
     assert sent_headers(2) == ([], [], [STRASSE_ACE])
     added = answer(system)["addresses"]["added"]

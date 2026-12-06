@@ -25,7 +25,12 @@ from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW, System, make_system
 from tests.support.notification_groups import member
 from tests.support.notification_transmission import replying
-from tests.support.notifications import SLOT, confirmed_put, pending_address_change
+from tests.support.notifications import (
+    SLOT,
+    confirmed_put,
+    member_bound,
+    pending_address_change,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -93,8 +98,11 @@ def body(system: System, alice: User, bob: User, **changes: Any) -> dict[str, An
 
 
 def preview(system: System, payload: dict[str, Any]) -> Any:
-    return client_for(system.member).post(
-        url(system, "preview/"), payload, content_type="application/json"
+    client = client_for(system.member)
+    return client.post(
+        url(system, "preview/"),
+        member_bound(client, url(system), payload),
+        content_type="application/json",
     )
 
 
@@ -225,7 +233,10 @@ def disclosure(system: System, payload: dict[str, Any]) -> str:
 
 
 def put_as(user: User, system: System, payload: dict[str, Any]) -> Any:
-    return client_for(user).put(url(system), payload, content_type="application/json")
+    client = client_for(user)
+    return client.put(
+        url(system), member_bound(client, url(system), payload), content_type="application/json"
+    )
 
 
 def test_a_visible_save_with_its_previews_disclosure_is_stored_and_recorded() -> None:
@@ -373,5 +384,5 @@ def test_a_change_committed_while_the_save_waits_for_its_lock_refuses_it() -> No
 
     _, refused = behind_open_transaction(join, save_previewed)
 
-    assert refused == (409, "reminder_disclosure_changed")
+    assert refused == (409, "reminder_schedule_changed")
     assert not ReminderSchedule.objects.exists()

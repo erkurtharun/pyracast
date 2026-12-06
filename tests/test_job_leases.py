@@ -33,7 +33,7 @@ from tests.support.domain import NOW, System, make_system
 from tests.support.invariants import lease_violations
 from tests.support.metering import connected, day_data
 from tests.support.notification_transmission import OpeningBackend, replying
-from tests.support.notifications import SLOT, candidates, ready
+from tests.support.notifications import SLOT, candidates, member_set, ready
 from tests.support.outbox import pending_mail_ids
 from tests.support.plant_operations import make_plant, request_run
 
@@ -262,6 +262,7 @@ def test_a_reminder_narrowed_to_no_recipient_before_its_marker_releases_its_leas
             administrator,
             schedule.region.tenant_id,
             schedule.region_id,
+            expected_member_set=member_set(schedule.region.tenant_id),
             enabled=True,
             recipients=["replacement@example.com"],
             times=["10:00"],

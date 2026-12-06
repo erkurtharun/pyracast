@@ -38,7 +38,7 @@ from pyracast.notifications.models import (
 )
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.overview import reminder_overview
-from pyracast.notifications.recipients import recipient_key
+from pyracast.notifications.recipients import member_set_digest, recipient_key, workspace
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.notifications.serializers import ReminderOutput
 from tests.smtp_server import Script, loopback_smtp
@@ -138,6 +138,7 @@ def configured() -> tuple[System, ReminderSchedule]:
         system.member,
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         language="en",
         enabled=True,
         recipients=["default@example.com"],
@@ -207,8 +208,24 @@ def ready() -> NotificationDelivery:
     return NotificationDelivery.objects.get(pk=ids[0])
 
 
+def member_set(tenant_id: int) -> str:
+    """The member token an administrator's read of the workspace's reminders answers now, for a
+    direct `configure_reminders` call that stands for a form opened just before it."""
+    return member_set_digest(workspace(tenant_id))
+
+
+def member_bound(client: Client, url: str, body: dict[str, Any]) -> dict[str, Any]:
+    """`body` with the member token of a fresh read of the reminders `url`, as the form sends
+    it after opening; a token already in `body` is kept."""
+    if "expected_member_set" in body:
+        return body
+    token = client.get(url.removesuffix("preview/")).json().get("member_set")
+    return body if token is None else body | {"expected_member_set": token}
+
+
 def confirmed_put(client: Client, url: str, body: dict[str, Any]) -> Any:
     """The screen's save: the draft is previewed and saved with the preview's `disclosure`."""
+    body = member_bound(client, url, body)
     if "disclosure" not in body:
         preview = client.post(f"{url}preview/", body, content_type="application/json")
         if preview.status_code == 200:
@@ -216,10 +233,16 @@ def confirmed_put(client: Client, url: str, body: dict[str, Any]) -> Any:
     return client.put(url, body, content_type="application/json")
 
 
+def _member_bound(tenant_id: int, settings: dict[str, Any]) -> dict[str, Any]:
+    return {"expected_member_set": member_set(tenant_id)} | settings
+
+
 def disclosed(actor: User, tenant_id: int, region_id: int, **settings: Any) -> str:
     """The `disclosure` the preview of these settings answers."""
     with transaction.atomic():
-        schedule = configure_reminders(actor, tenant_id, region_id, preview=True, **settings)
+        schedule = configure_reminders(
+            actor, tenant_id, region_id, preview=True, **_member_bound(tenant_id, settings)
+        )
         digest = reminder_overview(schedule, settings["now"], administrator=True).disclosure
         transaction.set_rollback(True)
     assert digest is not None
@@ -231,7 +254,9 @@ def confirmed_save(
 ) -> ReminderSchedule:
     """`configure_reminders` with the `disclosure` its preview answers."""
     digest = disclosed(actor, tenant_id, region_id, **settings)
-    return configure_reminders(actor, tenant_id, region_id, disclosure=digest, **settings)
+    return configure_reminders(
+        actor, tenant_id, region_id, disclosure=digest, **_member_bound(tenant_id, settings)
+    )
 
 
 def reminder_schedule_payload(

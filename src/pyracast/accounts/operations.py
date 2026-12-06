@@ -64,6 +64,7 @@ def remove_workspace_member(
     remove_member_recipients(
         tenant_id,
         membership.pk,
+        user_id,
         {email for email, verified in addresses if verified} | {primary},
     )
     now = timezone.now()

@@ -11,7 +11,7 @@ from pyracast.notifications.operations import configure_reminders, validate_reci
 from pyracast.notifications.serializers import ReminderInput
 from tests.support.domain import NOW
 from tests.support.notification_recipient_validation import recipient
-from tests.support.notifications import configured, schedule_addresses
+from tests.support.notifications import configured, member_set, schedule_addresses
 
 
 @pytest.mark.parametrize("length", [255, 320])
@@ -63,6 +63,7 @@ def test_exact_delivery_storage_limit_is_accepted_at_both_boundaries() -> None:
         system.member,
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         enabled=True,
         recipients=[padded],
         times=["10:00"],

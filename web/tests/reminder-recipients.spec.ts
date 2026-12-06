@@ -621,38 +621,38 @@ test("duplicate recipient addresses are refused by the server and kept on screen
 
 const CHANGED =
     "Could not be saved. The forecast email settings or the workspace members changed meanwhile.";
-const CONFLICT = `${CHANGED} Your edits are kept; check them and save again.`;
 
 async function changeElsewhere(page: Page, recipients: string[]) {
     await expect(
         page.getByLabel("Email address 1", { exact: true }),
     ).toHaveValue(user.email);
-    const answer = await page.evaluate(
-        async (recipients) =>
-            (
-                await fetch("/api/tenants/1/regions/1/reminders/", {
-                    method: "PUT",
-                    headers: { "content-type": "application/json" },
-                    body: JSON.stringify({
-                        enabled: false,
-                        include_workspace_members: false,
-                        language: "en",
-                        recipients,
-                        times: ["08:00"],
-                        expected_revision: 0,
-                        hide_recipients: true,
-                    }),
-                })
-            ).status,
-        recipients,
-    );
+    const answer = await page.evaluate(async (recipients) => {
+        const url = "/api/tenants/1/regions/1/reminders/";
+        const { member_set } = await (await fetch(url)).json();
+        return (
+            await fetch(url, {
+                method: "PUT",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({
+                    enabled: false,
+                    include_workspace_members: false,
+                    language: "en",
+                    recipients,
+                    times: ["08:00"],
+                    expected_revision: 0,
+                    expected_member_set: member_set,
+                    hide_recipients: true,
+                }),
+            })
+        ).status;
+    }, recipients);
     expect(answer).toBe(200);
 }
 
 const isRead = (request: Request) =>
     request.method() === "GET" && request.url().endsWith("/reminders/");
 
-test("a save refused after another change keeps the draft, reads again and the next save is accepted", async ({
+test("a save refused after another change shows the stored list, and a save from it is accepted", async ({
     page,
 }) => {
     await reminderApi(page);
@@ -662,10 +662,11 @@ test("a save refused after another change keeps the draft, reads again and the n
     await address.fill("mine@example.test");
     const read = page.waitForRequest(isRead);
     await page.getByRole("button", { name: "Save" }).click();
-    const conflict = page.getByText(CONFLICT, { exact: true });
+    const conflict = page.getByText(CHANGED, { exact: true });
     await expect(conflict).toBeFocused();
     await (await read).response();
-    await expect(address).toHaveValue("mine@example.test");
+    await expect(address).toHaveValue("current@example.test");
+    await address.fill("mine@example.test");
     const outgoing = page.waitForRequest(
         (request) =>
             request.method() === "PUT" && request.url().endsWith("/reminders/"),
@@ -838,6 +839,7 @@ test("a paused schedule may be saved without recipients", async ({ page }) => {
         times: [],
         language: "en",
         expected_revision: 0,
+        expected_member_set: expect.stringMatching(/^[0-9a-f]{64}$/),
         hide_recipients: true,
     });
     await expect(

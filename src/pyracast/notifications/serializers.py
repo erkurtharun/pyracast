@@ -3,6 +3,7 @@ from typing import Any
 
 from django.utils.translation import gettext
 from rest_framework import serializers
+from rest_framework.fields import empty
 
 from pyracast.accounts.models import Language
 from pyracast.api.serializers import InputSerializer
@@ -47,6 +48,16 @@ class DisclosureField(serializers.RegexField):
         return data
 
 
+class MemberSetField(DisclosureField):
+    """Required on the wire; an absent token reaches `configure_reminders` as `None`, which
+    answers the schedule conflict instead of a field error, so the form reloads."""
+
+    def validate_empty_values(self, data: Any) -> tuple[bool, Any]:
+        if data is empty:
+            return True, None
+        return super().validate_empty_values(data)
+
+
 class AddressRoleInput(InputSerializer):
     address = serializers.EmailField(max_length=RECIPIENT_MAX_LENGTH)
     role = serializers.ChoiceField(choices=RecipientRole.choices, allow_null=True)
@@ -84,6 +95,7 @@ class ReminderInput(InputSerializer):
         max_length=MAX_REMINDER_TIMES,
     )
     expected_revision = serializers.IntegerField(min_value=0)
+    expected_member_set = MemberSetField()
     hide_recipients = serializers.BooleanField(required=False)
     # A list field publishes its bound as maxItems; a list serializer's bound is not published.
     address_roles = serializers.ListField(
@@ -187,7 +199,6 @@ class ReminderOutput(serializers.Serializer[ReminderOverview]):
     revision = serializers.IntegerField()
     include_workspace_members = serializers.BooleanField()
     hide_recipients = serializers.BooleanField()
-    hidden_by_departure = serializers.BooleanField(allow_null=True)
     language = serializers.ChoiceField(choices=Language.choices)
     times = serializers.ListField(child=serializers.CharField())
     morning_update = serializers.CharField(allow_null=True)
@@ -197,6 +208,7 @@ class ReminderOutput(serializers.Serializer[ReminderOverview]):
     recipient_limit_exceeded = serializers.BooleanField()
     daily_reminder_limit = serializers.IntegerField()
     addresses = ReminderAddressesOutput(allow_null=True)
+    member_set = serializers.RegexField(DISCLOSURE, allow_null=True)
     deliveries = ReminderDeliveryOutput(many=True)
 
 

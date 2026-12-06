@@ -25,6 +25,7 @@ from pyracast.plants.sites import submit_site
 from pyracast.regions.models import AuditEvent, Region, RegionLocationChangeRequest
 from pyracast.regions.operations import request_location_change, submit_region
 from tests.support.domain import NOW, System, make_system, plant_today
+from tests.support.notifications import member_set
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -130,6 +131,7 @@ def mutation_calls(system: System, actor: User, plant: Plant) -> list[Callable[[
             actor,
             tenant_id,
             region_id,
+            expected_member_set=member_set(tenant_id),
             language="en",
             enabled=False,
             recipients=[],
