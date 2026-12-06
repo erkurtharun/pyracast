@@ -1,4 +1,4 @@
-from typing import Any, cast
+from typing import Any, TypedDict, cast
 
 from django.contrib.auth.models import User
 from django.db.models import QuerySet
@@ -9,18 +9,30 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 
 from pyracast.api.schema import LOCATION_REFUSAL
-from pyracast.api.serializers import RegionInput
+from pyracast.api.serializers import LocationInput, RegionInput
 from pyracast.notifications.overview import reminder_summaries
 from pyracast.notifications.serializers import ReminderSummaryOutput
 from pyracast.plants.operations import PlantEditBlock
 from pyracast.plants.serializers import PlantInput, PlantOutput
 from pyracast.plants.sites import Site, SiteAttention, site_queryset, sites, submit_site
 from pyracast.regions.models import Region, RegionStatus
+from pyracast.regions.operations import check_new_location
 
 
-class SiteInput(RegionInput, PlantInput):
-    def location(self) -> dict[str, Any]:
-        return {name: self.validated_data[name] for name in ("latitude", "longitude", "timezone")}
+class Coordinates(TypedDict):
+    latitude: float
+    longitude: float
+
+
+class SiteLocationInput(RegionInput):
+    def location(self) -> Coordinates:
+        return Coordinates(
+            latitude=self.validated_data["latitude"], longitude=self.validated_data["longitude"]
+        )
+
+
+class SiteInput(SiteLocationInput, PlantInput):
+    pass
 
 
 class SiteOutput(serializers.Serializer[Site]):
@@ -78,6 +90,19 @@ class SitesView(GenericAPIView[Region]):
         data = SiteInput(data=request.data)
         data.is_valid(raise_exception=True)
         region = submit_site(
-            cast(User, request.user), tenant_id, data.parameters(), **data.location()
+            cast(User, request.user),
+            tenant_id,
+            data.parameters(),
+            data.capacity_values(),
+            **data.location(),
         )
         return Response(SiteOutput(sites([region])[0]).data, status=201)
+
+
+class SiteLocationCheckView(GenericAPIView[Region]):
+    @extend_schema(request=LocationInput, responses={204: None, 400: LOCATION_REFUSAL})
+    def post(self, request: Request, tenant_id: int) -> Response:
+        data = LocationInput(data=request.data)
+        data.is_valid(raise_exception=True)
+        check_new_location(tenant_id, **data.validated_data)
+        return Response(status=204)

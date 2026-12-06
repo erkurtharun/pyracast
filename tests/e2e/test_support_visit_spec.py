@@ -3,6 +3,7 @@ from decimal import ROUND_HALF_UP, Decimal
 import pytest
 
 from pyracast.accounts.models import SupportRead, SupportScreen
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import MethodIssue
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
@@ -26,7 +27,13 @@ def test_a_support_visit_opens_forecast_and_leaves_from_the_console(web_gateway:
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Visit forecast plant", dc_capacity_mw=130, inverter_capacity_mw=100),
+        PlantParameters(
+            name="Visit forecast plant",
+            production_start=days.history,
+            mounting_type="fixed",
+            inverter_capacity_mw=100,
+        ),
+        Values(100, 130),
     )
     issue_forecast_days(plant, days, system.admin)
     issued = MethodIssue.objects.get(plant=plant, target_date=days.target)

@@ -48,6 +48,7 @@ def test_an_outage_limit_applies_when_any_remaining_capacity_is_stated(
         available_inverter_mw=inverter_mw,
         available_export_mw=export_mw,
         declared_configuration_id=1,
+        declared_dc_mw=130,
         cancelled_at=None,
     )
 
@@ -73,6 +74,7 @@ def test_exclusions_clip_merge_and_normalize_active_periods() -> None:
         available_inverter_mw=None,
         available_export_mw=0,
         declared_configuration_id=1,
+        declared_dc_mw=130,
         cancelled_at=None,
     )
     overlapping = replace(first, starts_at=start + hour, ends_at=start + 3 * hour)

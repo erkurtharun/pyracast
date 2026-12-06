@@ -36,7 +36,11 @@ def another_tenant_schedule(system: System) -> ReminderSchedule:
     tenant = Tenant.objects.create(name="Healthy tenant")
     Membership.objects.create(user=user, tenant=tenant, role=WorkspaceRole.ADMIN)
     region = submit_region(
-        user, tenant.pk, name="Healthy site", latitude=41, longitude=30, timezone="Europe/Istanbul"
+        user,
+        tenant.pk,
+        name="Healthy site",
+        latitude=41,
+        longitude=30,
     )
     binding = seed_binding(
         system.admin,

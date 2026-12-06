@@ -7,8 +7,6 @@ import {
     coordinateValue,
     type CoordinateAxis,
     sameLocation,
-    supportedZones,
-    zoneChoices,
 } from "../src/features/portfolio/site-location";
 import {
     onboardingSteps,
@@ -69,27 +67,6 @@ test("the coordinate field's pattern accepts exactly the values the rule accepts
     }
 });
 
-test("the zone list adds UTC and the current zone to the browser's list, once and sorted", () => {
-    expect(
-        zoneChoices(["Europe/Istanbul", "Asia/Tokyo"], "Asia/Calcutta"),
-    ).toEqual(["Asia/Calcutta", "Asia/Tokyo", "Europe/Istanbul", "UTC"]);
-    expect(zoneChoices(["UTC", "Europe/Istanbul"], "UTC")).toEqual([
-        "Europe/Istanbul",
-        "UTC",
-    ]);
-    expect(zoneChoices(["Europe/Istanbul"], "")).toEqual([
-        "Europe/Istanbul",
-        "UTC",
-    ]);
-});
-
-test("a browser without a zone list gets none, so the form asks for the zone as text", () => {
-    expect(supportedZones({})).toBeNull();
-    expect(
-        supportedZones({ supportedValuesOf: () => ["Europe/Istanbul"] }),
-    ).toEqual(["Europe/Istanbul"]);
-});
-
 test("coordinates are rounded as the server stores them, half away from zero at six decimals", () => {
     expect(canonicalCoordinate(40.0000005)).toBe(40.000001);
     expect(canonicalCoordinate(-40.0000005)).toBe(-40.000001);
@@ -147,19 +124,19 @@ test("the bin offers the most recently deleted restorable plant at the place and
 });
 
 test("a refused field opens the earliest step that holds one and focuses its first refused field", () => {
-    expect(onboardingSteps(false)).toEqual(["location", "technical", "review"]);
-    expect(onboardingSteps(true)).toEqual(["technical", "review"]);
-    expect(refusalTarget(["timezone"], false)).toEqual({
+    expect(onboardingSteps(false)).toEqual(["location", "plant"]);
+    expect(onboardingSteps(true)).toEqual(["plant"]);
+    expect(refusalTarget(["latitude"], false)).toEqual({
         step: 0,
-        field: "timezone",
+        field: "latitude",
     });
-    expect(refusalTarget(["dc_capacity_mw", "timezone"], false)).toEqual({
+    expect(refusalTarget(["dc_capacity_mw", "latitude"], false)).toEqual({
         step: 0,
-        field: "timezone",
+        field: "latitude",
     });
-    expect(refusalTarget(["longitude", "timezone"], false)).toEqual({
+    expect(refusalTarget(["longitude", "latitude"], false)).toEqual({
         step: 0,
-        field: "timezone",
+        field: "latitude",
     });
     expect(refusalTarget(["name"], false)).toEqual({ step: 0, field: "name" });
     expect(refusalTarget(["name"], true)).toEqual({ step: 0, field: "name" });
@@ -183,7 +160,10 @@ test("a refused field opens the earliest step that holds one and focuses its fir
 test("a refused field no step holds is left for the general message", () => {
     expect(
         unplacedFields(
-            { "plant.serial": "Unknown serial.", timezone: "Choose a zone." },
+            {
+                "plant.serial": "Unknown serial.",
+                latitude: "Check the latitude.",
+            },
             false,
             "Check the values.",
         ),
@@ -196,7 +176,7 @@ test("a refused field no step holds is left for the general message", () => {
         ),
     ).toEqual([["latitude", "Out of range."]]);
     expect(
-        unplacedFields({ timezone: "Choose a zone." }, false, "Check."),
+        unplacedFields({ latitude: "Check the latitude." }, false, "Check."),
     ).toEqual([]);
 });
 

@@ -36,7 +36,6 @@ window.addEventListener("pageshow", () => {
     delete form.dataset.submitting;
   });
 });
-
 const setupForm = document.querySelector("[data-setup-form]");
 if (setupForm instanceof HTMLFormElement) {
   const control = setupForm.elements.namedItem(setupForm.dataset.accountModeName);
@@ -102,19 +101,4 @@ document.querySelectorAll("[data-coordinate-pair]").forEach((latitude) => {
     latitude.value = pair[0];
     longitude.value = pair[1];
   });
-});
-
-document.querySelectorAll("[data-mounting]").forEach((mounting) => {
-  if (!(mounting instanceof HTMLSelectElement) || !mounting.form) return;
-  const groups = mounting.form.querySelectorAll("[data-fixed-mounting]");
-  const syncAngles = () => {
-    groups.forEach((group) => {
-      group.hidden = mounting.value !== "fixed" && !group.querySelector(".errorlist");
-      group.querySelectorAll("input").forEach((field) => {
-        field.disabled = group.hidden;
-      });
-    });
-  };
-  mounting.addEventListener("change", syncAngles);
-  syncAngles();
 });

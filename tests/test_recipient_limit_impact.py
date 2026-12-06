@@ -85,7 +85,11 @@ def crowded_workspace(index: int) -> ReminderSchedule:
     one untied address."""
     tenant = Tenant.objects.create(name=f"Workspace {index}")
     region = Region.objects.create(
-        tenant=tenant, name=f"Plant {index}", latitude=index, longitude=30, timezone="UTC"
+        tenant=tenant,
+        name=f"Plant {index}",
+        latitude=39.9 + index / 100,
+        longitude=30,
+        timezone="Europe/Istanbul",
     )
     schedule = ReminderSchedule.objects.create(
         region=region, enabled=True, include_workspace_members=True, effective_from=NOW

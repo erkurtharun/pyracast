@@ -11,11 +11,13 @@ from django.utils import timezone
 
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.plants.approval import declaration_fingerprint
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import MountingType, Plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.sites import submit_site
 from pyracast.regions.models import Region
 from tests.support.api import verified_admin
+from tests.support.domain import plant_today
 
 if TYPE_CHECKING:
     from django.test.client import _MonkeyPatchedWSGIResponse
@@ -45,14 +47,11 @@ def site_free(monkeypatch: pytest.MonkeyPatch) -> SiteFree:
         member,
         tenant.pk,
         PlantParameters(
-            name="Solar plant",
-            dc_capacity_mw=100,
-            export_limit_mw=76,
-            mounting_type=MountingType.TRACKING,
+            production_start=plant_today(), name="Solar plant", mounting_type=MountingType.TRACKING
         ),
+        Values(76, 100),
         latitude=39,
         longitude=35,
-        timezone="Europe/Istanbul",
     )
     client, operator = verified_admin()
     return SiteFree(tenant, region, Plant.objects.get(region=region), member, operator, client)

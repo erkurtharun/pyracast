@@ -48,7 +48,6 @@ def tied_elsewhere(system: System, address: str, membership_id: int) -> Reminder
         name="Alias evidence",
         latitude=41,
         longitude=30,
-        timezone="Europe/Istanbul",
     )
     evidence = ReminderSchedule.objects.create(region=region, effective_from=NOW)
     store(evidence, [address], {recipient_key(address): [membership_id]})

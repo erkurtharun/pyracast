@@ -77,7 +77,7 @@ sequenceDiagram
 - A CSV for a past day's model forecast contains Plant, Start, End, Model forecast (MWh), and Average power (MW). The Turkish energy header is “Model tahmini (MWh).” The file contains every loaded hourly interval, including rows with missing values. The name is `pyracast-{plant}-{date}-model-forecast.csv` in English and `pyracast-{plant}-{date}-model-tahmini.csv` in Turkish.
 - Production CSV has one row per interval with an effective value (`history.intervals`, not the cropped table): Start, End, "Actual (MWh)", Status, Source; it is the import format. Status is the saved status with the screen's label (the entered value's own status, a provider value's own status from `provider_originals[].quality`, "Different statuses" for an hour whose half hours differ): a row saved as Normal reads Normal also while a recorded outage covers it, although the screen shows the outage's status. Source is the saved source text of an entered value and the provider kind's label (UEVM, Real-time (EPİAŞ)) of a provider value.
 - Outages, one row per outage including cancelled ones: Plant, Title, Type, Status, Start, End, the three capacities still in service (MW), Notes.
-- Technical details: Plant, "Latitude (°)", "Longitude (°)", Time zone, "Panel capacity (MWp)", "Inverter capacity (MW AC)", "Grid export limit (MW)", Meter point, Mounting, "Panel tilt (°)", "Panel azimuth (°)"; no revision.
+- Technical details: Plant, "Latitude (°)", "Longitude (°)", Time zone, "Panel capacity (MWp)", "Inverter capacity (MW AC)", "Grid export limit (MW)", Meter point, Mounting, "Production start date", "EIC code"; no revision. The panel capacity and grid export limit come from the current capacity row.
 
 ## Tests
 

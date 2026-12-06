@@ -23,6 +23,7 @@ from pyracast.metering.models import (
     OfficialScheduleUnit,
 )
 from pyracast.method_forecasts.gate import gate_run
+from pyracast.plants.capacity import Row, capacity_rows, in_force
 from pyracast.plants.forecasting import configuration_payload
 from pyracast.plants.models import (
     ForecastSeries,
@@ -41,7 +42,7 @@ from pyracast.plants.numerics import PowerInterval, forecast
 from pyracast.solar import daylight_window
 from tests.support.domain import NOW, System
 from tests.support.invariants import stored_again
-from tests.support.method_issues import enroll, neutral_plant
+from tests.support.method_issues import HISTORY_FROM, capacity_of, enroll, neutral_plant
 from tests.support.performance_history import activated_calibration, estimated_actuals
 from tests.support.plant_operations import publish_snapshot, snapshot_for
 from tests.support.retrospective import held_run
@@ -50,6 +51,8 @@ TODAY = NOW.date()
 HOUR = timedelta(hours=1)
 METHOD = ForecastSeries.OPEN_BLEND_V2
 MEMBERS = [member.value for member in Member]
+# Every issued day of these reads caps exports at 76 MW, as its issued payloads do.
+ROWS = (Row(1, HISTORY_FROM, 76, 92), Row(2, date(2026, 11, 30), 76, 100))
 
 
 def plan_day_start(read: SeriesReads, offset: int) -> datetime:
@@ -289,6 +292,7 @@ class SeriesReads:
         return MethodIssue.objects.create(
             pk=pk,
             plant=self.plant,
+            capacity=capacity_of(self.plant),
             facts=self.facts,
             configuration=configuration,
             version=METHOD,
@@ -336,6 +340,7 @@ class SeriesReads:
             edit_hourly_result(payloads["60"])
         return MethodIssue.objects.create(
             plant=self.plant,
+            capacity=capacity_of(self.plant),
             facts=self.facts,
             configuration=configuration,
             version=METHOD,
@@ -380,8 +385,10 @@ class SeriesReads:
             )
             for hour in range((end - start) // HOUR)
         )
+        capacity = in_force(capacity_rows(capacity_of(self.plant)), day)
+        assert capacity is not None
         common = {
-            "configuration": configuration_payload(configuration),
+            "configuration": configuration_payload(configuration, capacity),
             "model_version": METHOD.value,
             "provenance": {
                 "series": METHOD.value,
@@ -405,7 +412,7 @@ class SeriesReads:
             )
 
         payloads: dict[str, Any] = {
-            str(resolution): result(resolution, 76) for resolution in (30, 60)
+            str(resolution): result(resolution, capacity.export_limit_mw) for resolution in (30, 60)
         }
         if damage:
             payloads["60"]["intervals"] = "damaged"
@@ -441,7 +448,7 @@ class SeriesReads:
 @pytest.fixture(name="series_reads")
 def series_reads_fixture(monkeypatch: pytest.MonkeyPatch) -> SeriesReads:
     system, plant = neutral_plant(monkeypatch)
-    facts = enroll(system, plant, monkeypatch, at=NOW - timedelta(days=10))
+    facts = enroll(system, plant, monkeypatch, at=NOW - timedelta(days=10), rows=ROWS)
     client = Client()
     client.force_login(system.member)
     return SeriesReads(system, plant, facts, client)

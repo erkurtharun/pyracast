@@ -18,6 +18,7 @@ from pyracast.incidents.models import (
     IncidentRevision,
     PlantIncident,
 )
+from pyracast.plants.capacity import Row, capacity_rows, current_capacity, in_force, local_day
 from pyracast.plants.incident_policy import incident_period
 from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.plants.preparation import incidents_changed
@@ -41,6 +42,7 @@ def _snapshot(row: PlantIncident) -> dict[str, object]:
         "available_inverter_mw": row.available_inverter_mw,
         "available_export_mw": row.available_export_mw,
         "declared_configuration_id": row.declared_configuration_id,
+        "declared_dc_mw": row.declared_dc_mw,
         "cancelled_at": row.cancelled_at.isoformat() if row.cancelled_at else None,
     }
 
@@ -57,7 +59,12 @@ def lock_incident_plant(
     return plants.get(pk=plant_id, region_id=region_id)
 
 
-def _validate(values: dict[str, Any], configuration: PlantConfiguration, now: datetime) -> None:
+def capacity_at_start(configuration: PlantConfiguration, start: datetime) -> Row:
+    rows = capacity_rows(current_capacity(configuration.plant_id))
+    return in_force(rows, local_day(start, configuration.timezone)) or rows[0]
+
+
+def _validate(values: dict[str, Any], configuration: PlantConfiguration, now: datetime) -> Row:
     if values.keys() != {
         "kind",
         "title",
@@ -89,10 +96,11 @@ def _validate(values: dict[str, Any], configuration: PlantConfiguration, now: da
         raise DomainError(
             ErrorCode.INVALID_REQUEST, _("Enter notes of at most 2,000 characters."), field="notes"
         )
+    capacity = capacity_at_start(configuration, start)
     for field, baseline in (
-        ("available_dc_mw", configuration.dc_capacity_mw),
+        ("available_dc_mw", capacity.dc_capacity_mw),
         ("available_inverter_mw", configuration.inverter_capacity_mw),
-        ("available_export_mw", configuration.export_limit_mw),
+        ("available_export_mw", capacity.export_limit_mw),
     ):
         value = values[field]
         if value is None:
@@ -110,6 +118,7 @@ def _validate(values: dict[str, Any], configuration: PlantConfiguration, now: da
             )
         if baseline is not None and value > baseline:
             raise DomainError(ErrorCode.INCIDENT_CAPACITY_EXCEEDED, field=field)
+    return capacity
 
 
 def _validate_end(start: datetime, end: datetime, now: datetime) -> None:
@@ -194,7 +203,8 @@ def prepare_incident(
         row.declared_configuration = configuration
         row.revision += 1
         row.updated_by = actor
-    _validate(values, configuration, timezone.now())
+    capacity = _validate(values, configuration, timezone.now())
+    row.declared_dc_mw = capacity.dc_capacity_mw
     overlap = (
         PlantIncident.objects.filter(plant=plant, cancelled_at__isnull=True)
         .exclude(pk=row.pk)

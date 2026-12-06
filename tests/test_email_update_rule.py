@@ -182,7 +182,6 @@ def test_email_after_an_approved_move_uses_only_the_new_locations_forecasts(
         expected_revision=system.region.revision,
         latitude=38,
         longitude=34,
-        timezone=ZONE.key,
     )
     binding = configure_binding(
         system.admin,

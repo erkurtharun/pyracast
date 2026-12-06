@@ -22,10 +22,11 @@ from pyracast.accounts.invitations import (
 from pyracast.accounts.models import Membership, SupportClosing, SupportVisit, Tenant, WorkspaceRole
 from pyracast.accounts.session_tag import TAG
 from pyracast.db import read_snapshot
+from pyracast.plants.capacity import Values
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from tests.support.api import verified_admin
-from tests.support.domain import make_system
+from tests.support.domain import make_system, plant_today
 from tests.support.step_up import with_proof
 from tests.support.support_visits import (
     open_path,
@@ -91,7 +92,8 @@ def test_support_reads_require_both_headers_and_the_session_and_workspace_of_ent
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Plant", dc_capacity_mw=10),
+        PlantParameters(name="Plant", production_start=plant_today(), mounting_type="fixed"),
+        Values(10, 10),
     )
     client, visit = operator_in_visit(system.tenant)
     base = f"/api/tenants/{system.tenant.pk}/"
@@ -141,7 +143,8 @@ def test_forecast_checks_access_again_inside_its_snapshot(
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Plant", dc_capacity_mw=10),
+        PlantParameters(name="Plant", production_start=plant_today(), mounting_type="fixed"),
+        Values(10, 10),
     )
     url = (
         f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/"

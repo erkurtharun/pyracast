@@ -830,6 +830,12 @@ CASES: dict[str, Case] = {
         "De\u011ferleri kontrol edip yeniden kaydedin.",
         domain("ConflictError", "plant_parameters_changed"),
     ),
+    "capacity_entry_changed": Case(
+        409,
+        "This change was edited while you were editing. Check it and save again.",
+        "Bu değişiklik siz düzenlerken değişti. Kontrol edip yeniden kaydedin.",
+        domain("ConflictError", "capacity_entry_changed"),
+    ),
     "plant_edit_blocked": Case(
         400,
         "The plant's technical details cannot be changed now.",
@@ -957,19 +963,19 @@ def test_django_validation_errors_keep_their_field_keys_and_translated_text(lazy
 
     from pyracast.api.errors import api_error
 
-    text = "Choose a time zone."
+    text = "Choose the panel mounting."
     required = gettext_lazy(text) if lazy else text
     with translation.override("tr"):
-        error = api_error(ValidationError({"timezone": [required]}), None, "-")
+        error = api_error(ValidationError({"mounting_type": [required]}), None, "-")
         assert error.body() == {
             "code": "invalid_request",
             "message": "İşaretli değerleri kontrol edip tekrar deneyin.",
-            "fields": {"timezone": "Bir saat dilimi seçin."},
+            "fields": {"mounting_type": "Panel montaj\u0131n\u0131 seçin."},
         }
         sentence = api_error(ValidationError(required), None, "-")
         assert sentence.body() == {
             "code": "invalid_request",
-            "message": "Bir saat dilimi seçin.",
+            "message": "Panel montaj\u0131n\u0131 seçin.",
         }
 
 

@@ -229,7 +229,7 @@ test("a changed location form asks until it is submitted", async ({ page }) => {
     await page
         .getByRole("button", { name: "Send location change to Pyracast" })
         .click();
-    await expect(page.getByText("37°, 31° · Europe/Istanbul")).toBeVisible();
+    await expect(page.getByText("Requested location: 37°, 31°")).toBeVisible();
     expect(await asks(page)).toBe(false);
 });
 
@@ -872,8 +872,10 @@ test("a plant the wizard created opens in the page without a question", async ({
     await page.getByLabel("Latitude (°)").fill("37");
     await page.getByLabel("Longitude (°)").fill("31");
     await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await page.getByRole("radio", { name: "Single-axis tracking" }).check();
     await page.getByLabel("Panel capacity (MWp)").fill("5");
-    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await page.getByLabel("Grid export limit (MW)").fill("4");
+    await page.getByLabel("Production start date").fill("2025-10-01");
     await markDocument(page);
     const asked = questions(page);
     sites.arm();

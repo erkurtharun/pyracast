@@ -178,7 +178,9 @@ export function Portfolio() {
                 ) : !sites.data ? null : filtered.length ? (
                     <div className="region-grid">
                         {filtered.map((site) => {
-                            const metadata = site.plant?.parameters;
+                            const current = site.plant?.capacity.rows.find(
+                                (row) => row.state === "current",
+                            );
                             return (
                                 <button
                                     className="region-card"
@@ -198,10 +200,10 @@ export function Portfolio() {
                                         />
                                     </div>
                                     <h2>{siteName(site)}</h2>
-                                    {metadata && (
+                                    {current && (
                                         <p>
                                             {format.recordedQuantity(
-                                                metadata.dc_capacity_mw,
+                                                current.dc_capacity_mw,
                                                 "MWp",
                                             )}
                                         </p>
@@ -243,22 +245,22 @@ export function Portfolio() {
                             <Empty title={t("noMatches")}>
                                 {t("differentSearch")}
                             </Empty>
-                        ) : canManage ? (
-                            <Empty title={t("firstPlant")}>
-                                {t("addDetails")}
-                            </Empty>
+                        ) : offerCreate ? (
+                            <>
+                                <Empty title={t("firstPlant")}>
+                                    {t("addDetails")}
+                                </Empty>
+                                <div className="empty-action">
+                                    <button
+                                        className="button"
+                                        onClick={() => setCreating(true)}
+                                    >
+                                        {t("addPlant")}
+                                    </button>
+                                </div>
+                            </>
                         ) : (
-                            <Empty title={t("noPlants")} />
-                        )}
-                        {offerCreate && !rows.length && (
-                            <div className="empty-action">
-                                <button
-                                    className="button"
-                                    onClick={() => setCreating(true)}
-                                >
-                                    {t("addPlant")}
-                                </button>
-                            </div>
+                            !canManage && <Empty title={t("noPlants")} />
                         )}
                     </>
                 )}

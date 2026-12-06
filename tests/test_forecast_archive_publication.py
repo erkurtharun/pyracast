@@ -19,7 +19,7 @@ from pyracast.plants.models import ForecastIssuance, Plant
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.update_clock import MORNING_UTC
-from tests.support.domain import NOW, FakeAdapter, System
+from tests.support.domain import NOW, FakeAdapter, System, declared_start
 from tests.support.invariants import stored_again
 from tests.support.jobs import collect, publish
 from tests.support.plant_operations import make_plant, snapshot_for
@@ -156,7 +156,12 @@ def test_configuration_changed_during_preparation_cannot_receive_the_old_output(
         system.tenant.pk,
         system.region.pk,
         plant.pk,
-        PlantParameters(name="Reconfigured", dc_capacity_mw=150, export_limit_mw=100),
+        PlantParameters(
+            production_start=declared_start(plant),
+            mounting_type="fixed",
+            name="Reconfigured",
+            inverter_capacity_mw=150,
+        ),
     )
     assert publish(lease, snapshot, {}, MORNING, prepared_issuances=prepared)
     assert ForecastResult.objects.filter(snapshot=snapshot).exists()

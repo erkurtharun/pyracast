@@ -3,10 +3,11 @@ from django.test import Client
 from django.utils import translation
 
 from pyracast.notifications.models import NotificationSettings
+from pyracast.plants.capacity import Values
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.operations import request_location_change
-from tests.support.domain import make_system
+from tests.support.domain import make_system, plant_today
 from tests.support.errors import raises_code
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -17,10 +18,18 @@ def test_turkish_api_validation_preserves_field_names_and_error_code() -> None:
     client = Client()
     client.force_login(system.member)
     path = f"/api/tenants/{system.tenant.pk}/sites/"
-    site = {"name": "PV", "latitude": 41, "longitude": 30, "dc_capacity_mw": 1}
+    site = {
+        "name": "PV",
+        "latitude": 41,
+        "longitude": 30,
+        "dc_capacity_mw": 1,
+        "export_limit_mw": 1,
+        "mounting_type": "fixed",
+        "production_start": plant_today(),
+    }
     response = client.post(
         path,
-        {**site, "timezone": "UTC", "extra": True},
+        {**site, "extra": True},
         content_type="application/json",
         HTTP_ACCEPT_LANGUAGE="tr",
     )
@@ -29,17 +38,18 @@ def test_turkish_api_validation_preserves_field_names_and_error_code() -> None:
         "code": "invalid_request",
         "message": "Bir sorun oluştu. Tekrar deneyin.",
     }
+    del site["production_start"]
     response = client.post(
         path,
-        {**site, "timezone": "invalid"},
+        site,
         content_type="application/json",
         HTTP_ACCEPT_LANGUAGE="tr",
     )
     assert response.status_code == 400
     assert response.json() == {
         "code": "invalid_request",
-        "message": "Bir saat dilimi seçin.",
-        "fields": {"timezone": "Bir saat dilimi seçin."},
+        "message": "İşaretli değerleri kontrol edip tekrar deneyin.",
+        "fields": {"production_start": "Üretime başlama tarihini seçin."},
     }
 
 
@@ -48,7 +58,7 @@ def test_location_reason_is_presented_in_turkish_without_changing_domain_contrac
     client = Client()
     client.force_login(system.member)
     path = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/location-change-requests/"
-    values = {"expected_revision": 2, "latitude": 41, "longitude": 30, "timezone": "UTC"}
+    values = {"expected_revision": 2, "latitude": 41, "longitude": 30}
     response = client.post(path, values, content_type="application/json", HTTP_ACCEPT_LANGUAGE="tr")
     assert response.status_code == 409
     assert response.json() == {
@@ -66,7 +76,6 @@ def test_location_reason_is_presented_in_turkish_without_changing_domain_contrac
             expected_revision=2,
             latitude=41,
             longitude=30,
-            timezone="UTC",
         )
 
 
@@ -112,7 +121,8 @@ def test_turkish_forecast_date_validation_preserves_its_code() -> None:
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="PV", dc_capacity_mw=1),
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name="PV"),
+        Values(1, 1),
     )
     client = Client()
     client.force_login(system.member)

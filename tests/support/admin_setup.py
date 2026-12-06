@@ -5,9 +5,12 @@ from django.urls import reverse
 
 from pyracast.connections.secrets import encrypt_secret
 from pyracast.plants.approval import ReviewSnapshot, declaration_fingerprint
+from pyracast.plants.capacity import Values, declare_capacity
 from pyracast.plants.models import Plant, PlantSubmission
+from pyracast.plants.operations import create_plant
+from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import Region
-from tests.support.domain import System, make_system
+from tests.support.domain import System, make_system, plant_today
 
 
 def review_snapshot(region_id: int) -> ReviewSnapshot:
@@ -151,11 +154,27 @@ def setup_input(system: System, **changes: object) -> dict[str, object]:
 
 def submitted_plant(system: System) -> Plant:
     plant = Plant.objects.create(region=system.region, name="Customer solar park")
+    start = plant_today()
     PlantSubmission.objects.create(
+        production_start=start,
+        mounting_type="fixed",
         plant=plant,
-        dc_capacity_mw=4.2,
         submitted_by=system.member,
         inverter_capacity_mw=4,
-        export_limit_mw=3.8,
     )
+    declare_capacity(system.member, plant, system.region, Values(3.8, 4.2), start, platform=False)
     return plant
+
+
+def plant_without_declaration(system: System, region: Region, name: str) -> Plant:
+    """Damage, not a product state: a plant is created with its declaration and capacity list
+    in one transaction, and only the purge removes a declaration."""
+    plant = create_plant(
+        system.member,
+        system.tenant.pk,
+        region.pk,
+        PlantParameters(production_start=plant_today(), mounting_type="fixed", name=name),
+        Values(40, 52),
+    )
+    PlantSubmission.objects.filter(plant=plant).delete()
+    return Plant.objects.get(pk=plant.pk)

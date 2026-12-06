@@ -19,8 +19,9 @@ from pyracast.hosted_weather.points import coordinate_decimal, rounded_point
 from pyracast.irradiance import local_day_bounds
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Point
+from pyracast.plants.capacity import capacity_rows, history_start
 from pyracast.plants.measurements import select_plant_meter
-from pyracast.plants.models import MethodIssue, PlantMethodFacts
+from pyracast.plants.models import MethodIssue, PlantCapacity, PlantMethodFacts
 
 from .assemble import (
     StoredWeather,
@@ -37,6 +38,7 @@ from .gate import HOUR, cycle_at, history_candidates
 class WeatherSite:
     plant: PlantFacts
     facts: PlantMethodFacts
+    capacity: PlantCapacity
     slot: datetime
     mode: Mode
 
@@ -54,13 +56,15 @@ class Prepared:
     dropped_meter: int
 
 
-def dated_facts(row: PlantMethodFacts) -> tuple[DatedFacts, ...]:
+def dated_facts(capacity: PlantCapacity) -> tuple[DatedFacts, ...]:
     return tuple(
-        DatedFacts(
-            datetime.fromisoformat(item["first_day"]).date(), item["dc_mw"], item["export_limit_mw"]
-        )
-        for item in row.facts
+        DatedFacts(row.first_day, row.dc_capacity_mw, row.export_limit_mw)
+        for row in capacity_rows(capacity)
     )
+
+
+def recorded_in_cell(facts: PlantMethodFacts, latitude: float, longitude: float) -> bool:
+    return rounded_point(facts.latitude, facts.longitude) == rounded_point(latitude, longitude)
 
 
 class RecordedSite(TypedDict):
@@ -69,11 +73,13 @@ class RecordedSite(TypedDict):
     timezone: str
 
 
-def plant_facts_from_recorded_site(site: RecordedSite, facts: PlantMethodFacts) -> PlantFacts:
+def plant_facts_from_recorded_site(
+    site: RecordedSite, facts: PlantMethodFacts, capacity: PlantCapacity
+) -> PlantFacts:
     return PlantFacts(
         Site(site["latitude"], site["longitude"], facts.altitude_m),
         site["timezone"],
-        dated_facts(facts),
+        dated_facts(capacity),
     )
 
 
@@ -107,7 +113,7 @@ def held_weather(point: Point, mode: Mode) -> QuerySet[HostedRun]:
 def _weather(
     site: WeatherSite, as_of: datetime, weather_ids: list[int] | None
 ) -> Iterable[StoredWeather]:
-    first = site.facts.history_from
+    first = history_start(site.facts.history_from, site.capacity)
     start, _ = local_day_bounds(first, site.plant.timezone)
     days = horizons(site.slot, site.plant.timezone)
     oldest = min(
@@ -144,7 +150,7 @@ def prepare(
     meter_known_by: datetime | None = None,
 ) -> Prepared:
     plant, slot = site.plant, site.slot
-    first = site.facts.history_from
+    first = history_start(site.facts.history_from, site.capacity)
     start, _ = local_day_bounds(first, plant.timezone)
     meter_start, meter_end = local_day_bounds(slot_day(slot, plant.timezone), plant.timezone)
     rows, dropped = select_plant_meter(
@@ -195,9 +201,9 @@ def prepare(
 
 def prepare_recorded_issue(row: MethodIssue) -> Prepared:
     stored = row.inputs
-    facts = plant_facts_from_recorded_site(stored["site"], row.facts)
+    facts = plant_facts_from_recorded_site(stored["site"], row.facts, row.capacity)
     return prepare(
-        WeatherSite(facts, row.facts, row.reference_at, Mode(row.mode)),
+        WeatherSite(facts, row.facts, row.capacity, row.reference_at, Mode(row.mode)),
         datetime.fromisoformat(stored["as_of"]),
         {},
         snapshot_ids=stored["meter_snapshot_ids"],

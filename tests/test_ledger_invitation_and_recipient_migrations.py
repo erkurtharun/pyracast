@@ -6,6 +6,8 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
+from django.apps.registry import Apps
+from django.contrib.auth.models import User
 from django.db import DEFAULT_DB_ALIAS, connection, connections, models
 from django.db.backends.base.base import BaseDatabaseWrapper
 from django.db.migrations.executor import MigrationExecutor
@@ -20,14 +22,8 @@ from pyracast.accounts.models import (
     WorkspaceRole,
 )
 from pyracast.change_requests.models import ChangeRequest, IncidentChange
-from pyracast.change_requests.operations import reject_request
 from pyracast.regions.models import AuditEvent
-from tests.support.change_request_boundaries import (
-    RequestCase,
-    incident_request,
-    make_request_case,
-    production_request,
-)
+from tests.support.change_request_boundaries import RequestCase
 from tests.support.domain import NOW
 from tests.support.invariants import (
     ADMINISTRATOR_CHANGE_RULE,
@@ -41,7 +37,17 @@ from tests.support.invariants import (
     REVOKED_RECIPIENTS_RULE,
     violations,
 )
-from tests.support.migrations import constraints, leaf_nodes, migrate
+from tests.support.migrations import (
+    clear_migration_rows,
+    constraints,
+    historical_rows,
+    leaf_nodes,
+    legacy_configuration,
+    legacy_proposal,
+    legacy_system,
+    migrate,
+    migrate_schema,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -97,11 +103,58 @@ START = NOW - timedelta(days=20)
 BEFORE_LINK_EXPIRY = {
     "accounts": ("accounts", "0005_schema_naming_convention"),
     "notifications": ("notifications", "0005_schema_naming_convention"),
+    "plants": ("plants", "0016_configuration_location"),
+    "incidents": ("incidents", "0006_outage_reference_selection"),
+    "method_forecasts": ("method_forecasts", "0005_outage_shadow_sample"),
 }
 
 
 def through_checks() -> list[tuple[str, str]]:
     return [BEFORE_LINK_EXPIRY.get(app, (app, name)) for app, name in leaf_nodes()]
+
+
+def previous_case(schema: Apps, *, rejection_reason: str | None = None) -> RequestCase:
+    system = legacy_system(schema)
+    plant_id, configuration_id = legacy_configuration(schema, system)
+    plant = schema.get_model("plants", "Plant")._default_manager.get(pk=plant_id)
+    proposer = User.objects.create(username="proposer")
+    historical_rows(schema, Membership).create(user_id=proposer.pk, tenant_id=system.tenant.pk)
+    if rejection_reason is not None:
+        legacy_proposal(
+            schema,
+            system,
+            plant_id,
+            configuration_id,
+            proposer_id=proposer.pk,
+            kind="production",
+            status="rejected",
+            reviewed_by_id=system.member.pk,
+            decision_reason=rejection_reason,
+            closed_at=NOW,
+        )
+        request = legacy_proposal(
+            schema,
+            system,
+            plant_id,
+            configuration_id,
+            proposer_id=proposer.pk,
+            kind="incident",
+        )
+        historical_rows(schema, IncidentChange).create(
+            request_id=request.pk,
+            action="create",
+            kind="inverter",
+            title="Outage",
+            starts_at=NOW - timedelta(hours=2),
+            available_dc_mw=60,
+        )
+    historical_rows(schema, AuditEvent).create(
+        region_id=system.region.pk,
+        actor_id=system.member.pk,
+        action="region_renamed",
+        revision=1,
+    )
+    return RequestCase(system, plant, proposer)
 
 
 def installed(table: str) -> set[str]:
@@ -189,29 +242,22 @@ def stored_rows(rows: models.QuerySet[Any]) -> list[dict[str, Any]]:
 
 
 @pytest.mark.usefixtures("leaf")
-def test_migrations_close_superseded_invitations_and_keep_every_valid_row(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    case = make_request_case(monkeypatch)
+def test_migrations_close_superseded_invitations_and_keep_every_valid_row() -> None:
+    schema = migrate_schema(*PREVIOUS.values())
+    case = previous_case(schema, rejection_reason="Meter replaced")
     member = case.system.member
-    rejected = production_request(case)
-    reject_request(member, case.system.tenant.pk, rejected.pk, reason="Meter replaced")
-    incident_request(case)
     WorkspaceAdminChange.objects.create(
-        tenant=case.system.tenant,
+        tenant_id=case.system.tenant.pk,
         actor=case.system.admin,
         administrator=member,
         previous_administrator=case.proposer,
     )
     kept = {
-        rows.model: stored(rows)
-        for rows in (
-            ChangeRequest.objects.all(),
-            IncidentChange.objects.all(),
-            WorkspaceAdminChange.objects.all(),
-        )
+        model: stored(historical_rows(schema, model).all())
+        for model in (ChangeRequest, IncidentChange, WorkspaceAdminChange)
     }
-    migrate(*PREVIOUS.values())
+    for row in kept[ChangeRequest]:
+        row["created_at"] = row.pop("submitted_at")
     assert all(installed(table) == set() for table in NEW)
     reminders = schedule_and_delivery(case)
     reminder_rows = [stored_rows(rows) for rows in reminders]
@@ -252,16 +298,14 @@ def test_migrations_close_superseded_invitations_and_keep_every_valid_row(
     assert AuditEvent.objects.exists()
     assert not AuditEvent.objects.exclude(details={}).exists()
 
+    clear_migration_rows()
     migrate(*PREVIOUS.values())
     assert all(installed(table) == set() for table in NEW)
 
 
 @pytest.mark.usefixtures("leaf")
-def test_migration_uses_the_earliest_successor_time_in_primary_key_order(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    case = make_request_case(monkeypatch)
-    migrate(*PREVIOUS.values())
+def test_migration_uses_the_earliest_successor_time_in_primary_key_order() -> None:
+    case = previous_case(migrate_schema(*PREVIOUS.values()))
     older = invited(case, ADDRESS, START, START + timedelta(days=4))
     middle = invited(case, ADDRESS, START + timedelta(days=5), START + timedelta(days=3))
     latest = invited(case, ADDRESS, START + timedelta(days=3), START + WEEK)
@@ -301,7 +345,7 @@ def overlapping_invitations(case: RequestCase) -> models.QuerySet[Any]:
 
 def unchanged_administrator(case: RequestCase) -> models.QuerySet[Any]:
     change = WorkspaceAdminChange.objects.create(
-        tenant=case.system.tenant,
+        tenant_id=case.system.tenant.pk,
         actor=case.system.admin,
         administrator=case.system.member,
         previous_administrator=case.system.member,
@@ -310,13 +354,13 @@ def unchanged_administrator(case: RequestCase) -> models.QuerySet[Any]:
 
 
 def rejected_without_reason(case: RequestCase) -> models.QuerySet[Any]:
-    rows = ChangeRequest.objects.filter(plant=case.plant, status="rejected")
+    rows = ChangeRequest.objects.filter(plant_id=case.plant.pk, status="rejected")
     rows.update(decision_reason="")
     return rows
 
 
 def incident_ending_at_its_start(case: RequestCase) -> models.QuerySet[Any]:
-    rows = IncidentChange.objects.filter(request__plant=case.plant)
+    rows = IncidentChange.objects.filter(request__plant_id=case.plant.pk)
     rows.update(ends_at=F("starts_at"))
     return rows
 
@@ -422,14 +466,8 @@ def test_migrations_refuse_rows_no_writer_stores_and_change_nothing(
     table: str,
     refusal: str,
     correction: dict[str, object],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    case = make_request_case(monkeypatch)
-    # The current models write change requests only under the current column names.
-    rejected = production_request(case)
-    reject_request(case.system.member, case.system.tenant.pk, rejected.pk, reason="Wrong")
-    incident_request(case)
-    migrate(*PREVIOUS.values())
+    case = previous_case(migrate_schema(*PREVIOUS.values()), rejection_reason="Wrong")
     rows = write(case)
     kept = stored_rows(rows)
 
@@ -450,9 +488,8 @@ def at_leaf(database: BaseDatabaseWrapper) -> bool:
         return set(leaf_nodes()) <= set(cursor.fetchall())
 
 
-def refuses_stored_rows(monkeypatch: pytest.MonkeyPatch) -> None:
-    case = make_request_case(monkeypatch)
-    migrate(*PREVIOUS.values())
+def refuses_stored_rows() -> None:
+    case = previous_case(migrate_schema(*PREVIOUS.values()))
     schedule_shape(recipient_memberships={ADDRESS: 1})(case)
     migrate(*through_checks())
 

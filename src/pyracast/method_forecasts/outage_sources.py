@@ -17,6 +17,7 @@ from pyracast.forecasts.sources import stored_intervals
 from pyracast.forecasts.trust import reference_problems
 from pyracast.irradiance import local_day_bounds
 from pyracast.openmeteo.satellite import HOUR, SatelliteRequest, SatelliteSeries
+from pyracast.plants.capacity import Row, covering, local_day
 from pyracast.plants.measurements import Measurement
 from pyracast.plants.models import MountingType, ObservationQuality, PlantConfiguration
 from pyracast.plants.outage_signals import DetectionHour, ReferencePiece
@@ -43,7 +44,11 @@ class PowerEvidence:
 
 
 def solcast_hours(
-    configuration: PlantConfiguration, start: datetime, end: datetime, cutoff: datetime
+    configuration: PlantConfiguration,
+    start: datetime,
+    end: datetime,
+    cutoff: datetime,
+    rows: tuple[Row, ...],
 ) -> dict[datetime, tuple[ReferencePiece, ...]]:
     binding = configuration.binding
     if binding is None or reference_problems(binding):
@@ -95,8 +100,14 @@ def solcast_hours(
                 or left in pieces
             ):
                 continue
+            capacity = covering(rows, local_day(left, configuration.timezone))
             power = reference_power_mw(
-                configuration, left, right, row.power_kw, model_version=model
+                configuration,
+                left,
+                right,
+                row.power_kw,
+                model_version=model,
+                dc_capacity_mw=capacity.dc_capacity_mw,
             )
             if isfinite(power) and power >= 0:
                 pieces[left] = ReferencePiece(
@@ -163,20 +174,12 @@ def satellite_request(
     utc_hours = _full_hours(max(start, SATELLITE_START), end)
     if not utc_hours:
         return None
-    tilt, azimuth = "0", "0"
-    if configuration.mounting_type == MountingType.TRACKING:
-        tilt = "nan"
-    elif (
-        configuration.surface_tilt_degrees is not None
-        and configuration.surface_azimuth_degrees is not None
-    ):
-        tilt = str(configuration.surface_tilt_degrees)
-        azimuth = str(configuration.surface_azimuth_degrees - 180)
+    tilt = "nan" if configuration.mounting_type == MountingType.TRACKING else "0"
     return SatelliteRequest(
         configuration.latitude,
         configuration.longitude,
         tilt,
-        azimuth,
+        "0",
         utc_hours[0],
         utc_hours[-1] + HOUR,
     )
@@ -189,6 +192,7 @@ def comparable_day(
     references: ReferenceHours,
     *,
     source: str,
+    dc_capacity_mw: float,
 ) -> tuple[DetectionHour, ...]:
     start, end = local_day_bounds(day, configuration.timezone)
     observer = Observer(configuration.latitude, configuration.longitude)
@@ -204,11 +208,7 @@ def comparable_day(
         else:
             irradiance = solar.get(hour)
             gti = irradiance.gti_wm2 if irradiance is not None else None
-            pieces = (
-                ()
-                if gti is None
-                else (ReferencePiece(1, configuration.dc_capacity_mw * gti / 1000, None),)
-            )
+            pieces = () if gti is None else (ReferencePiece(1, dc_capacity_mw * gti / 1000, None),)
         result.append(
             DetectionHour(
                 hour,

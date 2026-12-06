@@ -8,10 +8,10 @@ from django.utils import timezone
 from pyracast.forecasts.history import HISTORY_SELECTION_POLICY
 from pyracast.forecasts.models import CollectionJob, ForecastResult, ForecastSnapshot
 from pyracast.irradiance import local_day_bounds
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import (
     CalibrationRun,
     Plant,
-    PlantConfiguration,
 )
 from pyracast.plants.numerics import POLICY_VERSION
 from pyracast.plants.operations import (
@@ -26,16 +26,17 @@ from tests.support.invariants import stored_again
 def make_plant(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     system = make_system(approved=True)
-    plant = create_plant(
-        system.member,
-        system.tenant.pk,
-        system.region.pk,
-        PlantParameters(name="Plant", dc_capacity_mw=130, export_limit_mw=100),
-    )
-    assert plant.current_configuration_id is not None
-    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
-        created_at=NOW - timedelta(days=100)
-    )
+    with monkeypatch.context() as clock:
+        clock.setattr(timezone, "now", lambda: NOW - timedelta(days=100))
+        plant = create_plant(
+            system.member,
+            system.tenant.pk,
+            system.region.pk,
+            PlantParameters(
+                production_start=date(2025, 10, 23), mounting_type="fixed", name="Plant"
+            ),
+            Values(100, 130, date(2025, 10, 23)),
+        )
     return system, plant
 
 

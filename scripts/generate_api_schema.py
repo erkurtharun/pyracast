@@ -92,7 +92,8 @@ def stale_files(openapi: Path) -> list[str]:
     generated = {
         "openapi.json": formatted(openapi.read_bytes(), "openapi.json"),
         "src/lib/schema.d.ts": formatted(
-            web_tool("openapi-typescript", str(openapi)), "src/lib/schema.d.ts"
+            web_tool("openapi-typescript", str(openapi), "--default-non-nullable", "false"),
+            "src/lib/schema.d.ts",
         ),
     }
     return [name for name, content in generated.items() if committed(name) != content]

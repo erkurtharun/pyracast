@@ -104,6 +104,7 @@ sections and a row here.
 
 | Flow | Covers |
 | --- | --- |
+| [plant-capacity](plant-capacity.md) | Declare and update dated capacity |
 | [plant-configuration-revision](plant-configuration-revision.md) | Edit a plant's name and technical configuration |
 | [location-change](location-change.md) | Request a site location change, withdraw or review it, and correct a location from the console |
 | [plant-trash-and-restore](plant-trash-and-restore.md) | Move a site to the recycle bin and restore it |

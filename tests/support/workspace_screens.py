@@ -19,6 +19,7 @@ from pyracast.notifications.models import (
     ReminderRecipient,
     ReminderSchedule,
 )
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant, ProductionObservation
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
@@ -31,7 +32,7 @@ from tests.support.change_request_boundaries import (
     make_request_case,
     production_request,
 )
-from tests.support.domain import NOW
+from tests.support.domain import NOW, plant_today
 
 ADDRESS = "support-parity-forecast-operations-overnight-distribution@example.test"
 VIEWER_ADDRESS = "support-parity-viewer@example.test"
@@ -96,9 +97,7 @@ def client_for(user: User) -> Client:
 
 
 def _region(tenant: Tenant, admin: User, name: str, latitude: float) -> Region:
-    return submit_region(
-        admin, tenant.pk, name=name, latitude=latitude, longitude=29, timezone="Europe/Istanbul"
-    )
+    return submit_region(admin, tenant.pk, name=name, latitude=latitude, longitude=29)
 
 
 def _reminders(case: RequestCase, second: Plant, viewer: Membership) -> None:
@@ -153,7 +152,8 @@ def workspace_screens(monkeypatch: pytest.MonkeyPatch) -> WorkspaceScreens:
         system.member,
         system.tenant.pk,
         second_region.pk,
-        PlantParameters(name="Second plant", dc_capacity_mw=10),
+        PlantParameters(name="Second plant", production_start=plant_today(), mounting_type="fixed"),
+        Values(10, 10),
     )
     proposal = production_request(case)
     decided = reject_request(
@@ -215,7 +215,7 @@ def workspace_screens(monkeypatch: pytest.MonkeyPatch) -> WorkspaceScreens:
         email="invited-maintainer@example.test",
         expires_at=NOW + timedelta(days=3),
     )
-    trash = _region(system.tenant, system.member, "Retired site", 42)
+    trash = _region(system.tenant, system.member, "Retired site", 40.5)
     trash.deleted_at = NOW - timedelta(days=1)
     trash.save(update_fields=["deleted_at"])
     return WorkspaceScreens(

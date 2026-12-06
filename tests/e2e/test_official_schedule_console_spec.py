@@ -20,11 +20,12 @@ from pyracast.metering.models import (
 )
 from pyracast.metering.official_schedules import OfficialScheduleUnitInput
 from pyracast.plants.approval import approve_region
+from pyracast.plants.capacity import Values
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.platform_admin import official_schedule_catalog
 from tests.support.browser import Gateway, run_spec, seed_accounts
-from tests.support.domain import FakeAdapter
+from tests.support.domain import FakeAdapter, plant_today
 from tests.support.official_schedule import stored_snapshot, verified_schedule
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
@@ -59,7 +60,10 @@ def test_operator_recovers_market_catalog_and_queues_bounded_history(
         system.member,
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Browser solar plant", dc_capacity_mw=16, export_limit_mw=12),
+        PlantParameters(
+            production_start=plant_today(), mounting_type="fixed", name="Browser solar plant"
+        ),
+        Values(12, 16),
     )
     catalog = _Catalog()
     monkeypatch.setattr(official_schedule_catalog, "get_epias_client", lambda: catalog)

@@ -3,6 +3,7 @@ from django.contrib.auth.models import User
 
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.plants import operations
+from pyracast.plants.capacity import Values
 from pyracast.plants.models import (
     CalibrationRun,
     Plant,
@@ -17,6 +18,7 @@ from tests.support.browser import (
     seed_forecast_days,
     seed_other_workspace,
 )
+from tests.support.method_issues import capacity_of
 from tests.support.notifications import schedule_addresses
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
@@ -32,9 +34,9 @@ def test_a_member_configures_plants_production_and_forecast_mail(
     create_plant = operations.create_plant
 
     def create_with_issues(
-        actor: User, tenant_id: int, region_id: int, parameters: PlantParameters
+        actor: User, tenant_id: int, region_id: int, parameters: PlantParameters, capacity: Values
     ) -> Plant:
-        plant = create_plant(actor, tenant_id, region_id, parameters)
+        plant = create_plant(actor, tenant_id, region_id, parameters, capacity)
         issue_forecast_days(plant, days, system.admin)
         return plant
 
@@ -58,13 +60,11 @@ def test_a_member_configures_plants_production_and_forecast_mail(
     )
     configuration = plant.current_configuration
     assert configuration is not None
-    assert configuration.dc_capacity_mw == 130
+    assert capacity_of(plant).rows.get().dc_capacity_mw == 130
     assert configuration.inverter_capacity_mw == 100
-    assert configuration.export_limit_mw is None
+    assert capacity_of(plant).rows.get().export_limit_mw == 100
     assert configuration.revision == 2
     assert configuration.mounting_type == "fixed"
-    assert configuration.surface_tilt_degrees == 33
-    assert configuration.surface_azimuth_degrees == 180
     system.region.refresh_from_db()
     assert system.region.deleted_at is None
     revisions = list(ProductionObservation.objects.filter(plant=plant).order_by("id"))
