@@ -84,12 +84,12 @@ Every change then passes `authorize_change`, which locks the operator's account,
 workspace and only then requires the account active, staff and superuser, the visit open, before
 its deadline and of this workspace, and editing on, and records the change in the same transaction. A refused
 or failed change records nothing; a request that reaches several operations records once.
-The switch takes a JSON boolean and decides under the account and visit locks: an ended visit is
-closed and answers `support_ended`; turning editing on then needs a passkey held
-(`passkey_required` otherwise) and a passkey proof within five minutes (the step-up 401 otherwise);
-turning it off needs nothing. Editing lasts until it is
-switched off or the visit ends. Without the visit header, tenant access requires an active
-membership.
+The switch accepts a JSON boolean. It checks the account and visit under their locks and closes an
+expired visit with `support_ended`. Turning editing on requires an enrolled passkey and a passkey
+confirmation within five minutes. A missing key returns `passkey_required`. A stale confirmation
+returns the step-up 401 and records an `authorization_denied` line through the refusal throttle.
+Turning editing off needs no fresh proof. Editing lasts until switched off or the visit ends.
+Without the visit header, tenant access requires an active membership.
 
 The app shows the administrator's own shell and screens with a strip above them: Support visit,
 the deadline, the Editing switch and Leave. It keeps no workspace data on the device and offers no

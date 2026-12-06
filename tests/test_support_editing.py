@@ -84,6 +84,22 @@ def test_editing_is_off_after_entry_and_turning_it_on_needs_a_recent_passkey(
     ]
 
 
+def test_a_switch_refused_for_stale_confirmation_records_the_denial(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events = capture_security_events(caplog, monkeypatch)
+    tenant = Tenant.objects.create(name="Visited workspace")
+    client, visit = operator_in_visit(tenant)
+    PasskeyDevice().seed(visit.user, "Console key")
+    assert switch_editing(client, visit, True).status_code == 401
+    assert [
+        (line["user_id"], line["tenant_id"], line["view"], line["reason"])
+        for line in events()
+        if line["event"] == "authorization_denied"
+    ] == [(visit.user_id, tenant.pk, "SessionSupportEditingView", "mfa_reauthentication_required")]
+    assert states(visit.pk) == []
+
+
 def test_an_account_with_only_the_authenticator_code_cannot_turn_editing_on() -> None:
     tenant = Tenant.objects.create(name="Visited workspace")
     client, visit = operator_in_visit(tenant)
