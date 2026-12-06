@@ -18,7 +18,7 @@ from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW, System
 from tests.support.notification_groups import group, member, second_workspace
 from tests.support.notification_transmission import BACKEND, OpeningBackend
-from tests.support.notifications import SLOT, configured, reminder_schedule_payload
+from tests.support.notifications import SLOT, configured, member_set, reminder_schedule_payload
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -28,6 +28,7 @@ def explicit(system: System, addresses: list[str], *, members: bool = False) -> 
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         enabled=True,
         recipients=addresses,
         include_workspace_members=members,
@@ -89,6 +90,7 @@ def test_removing_a_member_leaves_the_same_address_in_another_workspace() -> Non
         Member(other.member),
         other.tenant.pk,
         other.region.pk,
+        expected_member_set=member_set(other.tenant.pk),
         enabled=True,
         recipients=["shared@example.com"],
         times=["10:00"],

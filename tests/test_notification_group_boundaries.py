@@ -13,7 +13,14 @@ from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.trash import purge_expired, trash_region
 from tests.support.domain import NOW
-from tests.support.notifications import SLOT, configured, ready, schedule_addresses, ties
+from tests.support.notifications import (
+    SLOT,
+    configured,
+    member_set,
+    ready,
+    schedule_addresses,
+    ties,
+)
 from tests.support.trash_boundaries import _race_before_region_lock
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -32,6 +39,7 @@ def test_removing_a_verified_alias_preserves_other_members_and_external_addresse
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         enabled=True,
         recipients=["ALIAS@example.com", retained.email, "external@example.com"],
         times=["10:00"],

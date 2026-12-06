@@ -28,6 +28,7 @@ import {
     edited,
     type Addresses,
     type Answer,
+    type Base,
     type Body,
     type Choice,
     type Desk,
@@ -170,15 +171,7 @@ function SavedView({
                 </Notice>
             )}
             {answer.hide_recipients && (
-                <p>
-                    {t(
-                        answer.hidden_by_departure
-                            ? "hiddenByDeparture"
-                            : manage
-                              ? "hiddenToday"
-                              : "allHiddenWarning",
-                    )}
-                </p>
+                <p>{t(manage ? "hiddenToday" : "allHiddenWarning")}</p>
             )}
             {visible && (
                 <>
@@ -631,6 +624,10 @@ export function ReminderEditor({
     const wrapper = useRef<HTMLDivElement>(null);
     const { draft } = desk.panel;
     const form = formOf(answer, draft);
+    const opened: Base = {
+        revision: answer.revision,
+        member_set: answer.member_set,
+    };
     const update = (change: (draft: Draft) => Draft) =>
         desk.change((now) => {
             const started = edited(now.draft);
@@ -639,23 +636,10 @@ export function ReminderEditor({
                 outcome: started ? now.outcome : "none",
                 draft: {
                     ...change(now.draft),
-                    base: started
-                        ? (now.draft.base ?? answer.revision)
-                        : answer.revision,
+                    base: started ? (now.draft.base ?? opened) : opened,
                 },
             };
         });
-    const rebase = useEffectEvent(() =>
-        desk.change((now) =>
-            now.draft.base === undefined && edited(now.draft)
-                ? { ...now, draft: { ...now.draft, base: answer.revision } }
-                : now,
-        ),
-    );
-    useEffect(() => {
-        rebase();
-    }, []);
-
     const controls = controlsOf(addresses, form);
     const offered = new Set(
         [...controls.values()].map((control) => control.key),

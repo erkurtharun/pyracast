@@ -26,6 +26,7 @@ from tests.support.notifications import (
     SLOT,
     candidates,
     configured,
+    member_bound,
     reminder_schedule_payload,
     schedule_addresses,
     store,
@@ -221,7 +222,7 @@ def test_group_setting_is_workspace_admin_only_and_viewers_can_read() -> None:
     }
     assert client.put(url, payload, format="json").status_code == 403
     client.force_authenticate(system.member)
-    response = client.put(url, payload, format="json")
+    response = client.put(url, member_bound(client, url, payload), format="json")
     assert response.status_code == 200
     assert response.json()["recipient_count"] == 1
     assert response.json()["addresses"]["workspace_recipients"] == [viewer.email]

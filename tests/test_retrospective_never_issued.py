@@ -14,6 +14,7 @@ from pyracast.notifications.scheduler import enqueue_due
 from pyracast.regions.models import Region
 from tests.support.method_email import prepared_message
 from tests.support.method_email import stable_workbook as stable_workbook
+from tests.support.notifications import member_set
 from tests.support.series_reads import SeriesReads, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
@@ -55,6 +56,7 @@ def test_estimates_during_live_history_preserve_comparison_saved_days_and_both_e
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         language="en",
         enabled=True,
         recipients=["operator@example.com"],

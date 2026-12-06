@@ -10967,6 +10967,10 @@
                         "type": "integer",
                         "minimum": 0
                     },
+                    "expected_member_set": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
+                    },
                     "hide_recipients": {
                         "type": "boolean"
                     },
@@ -10991,6 +10995,7 @@
                 },
                 "required": [
                     "enabled",
+                    "expected_member_set",
                     "expected_revision",
                     "include_workspace_members",
                     "language",
@@ -11044,10 +11049,6 @@
                     "hide_recipients": {
                         "type": "boolean"
                     },
-                    "hidden_by_departure": {
-                        "type": "boolean",
-                        "nullable": true
-                    },
                     "language": {
                         "$ref": "#/components/schemas/LanguageEnum"
                     },
@@ -11084,6 +11085,11 @@
                         ],
                         "nullable": true
                     },
+                    "member_set": {
+                        "type": "string",
+                        "nullable": true,
+                        "pattern": "^[0-9a-f]{64}$"
+                    },
                     "deliveries": {
                         "type": "array",
                         "items": {
@@ -11096,10 +11102,10 @@
                     "daily_reminder_limit",
                     "deliveries",
                     "enabled",
-                    "hidden_by_departure",
                     "hide_recipients",
                     "include_workspace_members",
                     "language",
+                    "member_set",
                     "morning_update",
                     "recipient_count",
                     "recipient_limit",
@@ -11128,10 +11134,6 @@
                     "hide_recipients": {
                         "type": "boolean"
                     },
-                    "hidden_by_departure": {
-                        "type": "boolean",
-                        "nullable": true
-                    },
                     "language": {
                         "$ref": "#/components/schemas/LanguageEnum"
                     },
@@ -11168,6 +11170,11 @@
                         ],
                         "nullable": true
                     },
+                    "member_set": {
+                        "type": "string",
+                        "nullable": true,
+                        "pattern": "^[0-9a-f]{64}$"
+                    },
                     "deliveries": {
                         "type": "array",
                         "items": {
@@ -11185,10 +11192,10 @@
                     "deliveries",
                     "disclosure",
                     "enabled",
-                    "hidden_by_departure",
                     "hide_recipients",
                     "include_workspace_members",
                     "language",
+                    "member_set",
                     "morning_update",
                     "recipient_count",
                     "recipient_limit",

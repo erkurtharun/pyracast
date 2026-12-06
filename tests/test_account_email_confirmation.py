@@ -15,7 +15,7 @@ from pyracast.accounts.authorization import Member
 from pyracast.notifications.operations import configure_reminders, recipient_limit
 from tests.support.auth_lifecycle import PASSWORD, mailed_code, submit
 from tests.support.domain import NOW, make_system
-from tests.support.notifications import schedule_addresses
+from tests.support.notifications import member_set, schedule_addresses
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 
@@ -46,6 +46,7 @@ def test_account_email_confirmation_ignores_notification_lock_and_preserves_save
         Member(user),
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         enabled=False,
         recipients=["old@example.com"],
         times=[],

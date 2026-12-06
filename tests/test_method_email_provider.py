@@ -35,6 +35,7 @@ from tests.support.method_issues import (
     weather_transport,
 )
 from tests.support.morning import hold_run, weather
+from tests.support.notifications import member_set
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -60,6 +61,7 @@ def morning_plant(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Pl
         WorkspaceMember(system.member),
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         language="en",
         enabled=True,
         recipients=[system.member.email],

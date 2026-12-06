@@ -49,6 +49,8 @@ from tests.support.notifications import (
     candidates,
     configured,
     freeze,
+    member_bound,
+    member_set,
     ready,
     reminder_schedule_payload,
     saved,
@@ -123,6 +125,7 @@ def test_default_email_change_preserves_explicit_region_recipient() -> None:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         language="en",
         enabled=True,
         recipients=["region@example.com"],
@@ -160,6 +163,7 @@ def test_configuration_validates_times(times: list[str]) -> None:
             Member(system.member),
             system.tenant.pk,
             system.region.pk,
+            expected_member_set=member_set(system.tenant.pk),
             language="en",
             enabled=True,
             recipients=["default@example.com"],
@@ -186,6 +190,7 @@ def test_configuration_authority_and_defaults() -> None:
             Member(system.member),
             system.tenant.pk,
             system.region.pk,
+            expected_member_set=member_set(system.tenant.pk),
             language="en",
             enabled=True,
             recipients=["override@example.com"],
@@ -197,6 +202,7 @@ def test_configuration_authority_and_defaults() -> None:
             Member(system.member),
             system.tenant.pk,
             system.region.pk,
+            expected_member_set=member_set(system.tenant.pk),
             language="en",
             enabled=False,
             recipients=["bad"],
@@ -208,6 +214,7 @@ def test_configuration_authority_and_defaults() -> None:
             Member(system.member),
             system.tenant.pk,
             system.region.pk,
+            expected_member_set=member_set(system.tenant.pk),
             language="en",
             enabled=False,
             recipients=[],
@@ -222,6 +229,7 @@ def test_override_and_no_saved_forecast_are_explicit() -> None:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         language="en",
         enabled=True,
         recipients=["override@example.com"],
@@ -481,14 +489,15 @@ def test_missing_snapshot_delivery_response_is_shared_and_read_only() -> None:
     )
     assert (shared.pk, administrator) == (schedule.pk, False)
     viewed = reminder_schedule_payload(shared, SLOT, administrator=False)
-    assert viewed["addresses"] is None
+    assert (viewed["addresses"], viewed["member_set"]) == (None, None)
     assert [delivery["recipients"] for delivery in viewed["deliveries"]] == [None]
-    assert (viewed["hidden_by_departure"], payload["hidden_by_departure"]) == (None, False)
+    assert "hidden_by_departure" not in viewed
+    assert "hidden_by_departure" not in payload
     assert {
         **viewed,
         "addresses": payload["addresses"],
+        "member_set": payload["member_set"],
         "deliveries": payload["deliveries"],
-        "hidden_by_departure": payload["hidden_by_departure"],
     } == payload
     assert ReminderSchedule.objects.count() == before
 
@@ -499,6 +508,7 @@ def test_a_paused_schedule_stops_and_a_low_provider_quota_does_not() -> None:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         language="en",
         enabled=False,
         recipients=[],
@@ -511,6 +521,7 @@ def test_a_paused_schedule_stops_and_a_low_provider_quota_does_not() -> None:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         language="en",
         enabled=True,
         recipients=["default@example.com"],
@@ -580,14 +591,18 @@ def test_api_shares_region_reads_and_restricts_writes_to_admin() -> None:
     client.force_authenticate(system.member)
     response = client.put(
         url,
-        {
-            "enabled": True,
-            "include_workspace_members": False,
-            "recipients": ["override@example.com"],
-            "times": ["11:00"],
-            "language": "en",
-            "expected_revision": 1,
-        },
+        member_bound(
+            client,
+            url,
+            {
+                "enabled": True,
+                "include_workspace_members": False,
+                "recipients": ["override@example.com"],
+                "times": ["11:00"],
+                "language": "en",
+                "expected_revision": 1,
+            },
+        ),
         format="json",
     )
     assert response.status_code == 200
@@ -640,16 +655,16 @@ def test_recipient_api_accepts_five_and_admin_limit_changes_apply_immediately() 
         "language": "en",
         "expected_revision": 1,
     }
-    response = client.put(url, data, format="json")
+    response = client.put(url, member_bound(client, url, data), format="json")
     assert response.status_code == 200
     assert response.json()["addresses"]["recipients"] == recipients[:5]
     assert response.json()["recipient_count"] == 5
     assert response.json()["recipient_limit"] == 5
     assert response.json()["recipient_limit_exceeded"] is False
     data["recipients"], data["expected_revision"] = recipients, 2
-    assert client.put(url, data, format="json").status_code == 400
+    assert client.put(url, member_bound(client, url, data), format="json").status_code == 400
     NotificationSettings.objects.filter(pk=1).update(max_recipients=6)
-    assert client.put(url, data, format="json").status_code == 200
+    assert client.put(url, member_bound(client, url, data), format="json").status_code == 200
     NotificationSettings.objects.filter(pk=1).update(max_recipients=2)
     response = client.get(url)
     assert response.json()["addresses"]["recipients"] == recipients
@@ -667,6 +682,7 @@ def test_recipient_configuration_rejects_invalid_and_duplicate_addresses(
             Member(system.member),
             system.tenant.pk,
             system.region.pk,
+            expected_member_set=member_set(system.tenant.pk),
             language="en",
             enabled=True,
             recipients=recipients,
@@ -681,6 +697,7 @@ def test_recipients_are_trimmed_and_an_enabled_schedule_needs_one() -> None:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         language="en",
         enabled=True,
         recipients=[" person@example.com "],
@@ -694,6 +711,7 @@ def test_recipients_are_trimmed_and_an_enabled_schedule_needs_one() -> None:
             Member(system.member),
             system.tenant.pk,
             system.region.pk,
+            expected_member_set=member_set(system.tenant.pk),
             language="en",
             enabled=True,
             recipients=[],
@@ -710,6 +728,7 @@ def test_recipient_limit_reduction_blocks_whole_queued_list_without_truncation()
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         language="en",
         enabled=True,
         recipients=entered,
@@ -744,6 +763,7 @@ def reconfigure(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         language="en",
         enabled=enabled,
         recipients=recipients,
@@ -858,6 +878,7 @@ def test_single_setting_change_is_stored_with_a_new_effective_date(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         enabled=bool(arguments["enabled"]),
         recipients=cast(list[str], arguments["recipients"]),
         times=cast(list[str], arguments["times"]),
@@ -898,6 +919,7 @@ def test_multiple_recipients_share_one_private_message_and_delivery_outcome(outc
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         language="en",
         enabled=True,
         recipients=addresses,
@@ -950,6 +972,7 @@ def test_an_enabled_schedule_without_recipients_or_members_is_refused() -> None:
             Member(system.member),
             system.tenant.pk,
             system.region.pk,
+            expected_member_set=member_set(system.tenant.pk),
             language="en",
             enabled=True,
             recipients=[],
@@ -966,6 +989,7 @@ def test_multiple_recipient_concurrent_dispatch_pins_one_grouped_delivery() -> N
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         language="en",
         enabled=True,
         recipients=["a@example.com", "b@example.com"],
@@ -1009,6 +1033,7 @@ def test_new_administrator_replaces_one_shared_recipient_list_within_the_cap() -
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         language="en",
         enabled=True,
         recipients=addresses,
@@ -1028,6 +1053,7 @@ def test_new_administrator_replaces_one_shared_recipient_list_within_the_cap() -
             Member(other),
             system.tenant.pk,
             system.region.pk,
+            expected_member_set=member_set(system.tenant.pk),
             language="en",
             enabled=True,
             recipients=[*addresses, "extra@example.com"],
@@ -1038,6 +1064,7 @@ def test_new_administrator_replaces_one_shared_recipient_list_within_the_cap() -
         Member(other),
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         language="tr",
         enabled=True,
         recipients=["PERSON0@example.com"],
@@ -1056,6 +1083,7 @@ def test_new_administrator_replaces_one_shared_recipient_list_within_the_cap() -
             Member(system.member),
             system.tenant.pk,
             system.region.pk,
+            expected_member_set=member_set(system.tenant.pk),
             language="en",
             enabled=True,
             recipients=addresses,
@@ -1068,6 +1096,7 @@ def test_new_administrator_replaces_one_shared_recipient_list_within_the_cap() -
             Member(other),
             foreign.pk,
             system.region.pk,
+            expected_member_set=member_set(foreign.pk),
             language="en",
             enabled=True,
             recipients=["intruder@example.com"],
@@ -1085,6 +1114,7 @@ def test_paused_policy_preserves_recipients_and_may_store_none() -> None:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         language="en",
         enabled=False,
         recipients=["saved@example.com"],
@@ -1097,6 +1127,7 @@ def test_paused_policy_preserves_recipients_and_may_store_none() -> None:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         language="en",
         enabled=False,
         recipients=[],
@@ -1116,6 +1147,7 @@ def test_over_limit_list_allows_gradual_reduction_and_disabling_without_truncati
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         language="en",
         enabled=True,
         recipients=addresses,
@@ -1127,6 +1159,7 @@ def test_over_limit_list_allows_gradual_reduction_and_disabling_without_truncati
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         language="en",
         enabled=False,
         recipients=addresses,
@@ -1140,6 +1173,7 @@ def test_over_limit_list_allows_gradual_reduction_and_disabling_without_truncati
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         language="en",
         enabled=True,
         recipients=addresses[:3],
@@ -1153,6 +1187,7 @@ def test_over_limit_list_allows_gradual_reduction_and_disabling_without_truncati
             Member(system.member),
             system.tenant.pk,
             system.region.pk,
+            expected_member_set=member_set(system.tenant.pk),
             language="en",
             enabled=True,
             recipients=addresses[:4],
@@ -1163,6 +1198,7 @@ def test_over_limit_list_allows_gradual_reduction_and_disabling_without_truncati
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         language="en",
         enabled=True,
         recipients=addresses[:2],
@@ -1224,6 +1260,7 @@ def test_concurrent_viewer_cannot_change_shared_reminder_capacity() -> None:
                     Member(user),
                     system.tenant.pk,
                     system.region.pk,
+                    expected_member_set=member_set(system.tenant.pk),
                     language="en",
                     enabled=True,
                     recipients=[f"{user.username}{index}@example.com" for index in range(3)],

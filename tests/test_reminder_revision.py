@@ -13,7 +13,7 @@ from pyracast.regions.models import AuditEvent
 from pyracast.trash import restore_region, trash_region
 from tests.support.domain import NOW, System, make_system
 from tests.support.notification_groups import member
-from tests.support.notifications import confirmed_save
+from tests.support.notifications import confirmed_save, member_bound
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -43,7 +43,10 @@ def put(system: System, revision: int, **changes: Any) -> Any:
         "times": ["10:00"],
         "expected_revision": revision,
     } | changes
-    return client_for(system.member).put(url(system), values, content_type="application/json")
+    client = client_for(system.member)
+    return client.put(
+        url(system), member_bound(client, url(system), values), content_type="application/json"
+    )
 
 
 def test_a_saved_change_advances_the_revision_and_an_unchanged_save_keeps_it() -> None:
@@ -66,7 +69,12 @@ def test_a_form_read_before_a_member_removal_cannot_add_the_address_back() -> No
     stale = read(system)
 
     remove_workspace_member(Member(system.member), system.tenant.pk, leaving.pk)
-    response = put(system, stale["revision"], recipients=["leaving@example.com", "ops@example.com"])
+    response = put(
+        system,
+        stale["revision"],
+        recipients=["leaving@example.com", "ops@example.com"],
+        expected_member_set=stale["member_set"],
+    )
 
     assert (response.status_code, response.json()["code"]) == (409, "reminder_schedule_changed")
     current = read(system)

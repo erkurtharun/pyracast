@@ -77,7 +77,7 @@ from tests.support.method_issues import (
     weather_transport,
 )
 from tests.support.morning import weather
-from tests.support.notifications import LOCAL_MAIL, attached_sheet, freeze
+from tests.support.notifications import LOCAL_MAIL, attached_sheet, freeze, member_set
 from tests.support.ob4 import APPROVED_AT, MORNING, SiteFree, approve_without_site
 from tests.support.ob4 import site_free as site_free
 from tests.support.plant_operations import make_plant
@@ -121,6 +121,7 @@ def _enable_forecast_reminder(member: User, plant: Plant, at: datetime) -> None:
         Member(member),
         plant.region.tenant_id,
         plant.region_id,
+        expected_member_set=member_set(plant.region.tenant_id),
         language="en",
         enabled=True,
         recipients=["forecast@example.com"],

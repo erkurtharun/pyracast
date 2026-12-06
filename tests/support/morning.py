@@ -37,7 +37,7 @@ from tests.support.method_issues import (
     recorded_access,
     weather_transport,
 )
-from tests.support.notifications import LOCAL_MAIL
+from tests.support.notifications import LOCAL_MAIL, member_set
 
 DAY = timedelta(days=1)
 MINUTE = timedelta(minutes=1)
@@ -163,6 +163,7 @@ def morning(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Morning:
         WorkspaceMember(system.member),
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         language="en",
         enabled=True,
         recipients=["forecast@example.com"],

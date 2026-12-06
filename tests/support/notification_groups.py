@@ -11,6 +11,7 @@ from pyracast.notifications.operations import configure_reminders
 from pyracast.plants.approval import approve_region
 from pyracast.regions.operations import submit_region
 from tests.support.domain import NOW, FakeAdapter, System, seed_binding
+from tests.support.notifications import member_set
 
 
 def member(system: System, email: str, *, verified: bool = True, active: bool = True) -> User:
@@ -25,6 +26,7 @@ def group(system: System, addresses: list[str] | None = None) -> ReminderSchedul
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         enabled=True,
         recipients=addresses or [],
         include_workspace_members=True,

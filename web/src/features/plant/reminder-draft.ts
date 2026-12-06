@@ -10,6 +10,9 @@ export type Choice = Role | null;
 export type Body = Schemas["ReminderInput"];
 export type Previewed = Schemas["ReminderPreviewOutput"];
 
+// What a draft was opened at: a save is refused once the schedule or the members changed.
+export type Base = Pick<Answer, "revision" | "member_set">;
+
 export type Target = {
     kind: "typed" | "member";
     address: string;
@@ -25,7 +28,7 @@ export type Draft = {
     include?: boolean;
     rows?: Row[];
     decisions: ReadonlyMap<string, Decision>;
-    base?: number;
+    base?: Base;
 };
 export const EMPTY: Draft = { decisions: new Map() };
 

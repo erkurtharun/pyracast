@@ -24,7 +24,7 @@ from pyracast.platform_admin.records import LIVE_ROWS
 from pyracast.regions.models import AuditEvent, Region, RegionLocationChangeRequest
 from tests.support.api import verified_admin
 from tests.support.domain import NOW
-from tests.support.notifications import SLOT, saved
+from tests.support.notifications import SLOT, member_set, saved
 from tests.support.plant_operations import make_plant
 from tests.support.support_visits import operator_in_visit, support_headers
 from tests.support.workspace_screens import workspace_screens
@@ -48,6 +48,7 @@ def records_of_one_plant(monkeypatch: pytest.MonkeyPatch) -> dict[type[Model], M
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         language="en",
         enabled=True,
         recipients=["default@example.com"],

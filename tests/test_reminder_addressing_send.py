@@ -44,6 +44,7 @@ from tests.support.notifications import (
     chosen,
     confirmed_save,
     mailboxes,
+    member_set,
     moved,
     parsed,
     pending_address_change,
@@ -77,6 +78,7 @@ def typed_schedule(system: System, addresses: list[str]) -> ReminderSchedule:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
         enabled=True,
         recipients=addresses,
         times=["10:00"],
@@ -340,6 +342,7 @@ def member_typed(system: System, *, include: bool = True) -> ReminderSchedule:
             Member(system.member),
             system.tenant.pk,
             system.region.pk,
+            expected_member_set=member_set(system.tenant.pk),
             enabled=True,
             recipients=["alice@example.com"],
             include_workspace_members=include,
@@ -434,7 +437,7 @@ def test_a_member_who_left_and_joined_again_follows_the_default() -> None:
     chosen(schedule, alice, BCC)
     assert remove_workspace_member(Member(system.member), system.tenant.pk, alice.pk)
     joined_again(system, alice)
-    assert "alice@example.com" in headers(sent_on(0))[2]
+    assert "alice@example.com" in headers(sent_on(0))[1]
     confirmed_save(
         system.member,
         system.tenant.pk,

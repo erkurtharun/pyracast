@@ -50,6 +50,8 @@ from tests.support.notifications import (
     chosen,
     confirmed_put,
     disclosed,
+    member_bound,
+    member_set,
     moved,
     pending_address_change,
     ties,
@@ -462,10 +464,9 @@ def test_a_reassignment_waits_for_a_save_and_its_answer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, alice, bob = workspace()
-    body = put_body(system, visible_changes(alice, bob))
-    previewed = client_for(system.member).post(
-        f"{url(system)}preview/", body, content_type="application/json"
-    )
+    client = client_for(system.member)
+    body = member_bound(client, url(system), put_body(system, visible_changes(alice, bob)))
+    previewed = client.post(f"{url(system)}preview/", body, content_type="application/json")
     body["disclosure"] = previewed.json()["disclosure"]
 
     def save() -> tuple[int, list[str]]:
@@ -497,6 +498,7 @@ def save_naming(system: System, user: User) -> Callable[[], str]:
         "now": NOW,
         "hide_recipients": False,
         "member_roles": [MemberChoice(frozenset({membership(user)}), user.email, BCC)],
+        "expected_member_set": member_set(system.tenant.pk),
     }
     digest = disclosed(system.member, system.tenant.pk, system.region.pk, **settings)
 
@@ -549,6 +551,7 @@ def test_a_save_racing_a_member_deletion_ends_without_the_members_choice(
             Member(system.member),
             system.tenant.pk,
             system.region.pk,
+            expected_member_set=member_set(system.tenant.pk),
             enabled=True,
             recipients=[],
             include_workspace_members=True,
@@ -596,6 +599,7 @@ def test_an_address_confirmed_after_a_saves_read_of_people_leaves_the_save_one_p
         "hide_recipients": False,
         "address_roles": [AddressChoice("bob@example.com", TO, frozenset({membership(bob)}))],
         "member_roles": [MemberChoice(frozenset({membership(bob)}), "bob@example.com", CC)],
+        "expected_member_set": member_set(system.tenant.pk),
     }
     digest = disclosed(system.member, system.tenant.pk, system.region.pk, **settings)
 
@@ -631,6 +635,7 @@ def test_a_get_answers_the_state_its_membership_check_read() -> None:
                 Member(alice),
                 system.tenant.pk,
                 system.region.pk,
+                expected_member_set=member_set(system.tenant.pk),
                 enabled=True,
                 recipients=["boss@example.com", "unknown@example.com"],
                 include_workspace_members=True,
@@ -1280,8 +1285,11 @@ def placed(rows: list[dict[str, Any]]) -> list[tuple[str, Any, str]]:
 
 
 def preview(system: System, **changes: Any) -> Any:
-    return client_for(system.member).post(
-        url(system) + "preview/", put_body(system, changes), content_type="application/json"
+    client = client_for(system.member)
+    return client.post(
+        url(system) + "preview/",
+        member_bound(client, url(system), put_body(system, changes)),
+        content_type="application/json",
     )
 
 
