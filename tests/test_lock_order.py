@@ -12,6 +12,7 @@ from django.db import connection, transaction
 from django.db.models import BooleanField, Case, Q, Value, When
 from django.db.models.expressions import RawSQL
 from django.test import Client
+from django.utils import timezone
 from psycopg.pq import TransactionStatus
 
 from pyracast.accounts.authorization import Member, Platform
@@ -30,11 +31,19 @@ from pyracast.plants.automation import prepare_due_calibrations, set_calibration
 from pyracast.plants.models import CalibrationRun, Plant
 from pyracast.plants.preparation import prepare_requested_calibrations
 from tests.support.calibration_automation import evaluated_run, import_fit_history
+from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW, System, make_system
 from tests.support.metering import connect, connected
 from tests.support.notification_groups import group, member
 from tests.support.notification_transmission import replying
-from tests.support.notifications import SLOT, chosen, disclosed, member_bound, member_set
+from tests.support.notifications import (
+    SLOT,
+    chosen,
+    disclosed,
+    member_bound,
+    member_set,
+    schedule_addresses,
+)
 from tests.support.plant_operations import request_run
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -122,7 +131,7 @@ class _Transaction:
     workspace: bool = False
     open_person_cursor: bool = False
     held_persons: frozenset[object] = frozenset()
-    savepoints: list[tuple[str, frozenset[object]]] = field(default_factory=list)
+    savepoints: list[tuple[str, frozenset[object], bool]] = field(default_factory=list)
     calibration: list[str] = field(default_factory=list)
 
     def follow_savepoint(self, sql: str) -> None:
@@ -133,15 +142,16 @@ class _Transaction:
             return
         verb = control["verb"].split()[0].lower()
         name = control["quoted"] or control["plain"].lower()
-        names = [saved for saved, _held in self.savepoints]
+        names = [saved for saved, _held, _workspace in self.savepoints]
         if verb == "savepoint":
-            self.savepoints.append((name, self.held_persons))
+            self.savepoints.append((name, self.held_persons, self.workspace))
         elif name not in names:
             self.forget_held_persons()
         else:
             latest = len(names) - 1 - names[::-1].index(name)
             if verb == "rollback":
-                self.held_persons = self.savepoints[latest][1]
+                # PostgreSQL releases every row lock taken after the savepoint rolled back to.
+                _name, self.held_persons, self.workspace = self.savepoints[latest]
                 latest += 1
             del self.savepoints[latest:]
 
@@ -204,16 +214,37 @@ def exhausted_run(system: System, plant: Plant, attempts: int) -> CalibrationRun
     return run
 
 
+def departure(leave: Callable[[User], object], system: System) -> Callable[[], object]:
+    """A viewer on the forecast email leaves; the departure deletes their row under the locks."""
+    viewer = member(system, "viewer@example.com")
+    schedule = group(system, ["viewer@example.com", "ops@example.com"])
+
+    def depart() -> object:
+        left = leave(viewer)
+        assert schedule_addresses(schedule) == ["ops@example.com"]
+        return left
+
+    return depart
+
+
 def erasure(monkeypatch: pytest.MonkeyPatch, system: System, plant: Plant) -> Callable[[], object]:
-    viewer = User.objects.create(username="viewer")
-    Membership.objects.create(user=viewer, tenant=system.tenant)
-    return lambda: erase_account(viewer.pk, execute=True)
+    return departure(lambda viewer: erase_account(viewer.pk, execute=True), system)
 
 
 def removal(monkeypatch: pytest.MonkeyPatch, system: System, plant: Plant) -> Callable[[], object]:
-    viewer = User.objects.create(username="viewer")
-    Membership.objects.create(user=viewer, tenant=system.tenant)
-    return lambda: remove_workspace_member(Member(system.member), system.tenant.pk, viewer.pk)
+    return departure(
+        lambda viewer: remove_workspace_member(Member(system.member), system.tenant.pk, viewer.pk),
+        system,
+    )
+
+
+def console_removal(
+    monkeypatch: pytest.MonkeyPatch, system: System, plant: Plant
+) -> Callable[[], object]:
+    return departure(
+        lambda viewer: remove_workspace_member(Platform(system.admin), system.tenant.pk, viewer.pk),
+        system,
+    )
 
 
 def acceptance(
@@ -309,6 +340,7 @@ def requested_preparation(
     [
         (erasure, True),
         (removal, True),
+        (console_removal, True),
         (acceptance, True),
         (source_connection, True),
         (source_disconnection, True),
@@ -355,6 +387,37 @@ def test_removing_an_account_that_is_no_member_of_the_workspace_locks_no_account
     assert PERSON not in order.locked
     assert "accounts_tenant" in order.locked
     assert order.late == []
+
+
+def test_removing_a_member_who_joins_while_the_removal_waits_keeps_the_one_order() -> None:
+    system = make_system(approved=True)
+    guest = User.objects.create(username="guest", email="guest@example.com")
+    EmailAddress.objects.create(user=guest, email=guest.email, verified=True, primary=True)
+    WorkspaceInvitation.objects.create(
+        tenant=system.tenant,
+        email=guest.email,
+        token_hash=invitation_digest("guest-token"),
+        created_by=system.member,
+        expires_at=timezone.now() + timedelta(days=7),
+    )
+    schedule = group(system, [guest.email, "ops@example.com"])
+    orders: list[LockOrder] = []
+
+    def remove() -> bool:
+        with lock_order() as order:
+            orders.append(order)
+            return remove_workspace_member(Member(system.member), system.tenant.pk, guest.pk)
+
+    joined, removed = behind_open_transaction(
+        lambda: accept_workspace_invitation(guest, "guest-token"), remove
+    )
+
+    assert (joined.tenant_id, removed) == (system.tenant.pk, True)
+    (order,) = orders
+    assert {PERSON, "accounts_tenant", "regions_region"} <= order.locked
+    assert order.late == []
+    assert schedule_addresses(schedule) == ["ops@example.com"]
+    assert not Membership.objects.filter(user=guest).exists()
 
 
 def reminder_save(system: System) -> Callable[[], object]:
@@ -467,6 +530,18 @@ def lock_and_roll_back(person: User) -> None:
     transaction.savepoint_rollback(savepoint)
 
 
+def lock_workspace_and_roll_back(alice: User, bob: User, tenant: Tenant) -> None:
+    savepoint = transaction.savepoint_create()
+    list(Tenant.objects.select_for_update().filter(pk=tenant.pk))
+    transaction.savepoint_rollback(savepoint)
+
+
+def lock_workspace_and_release(alice: User, bob: User, tenant: Tenant) -> None:
+    savepoint = transaction.savepoint_create()
+    list(Tenant.objects.select_for_update().filter(pk=tenant.pk))
+    transaction.savepoint_commit(savepoint)
+
+
 def lock_and_reuse_a_savepoint_name(alice: User) -> None:
     raw("SAVEPOINT s")
     list(User.objects.select_for_update().filter(pk=alice.pk))
@@ -537,6 +612,8 @@ STEPS: dict[str, Callable[[User, User, Tenant], object]] = {
     "lock alice and reuse a savepoint name": lambda alice, bob, tenant: (
         lock_and_reuse_a_savepoint_name(alice)
     ),
+    "lock workspace and roll back to a savepoint": lock_workspace_and_roll_back,
+    "lock workspace and release a savepoint": lock_workspace_and_release,
     "lock bob through an iterator": lambda alice, bob, tenant: list(
         User.objects.filter(pk=bob.pk).select_for_update().iterator()
     ),
@@ -857,6 +934,21 @@ def test_a_rollback_to_a_savepoint_keeps_the_person_rows_locked_before_it() -> N
         )
         == 0
     )
+
+
+@pytest.mark.parametrize(
+    ("steps", "late"),
+    [
+        (("lock workspace and roll back to a savepoint", "write alice"), 0),
+        (("lock workspace and release a savepoint", "write alice"), 1),
+        (("lock workspace", "lock workspace and roll back to a savepoint", "write alice"), 1),
+    ],
+    ids=lambda value: ", ".join(value) if isinstance(value, tuple) else str(value),
+)
+def test_a_rollback_to_a_savepoint_releases_only_the_workspace_rows_locked_inside_it(
+    steps: tuple[str, ...], late: int
+) -> None:
+    assert late_statements(*steps) == late
 
 
 def test_a_person_lock_that_reports_no_row_after_a_workspace_lock_is_late() -> None:
