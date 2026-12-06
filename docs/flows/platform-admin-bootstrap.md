@@ -56,6 +56,7 @@ sequenceDiagram
 
 - No application authorization: the trust boundary is shell access to the host or container. There is no operator identity, password or step-up.
 - Bootstrap targets no account or an active account that is `is_staff` or `is_superuser` and has no authenticator of any type; it then sets both flags. The sign-in refusals use the same test (`authorization.requires_admin_mfa`). Console admission needs active staff and superuser plus MFA evidence (`has_platform_admin_session`).
+- Either platform flag bars workspace membership. PostgreSQL enforces the rule when membership or platform flags change. See [tenant authorization](tenant-authorization.md).
 - Enforcement that makes the commands the only enrolment path: `pyracast.accounts.authentication` `AuthenticationBackend` and `pyracast.accounts.social` `SocialAccountAdapter.pre_social_login` refuse privileged accounts without a `totp` row; `pyracast.accounts.mfa_views` `ManageTOTPView` answers 403 to every method for them; `MFAAdapter.can_delete_authenticator` refuses their TOTP removal.
 - Concurrency: the final step takes the advisory lock `OPERATOR_LOCK`, then the account's locks in the account lock order (addresses, provider identities, account row, authenticators), re-reads the holder and compares it with the account the run started from. Both commands share this.
 

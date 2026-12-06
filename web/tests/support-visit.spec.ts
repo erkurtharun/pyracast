@@ -28,7 +28,6 @@ import {
     paged,
     plant,
     region,
-    tenantRow,
 } from "./support/workspace";
 
 const workspace = "/app/w/7/";
@@ -95,16 +94,6 @@ async function visitPage(
                 },
             ]),
         }),
-    );
-    await page.route("**/api/tenants/", (route) =>
-        route.fulfill({
-            json: paged([
-                tenantRow({ id: 3, name: "Own workspace", role: "viewer" }),
-            ]),
-        }),
-    );
-    await page.route("**/api/tenants/3/sites/", (route) =>
-        route.fulfill({ json: paged([]) }),
     );
     await page.route("**/admin/workspaces/7/", (route) =>
         route.fulfill({
@@ -1341,14 +1330,14 @@ test("a visit keeps no workspace data on the device and belongs to its own tab",
     ]) {
         expect(storage.keys + storage.figures).not.toContain(value);
     }
-    const member = await page.context().newPage();
-    await visitPage(member);
-    await member.goto("/app/w/3/");
+    const account = await page.context().newPage();
+    await visitPage(account);
+    await account.goto("/app/account/");
     await expect(
-        member.getByRole("banner").getByText("Own workspace", { exact: true }),
+        account.getByRole("heading", { name: "Account", exact: true }),
     ).toBeVisible();
     await expect(
-        member.getByRole("region", { name: "Support visit" }),
+        account.getByRole("region", { name: "Support visit" }),
     ).toHaveCount(0);
 
     await page.evaluate(() =>
@@ -1370,29 +1359,15 @@ test("the address without a trailing slash opens the visit portfolio", async ({
     await expect(page).toHaveURL(workspace);
 });
 
-test("a workspace whose number only begins with the visited one's opens without the visit", async ({
+test("a support visit does not grant access to a workspace with the same id prefix", async ({
     page,
 }) => {
     await visitPage(page);
-    await page.route("**/api/tenants/", (route) =>
-        route.fulfill({
-            json: paged([
-                tenantRow({
-                    id: 70,
-                    name: "Neighbour workspace",
-                    role: "viewer",
-                }),
-            ]),
-        }),
-    );
-    await page.route("**/api/tenants/70/sites/", (route) =>
-        route.fulfill({ json: paged([]) }),
-    );
     await page.goto("/app/w/70/");
     await expect(
-        page
-            .getByRole("banner")
-            .getByText("Neighbour workspace", { exact: true }),
+        page.getByRole("alert").filter({
+            hasText: "You do not have access to this workspace.",
+        }),
     ).toBeVisible();
     await expect(
         page.getByRole("region", { name: "Support visit" }),

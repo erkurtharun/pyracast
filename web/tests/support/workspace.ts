@@ -88,6 +88,7 @@ export const user = {
     id: 1,
     username: "solar.user",
     email: "solar@example.test",
+    is_platform_account: false,
     can_admin: false,
     mfa_required: false,
     has_usable_password: true,
@@ -122,7 +123,12 @@ export type AccountUser = Mock<Schemas["SessionUserOutput"]> &
 export type Account = { user: AccountUser; tag: string } | null;
 export type AccountState = { current: Account };
 export const firstAccount: NonNullable<Account> = { user, tag: "tag-a" };
-export const adminUser = { ...user, can_admin: true, mfa_required: true };
+export const adminUser = {
+    ...user,
+    is_platform_account: true,
+    can_admin: true,
+    mfa_required: true,
+};
 export const accountWith = (
     fields: Partial<AccountUser>,
 ): NonNullable<Account> => ({ ...firstAccount, user: { ...user, ...fields } });
@@ -222,13 +228,17 @@ export async function mockApi(
         } else if (path === "/api/tenants/")
             data = answer(
                 "PaginatedTenantOutputList",
-                paged([
-                    tenantRow({
-                        id: 1,
-                        name: "Sunfield Energy",
-                        role: "admin",
-                    }),
-                ]),
+                paged(
+                    account.current?.user.is_platform_account
+                        ? []
+                        : [
+                              tenantRow({
+                                  id: 1,
+                                  name: "Sunfield Energy",
+                                  role: "admin",
+                              }),
+                          ],
+                ),
             );
         else if (/\/api\/tenants\/\d+\/change-requests\/$/.test(path)) {
             data = answer("PaginatedChangeRequestSummaryOutputList", paged([]));

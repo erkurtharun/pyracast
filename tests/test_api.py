@@ -139,11 +139,10 @@ def test_fixture_workflow_and_freshness(customer: tuple[Client, User, Tenant]) -
     assert admin_client.get("/admin/regions/region/").status_code == 200
 
 
-def test_mfa_and_admin_read_only_boundaries(customer: tuple[Client, User, Tenant]) -> None:
-    client, user, _ = customer
-    user.is_staff = True
-    user.is_superuser = True
-    user.save()
+def test_mfa_and_admin_read_only_boundaries() -> None:
+    user = User.objects.create_user(username="unverified", is_staff=True, is_superuser=True)
+    client = Client()
+    client.force_login(user)
     assert client.get("/admin/").status_code == 302
     _, admin_user = verified_admin()
     request = RequestFactory().post("/admin/")

@@ -55,6 +55,7 @@ def test_session_login_logout_and_csrf_rotation() -> None:
         "has_usable_password": True,
         "can_admin": False,
         "mfa_required": False,
+        "is_platform_account": False,
         "language_preference": None,
     }
     assert (
@@ -207,3 +208,14 @@ def test_session_mfa_requirement_tracks_privileged_roles(staff: bool, superuser:
         "/api/session/", {"mfa_required": False}, content_type="application/json"
     )
     assert response.status_code == 405
+
+
+@pytest.mark.parametrize(
+    ("staff", "superuser"), [(False, False), (True, False), (False, True), (True, True)]
+)
+def test_session_projects_platform_account_flags(staff: bool, superuser: bool) -> None:
+    user = member()
+    User.objects.filter(pk=user.pk).update(is_staff=staff, is_superuser=superuser)
+    client = Client()
+    client.force_login(user)
+    assert client.get("/api/session/").json()["user"]["is_platform_account"] is (staff or superuser)

@@ -4,7 +4,6 @@ from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.test import Client
 
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.connections.models import SiteBinding
@@ -13,6 +12,7 @@ from pyracast.forecasts.models import CollectionJob, ForecastResult
 from pyracast.plants.approval import approve_region
 from pyracast.plants.models import ForecastIssuance, Plant
 from pyracast.regions.models import Region
+from tests.support.api import verified_admin
 from tests.support.domain import NOW
 
 pytestmark = pytest.mark.django_db
@@ -29,7 +29,8 @@ def test_fixture_demo(settings: LazySettings) -> None:
         call_command("fixture_demo", "--username", "demo")
     User.objects.filter(pk=demo.pk).update(is_staff=True)
     path = call_command("fixture_demo", "--username", "demo")
-    assert "/forecast/?date=" in path
+    assert path == f"/admin/workspaces/{Tenant.objects.get().pk}/"
+    assert not Membership.objects.exists()
     assert ForecastResult.objects.get().payload["complete"] is True
     reference = SiteBinding.objects.get()
     assert reference.capacity_kw == reference.dc_capacity_kw == 1000
@@ -43,19 +44,17 @@ def demo_user(settings: LazySettings) -> User:
 
 
 @pytest.mark.django_db(transaction=True)
-def test_fixture_demo_prints_a_plant_forecast_path(demo_user: User) -> None:
+def test_fixture_demo_prints_a_workspace_path_for_support(demo_user: User) -> None:
     path = call_command("fixture_demo", "--username", "demo")
 
     plant = Plant.objects.get()
-    assert f"/plants/{plant.pk}/forecast/?date=" in path
+    assert path == f"/admin/workspaces/{plant.region.tenant_id}/"
     assert ForecastIssuance.objects.filter(plant=plant).exists()
-    client = Client()
-    client.force_login(demo_user)
+    client, _ = verified_admin()
     answer = client.get(path)
     assert answer.status_code == 200
-    payload = answer.json()
-    assert payload["freshness"] == "missing"
-    assert payload["result"] is payload["issue"] is None
+    assert b'name="reason"' in answer.content
+    assert not Membership.objects.exists()
 
 
 def test_fixture_demo_reruns_and_reports_the_existing_demo(demo_user: User) -> None:
@@ -66,6 +65,7 @@ def test_fixture_demo_reruns_and_reports_the_existing_demo(demo_user: User) -> N
     assert second == first
     assert Region.objects.count() == Plant.objects.count() == 1
     assert ForecastResult.objects.count() == 1
+    assert not Membership.objects.exists()
 
 
 def test_fixture_demo_keeps_approval_without_a_provider_site(demo_user: User) -> None:
@@ -123,19 +123,33 @@ def test_fixture_demo_resumes_after_an_interrupted_run(
     assert ForecastResult.objects.count() == 1
 
 
-def test_fixture_demo_keeps_to_its_own_workspace_when_another_has_its_name(
+def test_fixture_demo_leaves_a_namesake_workspace_with_members_alone(
     demo_user: User,
 ) -> None:
     namesake = Tenant.objects.create(name=f"Fixture demonstration (user {demo_user.pk})")
+    member = User.objects.create_user(username="member")
+    membership = Membership.objects.create(tenant=namesake, user=member, role=WorkspaceRole.ADMIN)
 
     first = call_command("fixture_demo", "--username", "demo")
     second = call_command("fixture_demo", "--username", "demo")
 
     assert second == first
-    assert not Membership.objects.filter(tenant=namesake).exists()
-    demo = Membership.objects.get(user=demo_user)
-    assert (demo.tenant.name, demo.role) == (namesake.name, WorkspaceRole.ADMIN)
-    assert f"/api/tenants/{demo.tenant_id}/" in first
+    assert not Region.objects.filter(tenant=namesake).exists()
+    assert not Plant.objects.filter(region__tenant=namesake).exists()
+    assert list(Membership.objects.all()) == [membership]
+    demo = Tenant.objects.exclude(pk=namesake.pk).get()
+    assert (demo.name, first) == (namesake.name, f"/admin/workspaces/{demo.pk}/")
+
+
+def test_fixture_demo_resumes_a_memberless_workspace_with_its_name(demo_user: User) -> None:
+    workspace = Tenant.objects.create(name=f"Fixture demonstration (user {demo_user.pk})")
+
+    call_command("fixture_demo", "--username", "demo")
+
+    assert list(Tenant.objects.all()) == [workspace]
+    assert Region.objects.get().tenant_id == workspace.pk
+    assert Plant.objects.get().region.tenant_id == workspace.pk
+    assert not Membership.objects.exists()
 
 
 def test_each_superuser_gets_an_own_demo_workspace(demo_user: User) -> None:
@@ -171,7 +185,8 @@ def test_fixture_demo_reports_a_collection_that_did_not_publish(
     monkeypatch.setattr(fixture_demo, "collect", deferred)
 
     if succeeds:
-        assert "/forecast/?date=" in call_command("fixture_demo", "--username", "demo")
+        path = call_command("fixture_demo", "--username", "demo")
+        assert path == f"/admin/workspaces/{Tenant.objects.get().pk}/"
     else:
         with pytest.raises(CommandError, match="retry"):
             call_command("fixture_demo", "--username", "demo")

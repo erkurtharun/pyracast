@@ -77,7 +77,6 @@ def test_the_console_calls_itself_the_pyracast_console(
                 ">Withdraw<",
                 ">Panel capacity (MWp)</th>",
                 '<td data-label="Panel capacity (MWp)">1.5</td>',
-                ">Pyracast app</a>",
             ),
         ),
         (
@@ -89,7 +88,6 @@ def test_the_console_calls_itself_the_pyracast_console(
                 ">Geri çek<",
                 ">Panel kurulu gücü (MWp)</th>",
                 '<td data-label="Panel kurulu gücü (MWp)">1,5</td>',
-                ">Pyracast uygulamas\u0131</a>",
             ),
         ),
     ],
@@ -115,6 +113,7 @@ def test_the_workspace_page_names_the_roles_and_their_actions(
     html = page(reverse("admin:workspace_tenant", args=(tenant.pk,)), language, client)
     for text in expected:
         assert text in html
+    assert 'href="/app/w/"' not in html
 
 
 @pytest.mark.parametrize(

@@ -210,6 +210,7 @@ CUSTOMER_FIELDS = {
     "invitation_id",
     "invitations",
     "inviter",
+    "is_platform_account",
     "is_reverted",
     "issue",
     "issued_at",

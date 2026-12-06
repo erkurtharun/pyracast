@@ -27,10 +27,10 @@ def test_workspace_administration_requires_verified_platform_admin(identity: str
     tenant, owner, viewer = workspace_members()
     client = Client()
     if identity != "anonymous":
-        user = owner if identity == "admin" else viewer
         if identity == "unverified_platform":
-            user.is_staff = user.is_superuser = True
-            user.save()
+            user = User.objects.create_user(username="operator", is_staff=True, is_superuser=True)
+        else:
+            user = owner if identity == "admin" else viewer
         client.force_login(user)
     for path in (
         "/admin/workspaces/",

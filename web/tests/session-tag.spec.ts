@@ -82,6 +82,7 @@ function session(tag: string, id = 1): Session {
             has_usable_password: true,
             can_admin: false,
             mfa_required: false,
+            is_platform_account: false,
             language_preference: null,
         },
         csrf_token: `token-${tag}`,

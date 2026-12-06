@@ -18,7 +18,6 @@ from pyracast.accounts.models import (
     OutboundMail,
     Tenant,
     WorkspaceInvitation,
-    WorkspaceRole,
 )
 from pyracast.accounts.session_tag import TAG
 from pyracast.notifications.models import NotificationDelivery
@@ -139,20 +138,6 @@ def test_the_workspace_form_verifies_the_code_and_preserves_the_reason_on_error(
     right = client.post(entry, {"reason": "Ticket 12", "code": valid})
     assert (right.status_code, right["Location"]) == (303, f"/app/w/{tenant.pk}/")
     assert visits().objects.get().reason == "Ticket 12"
-
-
-def test_an_operator_who_is_a_viewer_opens_the_workspace_as_a_member() -> None:
-    tenant = make_system().tenant
-    client, operator = verified_admin()
-    Membership.objects.create(user=operator, tenant=tenant, role=WorkspaceRole.VIEWER)
-    entry = open_path(tenant)
-    workspace = entry.removesuffix("open/")
-    page = client.get(workspace)
-    assert b"Open workspace" in page.content
-    assert b'name="reason"' not in page.content
-    response = client.post(entry, {"reason": "Ticket 12"})
-    assert (response.status_code, response["Location"]) == (303, workspace)
-    assert not visits().objects.exists()
 
 
 @pytest.mark.parametrize("flag", ["is_staff", "is_superuser"])

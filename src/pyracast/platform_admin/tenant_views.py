@@ -10,7 +10,6 @@ from django.utils.translation import gettext as _
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from pyracast.accounts import support
-from pyracast.accounts.authorization import active_membership
 from pyracast.accounts.invitations import (
     has_workspace_admin,
     reissue_workspace_invitation,
@@ -105,11 +104,9 @@ def _workspace_page(
     *,
     status: int = 200,
 ) -> HttpResponse:
-    member = active_membership(_actor(request).pk, tenant.pk)
-    visit = None if member else support.current_visit(request)
+    visit = support.current_visit(request)
     context = workspace_context(tenant) | {
         "confirmation_next": reverse("admin:workspace_tenant", args=(tenant.pk,)),
-        "support_member": member is not None,
         "support_return": visit is not None and visit.tenant_id == tenant.pk,
         "support_entry": entry,
         "support_proof": proof,
@@ -145,9 +142,8 @@ def workspace_support_open(
                 proof.save()
         if not valid:
             return _workspace_page(request, site, tenant, entry, proof, status=400)
-    visit = support.open_visit(request, tenant_id, entry.cleaned_data["reason"])
-    location = destination if visit is None else f"/app/w/{tenant_id}/"
-    return HttpResponse(status=303, headers={"Location": location})
+    support.open_visit(request, tenant_id, entry.cleaned_data["reason"])
+    return HttpResponse(status=303, headers={"Location": f"/app/w/{tenant_id}/"})
 
 
 @require_http_methods(["GET", "POST"])
@@ -303,15 +299,12 @@ def member_removal(
             raise Http404
         return _report_removal(request, tenant_id, member_label(removal.user), removed=False)
     label = member_label(membership.user)
-    is_self = membership.user_id == _actor(request).pk
     errors: list[str] = []
     if request.method == "POST":
         try:
             removed = remove_workspace_member(_actor(request), tenant_id, user_id, platform=True)
         except ValidationError as refusal:
             errors = refusal.messages
-            if is_self and membership.role != WorkspaceRole.ADMIN:
-                errors = [_("You cannot remove your own membership from this console.")]
         else:
             return _report_removal(request, tenant_id, label, removed=removed)
     return site.workspace_response(
@@ -322,7 +315,6 @@ def member_removal(
             "tenant": membership.tenant,
             "member": label,
             "is_administrator": membership.role == WorkspaceRole.ADMIN,
-            "is_self": is_self,
             "errors": errors,
         },
         status=400 if errors else 200,

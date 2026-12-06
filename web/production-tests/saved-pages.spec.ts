@@ -1,10 +1,4 @@
-import {
-    adminUser,
-    paged,
-    plant,
-    region,
-    tenantRow,
-} from "../tests/support/workspace";
+import { adminUser, paged, plant, region } from "../tests/support/workspace";
 import { accessibilityViolations } from "../tests/support/accessibility";
 import { workerClock } from "../tests/support/saved-copy";
 import { sessionAnswer } from "../tests/support/session";
@@ -167,15 +161,14 @@ const stored = (page: Page) =>
                     resolve((event.target as IDBRequest).result);
             });
         const answer = {
-            holder: (await read("holder", (store) => store.get("holder"))) as {
-                active: boolean;
-            },
+            holder: (await read("holder", (store) => store.get("holder"))) as
+                { active: boolean } | undefined,
             plants: await read("plants", (store) => store.count()),
             days: await read("days", (store) => store.count()),
         };
         database.close();
         return {
-            active: answer.holder.active,
+            active: answer.holder?.active ?? null,
             plants: answer.plants,
             days: answer.days,
         };
@@ -486,9 +479,7 @@ if (workerState === "figures")
         });
         await page.route("**/api/tenants/", (route) =>
             route.fulfill({
-                json: paged([
-                    tenantRow({ id: 3, name: "Solar Co", role: "viewer" }),
-                ]),
+                json: paged([]),
             }),
         );
         await page.route("**/api/tenants/7/sites/", (route) =>
@@ -552,8 +543,8 @@ if (workerState === "figures")
             release.resolve();
         }
         expect(await stored(page)).toEqual({
-            active: true,
-            plants: 1,
-            days: 3,
+            active: null,
+            plants: 0,
+            days: 0,
         });
     });
