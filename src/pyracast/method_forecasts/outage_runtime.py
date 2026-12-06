@@ -291,7 +291,7 @@ def _history_start(configuration: PlantConfiguration, now: datetime) -> tuple[da
 
 @transaction.atomic
 def request_outage_rescan(actor: User, plant_id: int, *, reason: str, now: datetime) -> date:
-    require_platform_admin(actor)
+    require_platform_admin(User.objects.select_for_update(no_key=True).get(pk=actor.pk))
     if not reason.strip():
         raise ValidationError("A reason is required.")
     plant = _eligible_plants().select_for_update(of=("self",)).get(pk=plant_id)

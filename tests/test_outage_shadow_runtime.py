@@ -142,8 +142,8 @@ def test_admission_excludes_an_earlier_decision_but_keeps_later_decisions(
     assert runtime.dispatch_outage_shadow(actor, now=NOW) == 1
 
 
-@pytest.mark.parametrize(("retired_at", "admitted"), [(-HOUR / 2, 0), (HOUR, 1)])
-def test_shadow_admission_counts_a_retired_candidate_only_before_its_retirement(
+@pytest.mark.parametrize(("retired_at", "admitted"), [(-HOUR / 2, 0), (timedelta(0), 1), (HOUR, 1)])
+def test_shadow_admission_counts_a_retired_candidate_only_until_its_retirement(
     monkeypatch: pytest.MonkeyPatch, retired_at: timedelta, admitted: int
 ) -> None:
     from pyracast.incidents.rescan import retire_scan_results

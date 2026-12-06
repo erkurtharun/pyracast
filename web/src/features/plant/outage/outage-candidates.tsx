@@ -225,6 +225,18 @@ export function OutageCandidates({
         });
     }
 
+    async function reloadAfterRefusal() {
+        const [next] = await Promise.all([
+            resource.reload(),
+            onOutagesReload(),
+        ]);
+        if (
+            next.data_status === "pending" &&
+            next.results.some((row) => row.id === reviewId)
+        )
+            onReview(null);
+    }
+
     async function saved(candidate: Candidate) {
         replace(candidate);
         try {
@@ -321,12 +333,7 @@ export function OutageCandidates({
                                             }
                                             onClose={() => onReview(null)}
                                             onCurrent={replace}
-                                            onReload={() =>
-                                                Promise.all([
-                                                    resource.reload(),
-                                                    onOutagesReload(),
-                                                ])
-                                            }
+                                            onReload={reloadAfterRefusal}
                                             onSaved={saved}
                                         />
                                     )

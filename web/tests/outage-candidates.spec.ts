@@ -854,6 +854,54 @@ for (const language of ["en", "tr"] as const) {
             panel.getByRole("button", { name: copy.review, exact: true }),
         ).toHaveCount(0);
     });
+
+    test(`a review open when past days start being checked closes in ${language}`, async ({
+        page,
+    }) => {
+        await signIn(page, { language });
+        await page.clock.setFixedTime(now);
+        await serveOutages(page, []);
+        let status: Schemas["OutageCandidatePage"]["data_status"] = "available";
+        await serveCandidates(page, () => candidatePage([recovered], status));
+        let decisions = 0;
+        await page.route(
+            "**/plants/21/outage-candidates/1/reject/",
+            async (route) => {
+                decisions++;
+                status = "pending";
+                await route.fulfill({
+                    status: 409,
+                    json: answer("OutageCandidateConflict", {
+                        ...errorBody(
+                            "outage_candidate_changed",
+                            "This candidate changed.",
+                        ),
+                        current: recovered,
+                    }),
+                });
+            },
+        );
+        await openPlant(page, copy.tab);
+        const candidate = article(page, copy.candidate);
+        await candidate
+            .getByRole("button", { name: copy.review, exact: true })
+            .click();
+        await candidate.getByRole("button", { name: copy.reject }).click();
+        const form = candidate.getByRole("region", { name: copy.reject });
+        await form.getByLabel(copy.reason).fill("Checked meter logs");
+        await form.getByRole("button", { name: copy.reject }).click();
+        const panel = page.getByRole("region", { name: copy.panel });
+        await expect(
+            panel.getByRole("heading", { name: copy.panel }),
+        ).toBeFocused();
+        await expect(form).toHaveCount(0);
+        await expect(panel.getByText(copy.checking)).toBeVisible();
+        await expect(candidate).toBeVisible();
+        await expect(
+            panel.getByRole("button", { name: copy.review, exact: true }),
+        ).toHaveCount(0);
+        expect(decisions).toBe(1);
+    });
 }
 
 test("a link refused for a cancelled outage keeps the form and refreshes the choices", async ({

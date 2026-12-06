@@ -15,6 +15,7 @@ from pyracast.accounts.models import Membership
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.operations import submit_incident
 from pyracast.connections.models import SiteBinding
+from pyracast.errors import ForbiddenError
 from pyracast.incidents.candidates import (
     ConfirmCandidate,
     RejectCandidate,
@@ -30,7 +31,13 @@ from pyracast.incidents.models import OutageCandidate, OutageCandidateEvidence, 
 from pyracast.incidents.operations import save_incident
 from pyracast.metering.models import EpiasConnectionRevision
 from pyracast.method_forecasts import outage_runtime
-from pyracast.method_forecasts.outage_runtime import RECHECK, _claim, _publish, evaluate_claim
+from pyracast.method_forecasts.outage_runtime import (
+    RECHECK,
+    _claim,
+    _publish,
+    evaluate_claim,
+    request_outage_rescan,
+)
 from pyracast.method_forecasts.outage_sources import PowerEvidence
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.satellite import SatelliteRequest, SatelliteSeries
@@ -571,6 +578,24 @@ def test_the_rescan_command_records_who_rechecked_which_days_and_why(
     with pytest.raises(CommandError, match=r"^No completed day to check for this plant\.$"):
         rescan_command(admin, plant_id, "Corrected meter readings")
     assert events.count() == 1
+
+
+def test_a_rescan_by_an_operator_whose_rights_were_withdrawn_changes_nothing(
+    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = capacity_site
+    _, candidate = stop_site(site, monkeypatch)
+    scan = OutageDetectionScan.objects.get(plant=site.plant)
+    operator = User.objects.get(pk=site.system.admin.pk)
+    User.objects.filter(pk=operator.pk).update(is_staff=False, is_superuser=False)
+    with pytest.raises(ForbiddenError):
+        request_outage_rescan(
+            operator, site.plant.pk, reason="Corrected meter readings", now=MORNING
+        )
+    candidate.refresh_from_db()
+    assert candidate.retired_at is None
+    assert OutageDetectionScan.objects.get(pk=scan.pk).checkpoint == scan.checkpoint
+    assert not PlantEvent.objects.filter(plant=site.plant, action="outage_history_rechecked")
 
 
 @pytest.mark.parametrize("scanned_through", [-1, 0])

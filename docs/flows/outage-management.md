@@ -102,8 +102,9 @@ establish the cause and dates.
 After a targeted correction to older meter or reference data, a platform administrator can queue
 one approved plant again with
 `pyracast rescan_outages --username USER --plant-id ID --reason TEXT`. The rescan is recorded as a
-plant event with the operator, the first day and the reason. It is refused when the plant has no
-completed day to check. A running delivery loses its publication claim. It may finish reading, but
+plant event with the operator, the first day and the reason. The operator's platform role is
+checked again on the locked account row before the plant is locked. It is refused when the plant
+has no completed day to check. A running delivery loses its publication claim. It may finish reading, but
 the new scan owns publication.
 
 Every restart (a rescan, a capacity correction in processed history or a decision for another
@@ -123,7 +124,7 @@ The dispatcher's outage phase reserves an evaluation for recent completed dates 
 issued day-ahead forecast and pending candidate evidence published before its forecast reference
 time. Both admission and replay use the forecast's technical details, the meter attached at that
 time and the reference source selected by then. A retired candidate counts only for forecasts
-whose reference time precedes its retirement. Earlier evidence can still qualify before a source
+whose reference time is not after its retirement. Earlier evidence can still qualify before a source
 decision is recorded if its meter scope is known. It considers delivery dates two through eight
 UTC calendar days back and stores one evaluation per plant and date. Reservation and execution
 leases live in PostgreSQL on the
