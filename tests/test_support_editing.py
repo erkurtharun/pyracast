@@ -4,9 +4,10 @@ from typing import Any
 
 import pytest
 from django.test import Client
+from django.utils import timezone
 
 from pyracast.accounts import security
-from pyracast.accounts.models import Membership, OutboundMail, Tenant
+from pyracast.accounts.models import Membership, OutboundMail, SupportClosing, Tenant
 from tests.support.account_sessions import capture_security_events, moment
 from tests.support.passkeys import PasskeyDevice
 from tests.support.support_visits import (
@@ -92,6 +93,21 @@ def test_an_account_with_only_the_authenticator_code_cannot_turn_editing_on() ->
     assert states(visit.pk) == []
 
 
+def test_an_ended_visit_is_closed_before_a_passkey_is_asked_for(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tenant = Tenant.objects.create(name="Visited workspace")
+    client, visit = operator_in_visit(tenant)
+    PasskeyDevice().seed(visit.user, "Console key")
+    monkeypatch.setattr(timezone, "now", lambda: visit.ends_at)
+
+    response = switch_editing(client, visit, True)
+    assert (response.status_code, response.json()["code"]) == (403, "support_ended")
+    visit.refresh_from_db()
+    assert visit.closing == SupportClosing.EXPIRED
+    assert states(visit.pk) == []
+
+
 def test_editing_belongs_to_its_session_and_visit_and_starts_off_in_a_new_visit(
     lines: Callable[[], list[dict[str, Any]]],
 ) -> None:
@@ -131,7 +147,9 @@ def test_editing_belongs_to_its_session_and_visit_and_starts_off_in_a_new_visit(
     assert not Membership.objects.exists()
 
 
-@pytest.mark.parametrize("body", [{}, {"editing": "sometimes"}, {"editing": True, "extra": 1}])
+@pytest.mark.parametrize(
+    "body", [{}, {"editing": "yes"}, {"editing": 1}, {"editing": True, "extra": 1}]
+)
 def test_the_switch_takes_one_yes_or_no(body: dict[str, Any]) -> None:
     tenant = Tenant.objects.create(name="Visited workspace")
     client, visit = operator_in_visit(tenant)

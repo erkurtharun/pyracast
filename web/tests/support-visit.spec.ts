@@ -164,14 +164,14 @@ for (const [language, landmark, leave, editing, stripText] of [
         "Support visit",
         "Leave",
         "Editing",
-        /^Support visit\s*·\s*Ends\s+15:32\s*·\s*Editing\s*·\s*Leave$/,
+        /^Support visit\s*Ends\s+15:32\s*Editing\s*Leave$/,
     ],
     [
         "tr",
         "Destek ziyareti",
         "Ayrıl",
         "Düzenleme",
-        /^Destek ziyareti\s*·\s*Bitiş\s+15:32\s*·\s*Düzenleme\s*·\s*Ayrıl$/,
+        /^Destek ziyareti\s*Bitiş\s+15:32\s*Düzenleme\s*Ayrıl$/,
     ],
 ] as const) {
     for (const width of [320, 390, 1280]) {
@@ -992,6 +992,7 @@ for (const [passing, pass] of [
         await readsApplied(page, portfolioPath);
         expect(queries).toEqual([""]);
         expect(session.requests.map(({ path }) => path)).toEqual([
+            "/api/tenants/",
             portfolioPath,
         ]);
     });
@@ -1115,6 +1116,7 @@ test("a retry pending after a busy answer is not sent after Leave before the con
     await expect(page).toHaveURL(workspace);
     expect(queries).toEqual([""]);
     expect(session.requests.map(({ path }) => path)).toEqual([
+        "/api/tenants/",
         portfolioPath,
         leavePath,
     ]);
@@ -1187,6 +1189,7 @@ test("after a failed Leave the visit shows no figure, sends no workspace request
     await leave.click();
     await expect(page).toHaveURL(consoleWorkspace);
     expect(session.requests.map(({ path }) => path)).toEqual([
+        "/api/tenants/",
         portfolioPath,
         portfolioPath,
         leavePath,
@@ -1623,15 +1626,22 @@ for (const language of ["en", "tr"] as const) {
     test(`editing turns on with a passkey and off at once in ${language}`, async ({
         page,
     }) => {
-        const { session, toggle } = await editingVisit(page, language);
+        const { session, strip, toggle } = await editingVisit(page, language);
         await page.goto(workspace);
         await expect(toggle).toHaveAttribute("aria-checked", "false");
+        const background = () =>
+            strip.evaluate(
+                (element) => getComputedStyle(element).backgroundColor,
+            );
+        const off = await background();
         await toggle.click();
         await page
             .getByRole("button", { name: Passkeys.verify, exact: true })
             .click();
         await expect(toggle).toHaveAttribute("aria-checked", "true");
         expect(session.switches).toEqual([true, true]);
+        expect(await background()).not.toBe(off);
+        expect(await accessibilityViolations(page)).toEqual([]);
         await toggle.click();
         await expect(toggle).toHaveAttribute("aria-checked", "false");
         expect(session.switches).toEqual([true, true, false]);
@@ -1647,7 +1657,7 @@ for (const language of ["en", "tr"] as const) {
         await page
             .getByRole("button", { name: Passkeys.verify, exact: true })
             .click();
-        await expect(page.getByText(Passkeys.cancelled)).toBeVisible();
+        await expect(page.getByText(Passkeys.cancelledOnly)).toBeVisible();
         await page
             .getByRole("button", { name: Security.cancel, exact: true })
             .click();
@@ -1668,6 +1678,7 @@ for (const language of ["en", "tr"] as const) {
         await toggle.click();
         await expect(strip.getByText(passkeyRequired[language])).toBeVisible();
         await expect(toggle).toHaveAttribute("aria-checked", "false");
+        expect(await accessibilityViolations(page)).toEqual([]);
     });
 
     test(`a save while editing is off leads to the switch and keeps the typed values in ${language}`, async ({
@@ -1719,6 +1730,7 @@ for (const language of ["en", "tr"] as const) {
         await expect(strip.getByText(readOnly[language])).toBeVisible();
         await expect(toggle).toBeFocused();
         await expect(capacity).toHaveValue("12");
+        expect(await accessibilityViolations(page)).toEqual([]);
         await toggle.click();
         await page
             .getByRole("button", { name: Passkeys.verify, exact: true })
@@ -1732,3 +1744,109 @@ for (const language of ["en", "tr"] as const) {
         ).toHaveCount(0);
     });
 }
+
+test("a switch whose answer is lost shows the state the visit holds", async ({
+    page,
+}) => {
+    const session = await visitPage(page);
+    await page.route("**/api/session/support/editing/", async (route) => {
+        session.setEditing(true);
+        await route.abort("connectionreset");
+    });
+    await page.goto(workspace);
+    const strip = page.getByRole("region", { name: "Support visit" });
+    const toggle = strip.getByRole("switch", { name: "Editing" });
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+    await expect(strip.getByRole("alert")).toHaveCount(0);
+});
+
+async function unsavedSettings(page: Page) {
+    const session = await visitPage(page);
+    await serveWorkspaceScreens(page);
+    await page.goto(`${site}settings/`);
+    const capacity = page.getByLabel(
+        enWorkspace.PlantConfiguration.dcCapacityLabel,
+    );
+    await capacity.fill("12");
+    const leave = page.getByRole("button", { name: "Leave" });
+    const asked = (accept: boolean) =>
+        new Promise<string>((resolve) =>
+            page.once("dialog", (dialog) => {
+                resolve(dialog.type());
+                void (accept ? dialog.accept() : dialog.dismiss());
+            }),
+        );
+    return { session, capacity, leave, asked };
+}
+
+test("Leave with unsaved input asks first and keeps the input when the operator stays", async ({
+    page,
+}) => {
+    const { session, capacity, leave, asked } = await unsavedSettings(page);
+    const stayed = asked(false);
+    await leave.click();
+    expect(await stayed).toBe("beforeunload");
+    await expect(capacity).toHaveValue("12");
+    await expect(page).toHaveURL(`${site}settings/`);
+    expect(session.requests.map(({ path }) => path)).not.toContain(leavePath);
+
+    const left = asked(true);
+    void leave.click().catch(() => undefined);
+    expect(await left).toBe("beforeunload");
+    await expect(page).toHaveURL(consoleWorkspace);
+});
+
+test("the page going after the Leave question ends the visit", async ({
+    page,
+}) => {
+    const { session, leave, asked } = await unsavedSettings(page);
+    await page.route(`**${leavePath}`, (route) =>
+        route.fulfill({ status: 204 }),
+    );
+    const stayed = asked(false);
+    await leave.click();
+    expect(await stayed).toBe("beforeunload");
+    const ended = page.waitForRequest(`**${leavePath}`);
+    await page.evaluate(() =>
+        window.dispatchEvent(
+            new PageTransitionEvent("pagehide", { persisted: false }),
+        ),
+    );
+    const end = await ended;
+    expect(end.method()).toBe("POST");
+    expect(end.headers()["x-support-visit"]).toBe(String(support.visit_id));
+    expect(end.headers()["x-session-tag"]).toBe(session.headers);
+});
+
+test("a forecast email save while editing is off keeps the typed time", async ({
+    page,
+}) => {
+    const { toggle } = await editingVisit(page, "en");
+    await serveWorkspaceScreens(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.route(
+        (url) => url.pathname.includes(`/regions/${siteId}/reminders/`),
+        (route) =>
+            route.request().method() === "GET"
+                ? route.fallback()
+                : route.fulfill({
+                      status: 403,
+                      json: errorBody("support_read_only", readOnly.en),
+                  }),
+    );
+    await page.goto(`${site}settings/?view=reminders`);
+    await expect(page.getByText(longAddress).first()).toBeAttached();
+    const time = page.locator('main input[name="times"]').first();
+    await time.fill("11:30");
+    await page
+        .locator("main")
+        .getByRole("button", {
+            name: enWorkspace.Reminders.saveReminders,
+            exact: true,
+        })
+        .click();
+    await expect(page.locator("main").getByText(readOnly.en)).toBeVisible();
+    await expect(toggle).toBeFocused();
+    await expect(time).toHaveValue("11:30");
+});

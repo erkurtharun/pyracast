@@ -400,7 +400,7 @@ class SupportVisitAdmin(ReadOnlyAdmin):
     list_filter = (SupportWorkspaceFilter,)
     list_select_related = ("user",)
     ordering = ("-started_at", "-pk")
-    fields = (*list_display, "viewed_data", "changes")
+    fields = (*list_display, "viewed_data", "changes_made")
     readonly_fields = fields
 
     @admin.display(description=gettext_lazy("Start"), ordering="started_at")
@@ -441,7 +441,7 @@ class SupportVisitAdmin(ReadOnlyAdmin):
         )
 
     @admin.display(description=gettext_lazy("Changes"))
-    def changes(self, visit: SupportVisit) -> SafeString:
+    def changes_made(self, visit: SupportVisit) -> SafeString:
         changes = list(visit.changes.order_by("at", "pk"))
         names = _site_names(visit, [change.site_id for change in changes])
         rows = [
@@ -455,13 +455,14 @@ class SupportVisitAdmin(ReadOnlyAdmin):
             (change.at, f"{change.method} {change.resource}{_site(names, change.site_id)}")
             for change in changes
         ]
-        if not rows:
-            return format_html("<p>{}</p>", _("No changes"))
-        return format_html_join(
+        listed = format_html_join(
             "",
             "<p>{} · {}</p>",
             ((text, _console_time(at)) for at, text in sorted(rows, key=lambda row: row[0])),
         )
+        if changes:
+            return listed
+        return format_html("{}<p>{}</p>", listed, _("No changes"))
 
 
 ADMINS: dict[type[Model], type[ReadOnlyAdmin]] = {

@@ -67,7 +67,7 @@ def test_the_preview_names_the_workspace_role_inviter_address_and_deadline(
     assert WorkspaceInvitation.objects.get().state_at(timezone.now()) == "pending"
 
 
-def test_the_preview_names_an_inviter_only_while_an_active_member_of_the_workspace(
+def test_the_preview_names_an_active_member_or_pyracast_support_as_the_inviter(
     workspace: tuple[Tenant, User],
 ) -> None:
     tenant, administrator = workspace
@@ -85,7 +85,7 @@ def test_the_preview_names_an_inviter_only_while_an_active_member_of_the_workspa
     console = preview({"token": by_console}).json()
 
     assert (named, inactive) == ("admin@example.com", None)
-    assert (console["inviter"], console["email"]) == (None, "console@example.com")
+    assert (console["inviter"], console["email"]) == ("Pyracast support", "console@example.com")
 
 
 def test_the_preview_does_not_tell_whether_the_address_has_an_account(

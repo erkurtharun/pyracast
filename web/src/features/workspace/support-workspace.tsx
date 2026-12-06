@@ -8,6 +8,7 @@ import { ApiError, displayMessage, readFailure } from "@/lib/api/errors";
 import { send } from "@/lib/api/lane";
 import { deviceZone } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
+import { unsavedWork } from "@/lib/leave-guard";
 import {
     adoptSession,
     forgetSupportRefusal,
@@ -29,6 +30,7 @@ type Phase =
     | { status: "leaveFailed"; message: string };
 
 const EDITING = "/api/session/support/editing/";
+const END = "/api/session/support/end/";
 
 async function switchEditing(editing: boolean) {
     const sentAt = Date.now();
@@ -40,6 +42,10 @@ async function switchEditing(editing: boolean) {
     if ((await adoptSession(session, sentAt)) === "superseded")
         await loadSession();
     forgetSupportRefusal();
+}
+
+function endVisit(keepalive = false) {
+    return send({ method: "POST", url: END, body: {}, keepalive });
 }
 
 // The switch answers allauth's step-up refusal when no passkey confirmed the operator lately.
@@ -54,26 +60,20 @@ function asksForPasskey(error: unknown) {
 }
 
 function EditingSwitch({
-    visit,
+    editing,
     stepUp,
-    message,
     setMessage,
 }: {
-    visit: SupportVisit;
+    editing: boolean;
     stepUp: StepUp;
-    message: string | undefined;
     setMessage: (message: string | undefined) => void;
 }) {
     const t = useTranslations("Support");
     const errors = useTranslations("Errors");
-    const { session, supportRefusal } = useSessionState();
+    const { supportRefusal } = useSessionState();
     const [busy, setBusy] = useState(false);
     const toggle = useRef<HTMLButtonElement>(null);
     const asked = useRef(false);
-    const editing =
-        session?.support?.visit_id === visit.visit_id &&
-        session.support.editing;
-    const shown = editing ? message : (message ?? supportRefusal?.message);
 
     useEffect(() => {
         if (supportRefusal) toggle.current?.focus();
@@ -97,31 +97,31 @@ function EditingSwitch({
             // Only a passkey turns editing on, so the prompt offers the passkey alone.
             if (next && asksForPasskey(error))
                 stepUp.ask("passkey", () => switchEditing(next));
-            else setMessage(displayMessage(error, errors("network")));
+            else {
+                const failure = displayMessage(error, errors("network"));
+                // An answer can be lost after the switch was made; the session tells which holds.
+                const read = await loadSession().catch(() => undefined);
+                setMessage(
+                    read?.support?.editing === next ? undefined : failure,
+                );
+            }
         } finally {
             setBusy(false);
         }
     }
 
     return (
-        <>
-            <button
-                ref={toggle}
-                type="button"
-                role="switch"
-                className="support-switch"
-                aria-checked={editing}
-                disabled={busy}
-                onClick={() => void flip()}
-            >
-                {t("editing")}
-            </button>
-            {shown && (
-                <p className="support-strip-message" role="alert">
-                    {shown}
-                </p>
-            )}
-        </>
+        <button
+            ref={toggle}
+            type="button"
+            role="switch"
+            className="support-switch"
+            aria-checked={editing}
+            disabled={busy}
+            onClick={() => void flip()}
+        >
+            {t("editing")}
+        </button>
     );
 }
 
@@ -139,13 +139,20 @@ export function SupportWorkspace({
     const stepUp = useStepUp();
     const [message, setMessage] = useState<string>();
     const [phase, setPhase] = useState<Phase>({ status: "looking" });
+    const leavingAsked = useRef(false);
     const consoleUrl = `/admin/workspaces/${visit.tenant_id}/`;
-    const { session, supportEnd: end } = useSessionState();
+    const { session, supportEnd: end, supportRefusal } = useSessionState();
+    const editing =
+        session?.support?.visit_id === visit.visit_id &&
+        session.support.editing;
+    const shown = editing ? message : (message ?? supportRefusal?.message);
     const ended = end === "ended";
     const hidden = phase.status === "hidden";
 
     useEffect(() => {
         function hide() {
+            // Leave with unsaved input let the browser ask; the operator chose to go.
+            if (leavingAsked.current) void endVisit(true).catch(() => {});
             flushSync(() => setPhase({ status: "hidden" }));
             client.clear();
         }
@@ -153,17 +160,31 @@ export function SupportWorkspace({
         return () => window.removeEventListener("pagehide", hide);
     }, [client]);
 
+    function leaveAfterQuestion() {
+        leavingAsked.current = true;
+        // Any further input means the operator stayed when the browser asked.
+        const stay = () => {
+            leavingAsked.current = false;
+        };
+        for (const kind of ["pointerdown", "keydown"])
+            document.addEventListener(kind, stay, {
+                once: true,
+                capture: true,
+            });
+        window.location.assign(consoleUrl);
+    }
+
     async function leave() {
+        if (unsavedWork()) {
+            leaveAfterQuestion();
+            return;
+        }
         flushSync(() => {
             setPhase({ status: "leaving" });
             leaveSupportVisit();
         });
         try {
-            await send({
-                method: "POST",
-                url: "/api/session/support/end/",
-                body: {},
-            });
+            await endVisit();
             window.location.assign(consoleUrl);
         } catch (error) {
             setPhase((previous) =>
@@ -183,22 +204,22 @@ export function SupportWorkspace({
     return (
         <div className="support-shell">
             {!ended && !hidden && (
-                <section className="support-strip" aria-label={t("label")}>
+                <section
+                    className="support-strip"
+                    data-editing={editing}
+                    aria-label={t("label")}
+                >
                     <span>{t("label")}</span>
-                    <span aria-hidden="true">·</span>
                     <span>
                         {t("ends", {
                             time: format.clock(visit.ends_at, deviceZone()),
                         })}
                     </span>
-                    <span aria-hidden="true">·</span>
                     <EditingSwitch
-                        visit={visit}
+                        editing={editing}
                         stepUp={stepUp}
-                        message={message}
                         setMessage={setMessage}
                     />
-                    <span aria-hidden="true">·</span>
                     <button
                         type="button"
                         disabled={phase.status === "leaving"}
@@ -206,6 +227,11 @@ export function SupportWorkspace({
                     >
                         {t("leave")}
                     </button>
+                    {shown && (
+                        <p className="support-strip-message" role="alert">
+                            {shown}
+                        </p>
+                    )}
                 </section>
             )}
             {!ended && !hidden && stepUp.pending && (

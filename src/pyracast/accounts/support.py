@@ -1,5 +1,6 @@
 from collections.abc import Iterable
 from datetime import datetime, timedelta
+from enum import Enum
 from hashlib import sha256
 from typing import cast
 
@@ -20,7 +21,12 @@ from pyracast.accounts.models import (
     SupportVisit,
     Tenant,
 )
-from pyracast.accounts.security import has_mfa_evidence
+from pyracast.accounts.security import (
+    CONFIRMATION,
+    has_mfa_evidence,
+    has_passkey_evidence,
+    holds_passkey,
+)
 
 VISIT_LENGTH = timedelta(minutes=30)
 VISIT_HEADER = "X-Support-Visit"
@@ -192,20 +198,32 @@ def changed_at(tenant_ids: Iterable[int]) -> dict[int, datetime]:
 
 
 def is_editing(visit: SupportVisit) -> bool:
+    # Written under the visit's lock, so the key orders the rows even when the clock steps back.
     newest = (
         SupportEditing.objects.filter(visit=visit)
-        .order_by("-at", "-pk")
+        .order_by("-pk")
         .values_list("editing", flat=True)
         .first()
     )
     return bool(newest)
 
 
+class Switch(Enum):
+    DONE = "done"
+    ENDED = "ended"
+    NO_PASSKEY = "no_passkey"
+    STALE_PROOF = "stale_proof"
+
+
 @transaction.atomic
-def switch_editing(request: HttpRequest, visit: SupportVisit, editing: bool) -> bool:
+def switch_editing(request: HttpRequest, visit: SupportVisit, editing: bool) -> Switch:
     current = _locked_open_visit(request, visit)
     if current is None:
-        return False
+        return Switch.ENDED
+    if editing and not holds_passkey(request.user):
+        return Switch.NO_PASSKEY
+    if editing and not has_passkey_evidence(request, within=CONFIRMATION):
+        return Switch.STALE_PROOF
     if is_editing(current) != editing:
         SupportEditing.objects.create(visit=current, at=timezone.now(), editing=editing)
         record_security_event(
@@ -216,7 +234,7 @@ def switch_editing(request: HttpRequest, visit: SupportVisit, editing: bool) -> 
             target_id=current.pk,
             reason="on" if editing else "off",
         )
-    return True
+    return Switch.DONE
 
 
 def record_change(visit: SupportVisit, act: authorization.VisitAct) -> None:

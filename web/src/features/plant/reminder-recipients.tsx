@@ -11,7 +11,12 @@ import {
 import { flushSync } from "react-dom";
 import type { Region, RegionScope } from "@/lib/api";
 import { api } from "@/lib/api/client";
-import { ApiError, DisplayError, answerLost } from "@/lib/api/errors";
+import {
+    ApiError,
+    DisplayError,
+    answerLost,
+    liftedInPlace,
+} from "@/lib/api/errors";
 import { ActionForm, CheckboxField, useErrorMessage } from "@/ui/form";
 import { Notice } from "@/ui/ui";
 import {
@@ -55,7 +60,7 @@ const SAVED: Ending = { outcome: "saved", path: "saved" };
 
 function endingOf(error: unknown, write: boolean): Ending | null {
     if (!(error instanceof ApiError)) return write ? UNKNOWN : null;
-    if (error.status === 403)
+    if (error.status === 403 && !liftedInPlace(error))
         return {
             outcome:
                 error.code === "workspace_admin_required" ? "lost" : "refused",

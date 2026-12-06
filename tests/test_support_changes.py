@@ -15,7 +15,7 @@ from django.db import IntegrityError, connection, connections, transaction
 from django.test import Client
 from django.utils import timezone
 
-from pyracast.accounts import support
+from pyracast.accounts import security, support
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import compose_invitation
 from pyracast.accounts.models import (
@@ -24,6 +24,7 @@ from pyracast.accounts.models import (
     OutboundMail,
     SupportClosing,
     SupportVisit,
+    Tenant,
     WorkspaceInvitation,
 )
 from pyracast.change_requests.models import ChangeRequest
@@ -32,12 +33,13 @@ from pyracast.incidents.models import PlantIncident
 from pyracast.notifications.models import ReminderMemberRole, ReminderRecipient
 from pyracast.plants.models import Plant
 from pyracast.plants.production_changes import ProductionChange
-from tests.support.account_sessions import capture_security_events
+from tests.support.account_sessions import capture_security_events, moment
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW
 from tests.support.plant_operations import make_plant
 from tests.support.support_visits import (
     changes,
+    confirm_with_passkey,
     editing_on,
     editings,
     operator_in_visit,
@@ -176,6 +178,56 @@ def test_a_write_waiting_for_the_visit_decides_on_what_the_visit_is_once_it_hold
         end,
     )
     assert outcome(response) == answer
+    assert not PlantIncident.objects.filter(title=RECORDED_OUTAGE).exists()
+    assert not changes().objects.exists()
+
+
+def test_a_write_waiting_for_the_workspace_past_the_visit_deadline_changes_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, visit, outages = plant_in_visit(monkeypatch)
+    headers = support_headers(client, visit)
+
+    response = changed_while_waiting(
+        lambda: Tenant.objects.select_for_update().get(pk=visit.tenant_id),
+        lambda: client.post(outages, outage(), content_type="application/json", headers=headers),
+        lambda: monkeypatch.setattr(timezone, "now", lambda: visit.ends_at),
+    )
+    assert outcome(response) == ENDED
+    assert not PlantIncident.objects.filter(title=RECORDED_OUTAGE).exists()
+    assert not changes().objects.exists()
+
+
+def test_a_switch_waiting_for_the_account_judges_the_passkey_proof_once_it_holds_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tenant = Tenant.objects.create(name="Visited workspace")
+    client, visit = operator_in_visit(tenant)
+    confirm_with_passkey(client, visit.user)
+    stale = moment(time.time() + security.CONFIRMATION.seconds() + 1)
+
+    response = changed_while_waiting(
+        lambda: User.objects.select_for_update().get(pk=visit.user_id),
+        lambda: switch_editing(client, visit, True),
+        lambda: monkeypatch.setattr(security, "time", stale),
+    )
+    assert response.status_code == 401
+    assert response.json()["errors"][0]["code"] == "mfa_reauthentication_required"
+    assert not editings().objects.exists()
+
+
+def test_editing_follows_the_last_switch_even_when_the_clock_steps_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, visit, outages = plant_in_visit(monkeypatch)
+    earlier = timezone.now() - timedelta(minutes=1)
+    monkeypatch.setattr(timezone, "now", lambda: earlier)
+    assert switch_editing(client, visit, False).json()["support"]["editing"] is False
+
+    response = client.post(
+        outages, outage(), content_type="application/json", headers=support_headers(client, visit)
+    )
+    assert outcome(response) == READ_ONLY
     assert not PlantIncident.objects.filter(title=RECORDED_OUTAGE).exists()
     assert not changes().objects.exists()
 

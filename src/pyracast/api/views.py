@@ -11,8 +11,9 @@ from rest_framework.views import APIView
 
 from pyracast import trash
 from pyracast.accounts import support
-from pyracast.accounts.authorization import access_of
+from pyracast.accounts.authorization import Support, WorkspaceRequest, access_of
 from pyracast.accounts.models import Membership, SupportVisit, Tenant, WorkspaceRole
+from pyracast.api.permissions import visit_act
 from pyracast.api.schema import LOCATION_REFUSAL
 from pyracast.api.serializers import (
     LocationChangeInput,
@@ -69,6 +70,11 @@ class TenantsView(GenericAPIView[Membership]):
     @extend_schema(responses=TenantOutput(many=True))
     def get(self, request: Request) -> Response:
         visit = support.visiting(request._request)
+        if visit is not None:
+            # Recorded and checked again after the answer, as every read of a visit.
+            cast(WorkspaceRequest, request._request).workspace_access = Support(
+                visit, visit_act(request)
+            )
         rows = (
             list(self.paginate_queryset(cast(Any, [_visited_row(visit)])) or [])
             if visit is not None

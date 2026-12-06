@@ -131,7 +131,7 @@ export function ReauthenticationForm({
         } catch (err) {
             if (!mountedRef.current) return;
             const message = cancelledPasskey(err)
-                ? passkeys("cancelled")
+                ? passkeys(mode === "passkey" ? "cancelledOnly" : "cancelled")
                 : displayMessage(err, t("reauthStillRequired"));
             const nextFieldError =
                 !byPasskey && err instanceof ApiError

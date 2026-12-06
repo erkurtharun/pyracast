@@ -266,6 +266,8 @@ def test_the_console_lists_the_changes_of_a_visit_oldest_first(
     assert f"<p>{none}</p>" in quiet
 
     editing_on(client, visit)
+    switched = client.get(f"/admin/accounts/supportvisit/{visit.pk}/change/").content.decode()
+    assert switched.index(f"<p>{on} · ") < switched.index(f"<p>{none}</p>")
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(minutes=1))
     outage = {
         "kind": "inverter",

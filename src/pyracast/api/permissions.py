@@ -159,13 +159,18 @@ def resource_of(route: str) -> str:
     return "/".join(part for part in relative.split("/") if part and not part.startswith("<"))
 
 
-def _visit(request: Request, tenant_id: int, region_id: int | None) -> Support:
+def visit_act(request: Request, region_id: int | None = None) -> VisitAct:
     route = cast(ResolverMatch, request.resolver_match).route
-    http = request._request
-    act = VisitAct(
-        cast(str, request.method), resource_of(route), region_id, request_client_ip(http)
+    return VisitAct(
+        cast(str, request.method),
+        resource_of(route),
+        region_id,
+        request_client_ip(request._request),
     )
-    return Support(visit_in_progress(http, tenant_id), act)
+
+
+def _visit(request: Request, tenant_id: int, region_id: int | None) -> Support:
+    return Support(visit_in_progress(request._request, tenant_id), visit_act(request, region_id))
 
 
 def _admit_visit(request: Request, policy: Policy, access: Support) -> None:

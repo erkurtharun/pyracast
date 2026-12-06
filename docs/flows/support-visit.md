@@ -10,7 +10,8 @@ passkey turns on; every change is recorded and the workspace shows that Pyracast
 - `GET /api/session/` projects the current visit and its `editing` state;
   `POST /api/session/support/editing/` with `{"editing": true|false}` switches editing and
   `POST /api/session/support/end/` leaves.
-- `GET /api/tenants/` with the visit header answers the visited workspace's row only.
+- `GET /api/tenants/` with the visit header answers the visited workspace's row only, recorded
+  as a read of `tenants`.
 - The console's Support visits record can be filtered by workspace.
 
 ## Sequence
@@ -31,10 +32,11 @@ sequenceDiagram
     W->>D: Check access and record first successful read
     W-->>A: Workspace administrator data
     A->>W: Turn editing on
+    W->>D: Lock account and visit; check the visit, then the passkey proof
     opt no passkey proof within 5 minutes
         W-->>A: 401 step-up; confirm with the passkey and repeat
     end
-    W->>D: Lock account and visit, record the switch
+    W->>D: Record the switch
     A->>W: Save a change
     W->>D: Lock account, visit and workspace; check editing; record the change with it
     W-->>A: The administrator's answer
@@ -50,11 +52,11 @@ sequenceDiagram
   for each resource and site. The resource is the route without its workspace prefix, its IDs and
   its final slash (`regions/plants/forecast`, `change-requests`, `trash/regions`); the site is the
   route's region.
-- `accounts_supportediting` holds each switch of editing; the newest row is the state and none
-  means off. `accounts_supportchange` holds one row per changing request (method, resource, site,
+- `accounts_supportediting` holds each switch of editing; the last row written is the state and
+  none means off. `accounts_supportchange` holds one row per changing request (method, resource, site,
   request mark), never values, names or addresses; the change itself stays in the product's own
   records with the operator as actor. The console lists Data viewed and Changes (switches and
-  changes), oldest first, with the site's plant name.
+  changes), oldest first, with the site's plant name, and "No changes" while nothing was changed.
 - Personal fields and actions (unread markers, own pending requests, withdrawal, seen marks,
   proposals) are absent; the personal inbox filter answers empty.
 - PostgreSQL permits one open visit per account, one closing per visit and one change row per
@@ -79,18 +81,23 @@ workspace administrator; any other method passes only while editing is on, else
 `support_read_only` before the view runs; a route a member uses for themself (`personal`) answers
 `permission_denied` whatever the switch. A route added later needs only its ordinary policy.
 Every change then passes `authorize_change`, which locks the operator's account, the visit and the
-workspace, requires the account active, staff and superuser, the visit open, before its deadline
-and of this workspace, and editing on, and records the change in the same transaction. A refused
+workspace and only then requires the account active, staff and superuser, the visit open, before
+its deadline and of this workspace, and editing on, and records the change in the same transaction. A refused
 or failed change records nothing; a request that reaches several operations records once.
-Turning editing on needs a passkey held (`passkey_required` otherwise) and a passkey proof within
-five minutes (the step-up 401 otherwise); turning it off needs nothing. Editing lasts until it is
+The switch takes a JSON boolean and decides under the account and visit locks: an ended visit is
+closed and answers `support_ended`; turning editing on then needs a passkey held
+(`passkey_required` otherwise) and a passkey proof within five minutes (the step-up 401 otherwise);
+turning it off needs nothing. Editing lasts until it is
 switched off or the visit ends. Without the visit header, tenant access requires an active
 membership.
 
 The app shows the administrator's own shell and screens with a strip above them: Support visit,
 the deadline, the Editing switch and Leave. It keeps no workspace data on the device and offers no
 Account, install or console link. A save refused because editing is off shows its message where it
-was made and beside the switch, moves focus to the switch and keeps the typed values.
+was made and beside the switch, moves focus to the switch and keeps the typed values. The strip
+turns amber while editing is on. A switch whose answer is lost reads the session to show the state
+the visit holds. Leave with unsaved input lets the browser ask first; staying keeps the input and
+the visit, and the visit ends as the page goes.
 
 The bound document opens every address under the visited workspace; an address the app does not
 know shows the usual not-found page. Account and foreign workspace paths return to Plants before

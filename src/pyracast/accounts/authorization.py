@@ -118,18 +118,18 @@ def _visit_authority(visit: SupportVisit, tenant_id: int) -> Authority:
 
 
 def _changing_visit_authority(visit: SupportVisit, tenant_id: int) -> Authority:
-    # Account, visit, then workspace, as every transaction that touches a visit takes them; a
-    # switch or an end that holds the visit first decides what this change finds.
+    # Account, visit, then workspace, as every visit transaction; judged only once all are held.
     operator = User.objects.select_for_update().get(pk=visit.user_id)
     current = SupportVisit.objects.select_for_update().get(pk=visit.pk)
+    if current.tenant_id != tenant_id:
+        raise ForbiddenError(ErrorCode.SUPPORT_ENDED)
+    Tenant.objects.select_for_update().get(pk=tenant_id)
     if (
         not is_platform_admin(operator)
         or current.closed_at is not None
         or current.ends_at <= timezone.now()
-        or current.tenant_id != tenant_id
     ):
         raise ForbiddenError(ErrorCode.SUPPORT_ENDED)
-    Tenant.objects.select_for_update().get(pk=tenant_id)
     if not support.is_editing(current):
         raise ForbiddenError(ErrorCode.SUPPORT_READ_ONLY)
     return Authority(tenant_id, operator, True, None)

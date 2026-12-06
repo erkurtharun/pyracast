@@ -10,9 +10,11 @@ from django.db import IntegrityError, transaction
 from django.test import Client
 from django.utils import timezone
 
+from pyracast.accounts import support
 from pyracast.accounts.authorization import Member, authorize
-from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
+from pyracast.accounts.models import Membership, SupportClosing, Tenant, WorkspaceRole
 from pyracast.accounts.operations import reassign_workspace_admin, remove_workspace_member
+from pyracast.api import views
 from pyracast.change_requests.models import ChangeRequest, IncidentChange
 from pyracast.change_requests.operations import (
     approve_request,
@@ -40,6 +42,7 @@ from tests.support.domain import NOW
 from tests.support.support_visits import (
     editing_on,
     operator_in_visit,
+    reads,
     support_headers,
     switch_editing,
 )
@@ -563,3 +566,26 @@ def test_workspace_rows_show_when_support_last_changed_something_and_a_visit_get
         ],
     }
     assert client.get("/api/tenants/").json()["results"] == []
+
+
+def test_the_visits_workspace_row_is_recorded_as_read_and_refused_once_the_visit_ends(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tenant = Tenant.objects.create(name="Visited workspace")
+    client, visit = operator_in_visit(tenant)
+    headers = support_headers(client, visit)
+
+    assert client.get("/api/tenants/", headers=headers).status_code == 200
+    assert client.get("/api/tenants/", headers=headers).status_code == 200
+    assert list(reads().objects.filter(visit=visit).values_list("resource", "site_id")) == [
+        ("tenants", None)
+    ]
+
+    def left_meanwhile(tenant_id: int) -> int:
+        support.close(visit, SupportClosing.LEFT)
+        return 0
+
+    monkeypatch.setattr(views, "pending_reviews", left_meanwhile)
+    refused = client.get("/api/tenants/", headers=headers)
+    assert (refused.status_code, refused.json()["code"]) == (403, "support_ended")
+    assert "Visited workspace" not in refused.content.decode()

@@ -30,6 +30,7 @@ API_ROUTES = sorted(
         ("api/invitations/accept/", ("POST",)),
         ("api/invitations/preview/", ("POST",)),
         ("api/session/", ("GET",)),
+        ("api/session/support/editing/", ("POST",)),
         ("api/session/support/end/", ("POST",)),
         ("api/session/language/", ("POST",)),
         ("api/tenants/", ("GET",)),
