@@ -52,7 +52,7 @@ sequenceDiagram
 | `change_requests_changerequest` | R/W | Insert `pending` row with `proposer_membership_id`, `idempotency_key`, `payload_sha256`; withdraw and seen update it; replay, limit count, visibility and counters read it |
 | `change_requests_productionchangeitem` | R/W | One row per interval (normalized MWh, pinned `expected_head`), then baseline columns updated; `baseline_source_kind` is `manual`, `realtime_generation`, `settlement_injection` or empty |
 | `change_requests_incidentchange` | R/W | One row: action, target incident, `expected_revision`, proposed values or `ends_at`; read back for the response and its pending validation |
-| `accounts_tenant`, `regions_region`, `plants_plant` | R (`FOR UPDATE`) | Locked in that order by `tenant_membership(lock=True)`, `lock_production_configuration` or `lock_incident_plant` |
+| `accounts_tenant`, `regions_region`, `plants_plant` | R (`FOR UPDATE`) | Locked in that order by `authorize_change`, `lock_production_configuration` or `lock_incident_plant` |
 | `accounts_membership` | R | Role, active user; its pk is the proposer identity |
 | `plants_plantconfiguration`, `connections_sitebinding`, `connections_provideraccount` | R | Production only: configuration must be current (plant current, region approved, binding approved for the region revision, provider account enabled and authorized). Outage create pins the plant's current configuration; update pins it unless the proposed values end the outage, then the incident's declared one; resolve and cancel keep the declared one; no binding or provider check |
 | `plants_productionobservation`, `metering_epiasconnection`, `metering_epiassnapshot`, `incidents_plantincident`, `incidents_incidentrevision` | R | Heads, provider and effective values for baseline and response; incident target locked and overlap-checked |
@@ -60,7 +60,7 @@ sequenceDiagram
 ## Authorization
 
 - Authentication: `SessionAuthentication` with CSRF plus `RoutePolicy` (`REST_FRAMEWORK` in `settings.py`). Route: `MEMBER` admits any active member of `tenant_id`, administrators included; production proposals are throttled under `production_import` (120 an hour per user), outage proposals under `submission` (30 an hour).
-- Operation: `tenant_membership(role=viewer, lock=True)` locks the tenant and rejects every other role with `admin_edits_directly`; it runs after serializer validation, so it is the only block on administrators. Withdraw, seen and seen-all use `tenant_membership(lock=True)` (any role), `visible_requests`, then both `proposed_by_id` and `proposer_membership_id` must match, else 404 (also for administrators).
+- Operation: `authorize_change(role=viewer)` locks the tenant and rejects every other role with `admin_edits_directly`; it runs after serializer validation, so it is the only block on administrators. Withdraw, seen and seen-all use `authorize_change` (any role), `visible_requests`, then both `proposed_by_id` and `proposer_membership_id` must match, else 404 (also for administrators).
 - Database: unique `changerequest_idempotency_key_uniq` on (`proposer_membership_id`, `idempotency_key`), `changerequest_review_chk`, `changerequest_decision_reason_chk`, `productionchangeitem_*` and `incidentchange_*` checks. `proposer_membership_id` is a plain integer, not a foreign key.
 
 ## Failure paths

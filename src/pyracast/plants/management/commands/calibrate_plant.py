@@ -3,6 +3,7 @@ from typing import Any
 
 from django.core.management.base import BaseCommand, CommandError, CommandParser
 
+from pyracast.accounts.authorization import Platform
 from pyracast.plants.calibration_runs import OPEN_STATUSES
 from pyracast.plants.management.operator import operator_scope, refusals
 from pyracast.plants.operations import request_calibration
@@ -21,7 +22,9 @@ class Command(BaseCommand):
         parser.add_argument("--run", action="store_true")
 
     def handle(self, *args: Any, **options: Any) -> None:
-        scope = operator_scope(options["username"], options["plant_id"])
+        actor, tenant_id, region_id, plant_id = operator_scope(
+            options["username"], options["plant_id"]
+        )
         try:
             start, end = (
                 date.fromisoformat(options["start_date"]),
@@ -31,7 +34,13 @@ class Command(BaseCommand):
             raise CommandError("Use ISO dates (YYYY-MM-DD).") from error
         with refusals("Calibration", options["username"], options["plant_id"]):
             run = request_calibration(
-                *scope, configuration_id=options["configuration_id"], start_date=start, end_date=end
+                Platform(actor),
+                tenant_id,
+                region_id,
+                plant_id,
+                configuration_id=options["configuration_id"],
+                start_date=start,
+                end_date=end,
             )
         if options["run"]:
             run_calibration(run.pk)

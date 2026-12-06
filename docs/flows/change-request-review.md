@@ -93,7 +93,7 @@ A [support visit](support-visit.md) can read the pending inbox, decision history
 
 - Session authentication for every endpoint; DRF enforces CSRF on the POSTs of a signed-in session. Anonymous callers get 401.
 - Route policy (`pyracast.api.permissions.ROUTE_POLICIES`): approve and reject are `ADMIN` routes (active administrator membership, checked before the body is validated); the inbox and detail GETs are `MEMBER` routes.
-- Recheck: reads resolve the reader with `pyracast.accounts.authorization.confirm_access`. Approval and rejection use `tenant_membership(role=admin, lock=True)` to read the membership, lock the tenant and read it again. `change_production`, `save_incident` and `finish_incident` repeat the write check.
+- Recheck: reads resolve the reader with `pyracast.accounts.authorization.authorize`. Approval and rejection use `authorize_change(role=admin)` to read the membership, lock the tenant and read it again. `change_production`, `save_incident` and `finish_incident` repeat the write check.
 - Row scope in `change_requests.policy.visible_requests`: the request's location must not be trashed and the request belongs to the tenant; admins see every request, others only rows where both `proposed_by` and `proposer_membership_id` match the current membership, so a rejoined user does not regain old requests. `inbox`, `request_detail` and `request_summaries` use the same policy. Only a reviewer receives `review_fingerprint`. Platform staff status grants nothing here.
 
 ## Failure paths

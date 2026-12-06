@@ -13,6 +13,7 @@ from django.core.mail import EmailMessage, EmailMultiAlternatives
 from django.db import IntegrityError, close_old_connections, connections, transaction
 from rest_framework.test import APIClient
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant
 from pyracast.accounts.operations import reassign_workspace_admin
 from pyracast.connections.models import ProviderAccount
@@ -38,7 +39,7 @@ from pyracast.notifications.recipients import effective_recipients
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.orchestration.delivery_health import Window, check, delivery_health, listed
 from pyracast.regions.models import Region
-from tests.support.domain import NOW, System, make_system, member_access
+from tests.support.domain import NOW, System, make_system
 from tests.support.invariants import stored_again
 from tests.support.method_email import MORNING, TODAY, TOMORROW, enroll_reminder, issue
 from tests.support.notification_transmission import replying
@@ -119,7 +120,7 @@ def test_account_email_change_preserves_pinned_default_recipient(status: str) ->
 def test_default_email_change_preserves_explicit_region_recipient() -> None:
     system, _ = configured()
     configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         language="en",
@@ -156,7 +157,7 @@ def test_configuration_validates_times(times: list[str]) -> None:
     system, _ = configured()
     with pytest.raises(ValidationError):
         configure_reminders(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             language="en",
@@ -170,23 +171,19 @@ def test_configuration_validates_times(times: list[str]) -> None:
 def test_configuration_authority_and_defaults() -> None:
     system = make_system()
     empty, administrator = get_reminder_schedule(
-        member_access(system.member, system.tenant.pk), system.tenant.pk, system.region.pk, NOW
+        Member(system.member), system.tenant.pk, system.region.pk, NOW
     )
     assert (empty.enabled, administrator) == (False, True)
     assert reminder_schedule_payload(empty, NOW)["daily_reminder_limit"] == 10
     other = Tenant.objects.create(name="Other")
     with pytest.raises(PermissionDenied):
-        get_reminder_schedule(
-            member_access(system.member, system.tenant.pk), other.pk, system.region.pk, NOW
-        )
+        get_reminder_schedule(Member(system.member), other.pk, system.region.pk, NOW)
     Membership.objects.create(user=system.member, tenant=other)
     with pytest.raises(Region.DoesNotExist):
-        get_reminder_schedule(
-            member_access(system.member, system.tenant.pk), other.pk, system.region.pk, NOW
-        )
+        get_reminder_schedule(Member(system.member), other.pk, system.region.pk, NOW)
     with pytest.raises(ValidationError):
         configure_reminders(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             language="en",
@@ -197,7 +194,7 @@ def test_configuration_authority_and_defaults() -> None:
         )
     with pytest.raises(ValidationError):
         configure_reminders(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             language="en",
@@ -208,7 +205,7 @@ def test_configuration_authority_and_defaults() -> None:
         )
     with pytest.raises(ValidationError):
         configure_reminders(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             language="en",
@@ -222,7 +219,7 @@ def test_configuration_authority_and_defaults() -> None:
 def test_override_and_no_saved_forecast_are_explicit() -> None:
     system, _ = configured()
     configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         language="en",
@@ -480,7 +477,7 @@ def test_missing_snapshot_delivery_response_is_shared_and_read_only() -> None:
     Membership.objects.create(user=user, tenant=system.tenant)
     before = ReminderSchedule.objects.count()
     shared, administrator = get_reminder_schedule(
-        member_access(user, system.tenant.pk), system.tenant.pk, system.region.pk, SLOT
+        Member(user), system.tenant.pk, system.region.pk, SLOT
     )
     assert (shared.pk, administrator) == (schedule.pk, False)
     viewed = reminder_schedule_payload(shared, SLOT, administrator=False)
@@ -499,7 +496,7 @@ def test_missing_snapshot_delivery_response_is_shared_and_read_only() -> None:
 def test_a_paused_schedule_stops_and_a_low_provider_quota_does_not() -> None:
     system, _ = configured()
     schedule = configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         language="en",
@@ -511,7 +508,7 @@ def test_a_paused_schedule_stops_and_a_low_provider_quota_does_not() -> None:
     assert not schedule.enabled
     assert not enqueue_due(SLOT)
     configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         language="en",
@@ -667,7 +664,7 @@ def test_recipient_configuration_rejects_invalid_and_duplicate_addresses(
     system, _ = configured()
     with pytest.raises(ValidationError):
         configure_reminders(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             language="en",
@@ -681,7 +678,7 @@ def test_recipient_configuration_rejects_invalid_and_duplicate_addresses(
 def test_recipients_are_trimmed_and_an_enabled_schedule_needs_one() -> None:
     system, _ = configured()
     schedule = configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         language="en",
@@ -694,7 +691,7 @@ def test_recipients_are_trimmed_and_an_enabled_schedule_needs_one() -> None:
     assert effective_recipients(schedule) == ["person@example.com"]
     with pytest.raises(ValidationError):
         configure_reminders(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             language="en",
@@ -710,7 +707,7 @@ def test_recipient_limit_reduction_blocks_whole_queued_list_without_truncation()
     system, schedule = configured()
     entered = ["first@example.com", "second@example.com"]
     configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         language="en",
@@ -744,7 +741,7 @@ def reconfigure(
     now: datetime = SLOT + timedelta(seconds=1),
 ) -> ReminderSchedule:
     return configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         language="en",
@@ -858,7 +855,7 @@ def test_single_setting_change_is_stored_with_a_new_effective_date(
     } | change
     later = NOW + timedelta(hours=1)
     schedule = configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         enabled=bool(arguments["enabled"]),
@@ -898,7 +895,7 @@ def test_multiple_recipients_share_one_private_message_and_delivery_outcome(outc
     system, schedule = configured()
     addresses = ["ok@example.com", "retry@example.com", "unknown@example.com"]
     configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         language="en",
@@ -950,7 +947,7 @@ def test_an_enabled_schedule_without_recipients_or_members_is_refused() -> None:
     system, schedule = configured()
     with pytest.raises(ValidationError):
         configure_reminders(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             language="en",
@@ -966,7 +963,7 @@ def test_an_enabled_schedule_without_recipients_or_members_is_refused() -> None:
 def test_multiple_recipient_concurrent_dispatch_pins_one_grouped_delivery() -> None:
     system, _ = configured()
     configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         language="en",
@@ -1009,7 +1006,7 @@ def test_new_administrator_replaces_one_shared_recipient_list_within_the_cap() -
     system, schedule = configured()
     addresses = [f"person{index}@example.com" for index in range(5)]
     configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         language="en",
@@ -1023,14 +1020,12 @@ def test_new_administrator_replaces_one_shared_recipient_list_within_the_cap() -
     reassign_workspace_admin(
         system.admin, system.tenant.pk, other.pk, expected_admin_id=system.member.pk
     )
-    shared, _ = get_reminder_schedule(
-        member_access(other, system.tenant.pk), system.tenant.pk, system.region.pk, NOW
-    )
+    shared, _ = get_reminder_schedule(Member(other), system.tenant.pk, system.region.pk, NOW)
     assert shared.pk == schedule.pk
     assert schedule_addresses(shared) == addresses
     with pytest.raises(ValidationError, match="in total"):
         configure_reminders(
-            other,
+            Member(other),
             system.tenant.pk,
             system.region.pk,
             language="en",
@@ -1040,7 +1035,7 @@ def test_new_administrator_replaces_one_shared_recipient_list_within_the_cap() -
             now=NOW,
         )
     changed = configure_reminders(
-        other,
+        Member(other),
         system.tenant.pk,
         system.region.pk,
         language="tr",
@@ -1058,7 +1053,7 @@ def test_new_administrator_replaces_one_shared_recipient_list_within_the_cap() -
     assert ReminderSchedule.objects.filter(region=system.region).count() == 1
     with pytest.raises(PermissionDenied):
         configure_reminders(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             language="en",
@@ -1070,7 +1065,7 @@ def test_new_administrator_replaces_one_shared_recipient_list_within_the_cap() -
     foreign = Tenant.objects.create(name="Foreign")
     with pytest.raises(PermissionDenied):
         configure_reminders(
-            other,
+            Member(other),
             foreign.pk,
             system.region.pk,
             language="en",
@@ -1087,7 +1082,7 @@ def test_new_administrator_replaces_one_shared_recipient_list_within_the_cap() -
 def test_paused_policy_preserves_recipients_and_may_store_none() -> None:
     system, _ = configured()
     schedule = configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         language="en",
@@ -1099,7 +1094,7 @@ def test_paused_policy_preserves_recipients_and_may_store_none() -> None:
     assert reminder_schedule_payload(schedule, NOW)["recipient_count"] == 1
     assert schedule_addresses(schedule) == ["saved@example.com"]
     schedule = configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         language="en",
@@ -1118,7 +1113,7 @@ def test_over_limit_list_allows_gradual_reduction_and_disabling_without_truncati
     system, _ = configured()
     addresses = [f"person{index}@example.com" for index in range(5)]
     configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         language="en",
@@ -1129,7 +1124,7 @@ def test_over_limit_list_allows_gradual_reduction_and_disabling_without_truncati
     )
     NotificationSettings.objects.filter(pk=1).update(max_recipients=2)
     paused = configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         language="en",
@@ -1142,7 +1137,7 @@ def test_over_limit_list_allows_gradual_reduction_and_disabling_without_truncati
     assert schedule_addresses(paused) == addresses
     assert reminder_schedule_payload(paused, NOW)["recipient_count"] == 5
     reduced = configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         language="en",
@@ -1155,7 +1150,7 @@ def test_over_limit_list_allows_gradual_reduction_and_disabling_without_truncati
     assert reminder_schedule_payload(reduced, NOW)["recipient_count"] == 3
     with pytest.raises(ValidationError):
         configure_reminders(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             language="en",
@@ -1165,7 +1160,7 @@ def test_over_limit_list_allows_gradual_reduction_and_disabling_without_truncati
             now=NOW,
         )
     recovered = configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         language="en",
@@ -1226,7 +1221,7 @@ def test_concurrent_viewer_cannot_change_shared_reminder_capacity() -> None:
             barrier.wait(timeout=10)
             try:
                 configure_reminders(
-                    user,
+                    Member(user),
                     system.tenant.pk,
                     system.region.pk,
                     language="en",

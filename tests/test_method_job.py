@@ -12,6 +12,7 @@ from django.core.management import call_command
 from django.db import connection
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.db import violated_constraint
 from pyracast.forecast_method.contract import Member, MeterHour
 from pyracast.hosted_weather.models import HostedRun
@@ -118,7 +119,7 @@ def test_issued_days_and_outage_scenarios_use_the_region_daylight(
     weather_transport(monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=1))
     save_incident(
-        system.member,
+        WorkspaceMember(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -202,7 +203,7 @@ def test_issued_and_replayed_training_keep_hours_under_an_outage_of_unknown_capa
         for row in seeded
     )
     incident = save_incident(
-        system.member,
+        WorkspaceMember(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -229,7 +230,7 @@ def test_issued_and_replayed_training_keep_hours_under_an_outage_of_unknown_capa
         )
     monkeypatch.setattr(timezone, "now", lambda: SLOT + timedelta(minutes=1))
     save_incident(
-        system.member,
+        WorkspaceMember(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,

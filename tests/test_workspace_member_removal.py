@@ -17,7 +17,7 @@ from django.db import (
 from django.test import Client, override_settings
 from django.utils import timezone
 
-from pyracast.accounts.authorization import tenant_membership
+from pyracast.accounts.authorization import Member, Platform, authorize
 from pyracast.accounts.invitations import (
     accept_workspace_invitation,
     invitation_digest,
@@ -86,7 +86,7 @@ def outstanding_invitation(
 def test_removal_revokes_access_in_existing_session_and_preserves_account_and_resources() -> None:
     system = make_system()
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(name="PV", dc_capacity_mw=1),
@@ -138,7 +138,7 @@ def test_removal_rejects_other_actors_and_admin_target_and_scopes_target(
     Membership.objects.create(tenant=other, user=outsider, role="admin")
     for actor in (viewer, outsider, platform):
         with pytest.raises(PermissionDenied):
-            remove_workspace_member(actor, tenant.pk, viewer.pk)
+            remove_workspace_member(Member(actor), tenant.pk, viewer.pk)
     client = Client()
     for actor in (viewer, outsider, platform):
         client.force_login(actor)
@@ -150,7 +150,7 @@ def test_removal_rejects_other_actors_and_admin_target_and_scopes_target(
     administrator.is_active = False
     administrator.save(update_fields=["is_active"])
     with pytest.raises(PermissionDenied):
-        remove_workspace_member(administrator, tenant.pk, viewer.pk)
+        remove_workspace_member(Member(administrator), tenant.pk, viewer.pk)
     assert Membership.objects.count() == 3
     assert not WorkspaceMemberRemoval.objects.exists()
 
@@ -171,7 +171,7 @@ def test_removal_expires_known_email_invitations_but_allows_intentional_new_invi
     ]
     unrelated = outstanding_invitation(tenant, administrator, "another@example.com", "unrelated")
     foreign = outstanding_invitation(other, administrator, "alias@example.com", "other")
-    remove_workspace_member(administrator, tenant.pk, viewer.pk)
+    remove_workspace_member(Member(administrator), tenant.pk, viewer.pk)
     for index, invitation in enumerate(invitations):
         invitation.refresh_from_db()
         assert (invitation.state_at(timezone.now()), invitation.revoked_reason) == (
@@ -185,7 +185,7 @@ def test_removal_expires_known_email_invitations_but_allows_intentional_new_invi
     assert unrelated.expires_at > timezone.now()
     assert foreign.expires_at > timezone.now()
     WorkspaceInvitation.objects.update(created_at=timezone.now() - timedelta(days=1, minutes=1))
-    invite_workspace_member(administrator, tenant.pk, "alias@example.com")
+    invite_workspace_member(Member(administrator), tenant.pk, "alias@example.com")
     assert accept_workspace_invitation(viewer, invitation_token()).role == "viewer"
     assert WorkspaceMemberRemoval.objects.count() == 1
 
@@ -202,7 +202,7 @@ def test_removal_rolls_back_when_audit_cannot_be_saved(
 
     monkeypatch.setattr(WorkspaceMemberRemoval, "save", fail)
     with pytest.raises(RuntimeError, match="audit unavailable"):
-        remove_workspace_member(administrator, tenant.pk, viewer.pk)
+        remove_workspace_member(Member(administrator), tenant.pk, viewer.pk)
     invitation.refresh_from_db()
     assert invitation.revoked_at is None
     assert Membership.objects.filter(tenant=tenant, user=viewer).exists()
@@ -217,7 +217,7 @@ def test_concurrent_removal_is_idempotent(workspace: tuple[Tenant, User, User]) 
         close_old_connections()
         try:
             barrier.wait(timeout=10)
-            remove_workspace_member(administrator, tenant.pk, viewer.pk)
+            remove_workspace_member(Member(administrator), tenant.pk, viewer.pk)
         finally:
             connections.close_all()
 
@@ -245,7 +245,7 @@ def test_removal_serializes_with_transfer_and_invitation_acceptance(
     def operation(name: str) -> str:
         try:
             if name == "remove":
-                remove_workspace_member(administrator, tenant.pk, viewer.pk)
+                remove_workspace_member(Member(administrator), tenant.pk, viewer.pk)
             elif name == "transfer":
                 reassign_workspace_admin(
                     platform, tenant.pk, viewer.pk, expected_admin_id=administrator.pk
@@ -286,7 +286,7 @@ def test_removal_serializes_with_transfer_and_invitation_acceptance(
         assert WorkspaceAdminChange.objects.count() == 1
         assert not WorkspaceMemberRemoval.objects.exists()
         with pytest.raises(PermissionDenied):
-            tenant_membership(administrator, tenant.pk, role=WorkspaceRole.ADMIN)
+            authorize(Member(administrator), tenant.pk, role=WorkspaceRole.ADMIN)
     else:
         assert not Membership.objects.filter(tenant=tenant, user=viewer).exists()
         assert WorkspaceMemberRemoval.objects.count() == 1
@@ -374,9 +374,9 @@ def test_a_refused_removal_does_not_wait_for_the_members_account(
     outsider = User.objects.create_user(username="outsider")
 
     with row_locked_elsewhere(User, viewer.pk), short_lock_timeout():
-        for actor, platform in ((other, False), (outsider, False), (administrator, True)):
+        for access in (Member(other), Member(outsider), Platform(administrator)):
             with pytest.raises(PermissionDenied):
-                remove_workspace_member(actor, tenant.pk, viewer.pk, platform=platform)
+                remove_workspace_member(access, tenant.pk, viewer.pk)
 
     assert Membership.objects.filter(tenant=tenant, user=viewer).exists()
 
@@ -389,7 +389,11 @@ def test_removing_the_administrator_is_refused_before_the_removal_takes_any_lock
     # A workspace-first writer that holds the workspace may lock the administrator's account
     # next; a removal holding that account while it waits for the workspace would close a cycle.
     tenant, administrator, _viewer = workspace
-    actor = User.objects.create_superuser(username="platform") if platform else administrator
+    access = (
+        Platform(User.objects.create_superuser(username="platform"))
+        if platform
+        else Member(administrator)
+    )
     row: tuple[type[Any], int] = (
         (User, administrator.pk) if held == "account" else (Tenant, tenant.pk)
     )
@@ -399,7 +403,7 @@ def test_removing_the_administrator_is_refused_before_the_removal_takes_any_lock
         short_lock_timeout(),
         pytest.raises(DomainError) as refused,
     ):
-        remove_workspace_member(actor, tenant.pk, administrator.pk, platform=platform)
+        remove_workspace_member(access, tenant.pk, administrator.pk)
 
     assert refused.value.code == ErrorCode.WORKSPACE_ADMIN_NOT_REMOVABLE
     assert administrators(tenant) == [administrator.pk]
@@ -435,7 +439,7 @@ def test_a_member_who_joins_while_being_removed_verifies_no_address_until_the_re
     monkeypatch.setattr(recipients, "remove_member_recipients", while_removing)
     behind_open_transaction(
         lambda: accept_workspace_invitation(guest, "joining"),
-        lambda: remove_workspace_member(administrator, tenant.pk, guest.pk),
+        lambda: remove_workspace_member(Member(administrator), tenant.pk, guest.pk),
     )
 
     assert verification == ["waited"]
@@ -465,7 +469,7 @@ def test_a_removal_racing_the_members_acceptance_or_verification_leaves_nothing_
 
     def operation(name: str) -> str:
         if name == "remove":
-            remove_workspace_member(system.member, system.tenant.pk, viewer.pk)
+            remove_workspace_member(Member(system.member), system.tenant.pk, viewer.pk)
             return "removed"
         if name == "verify":
             with transaction.atomic():

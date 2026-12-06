@@ -17,6 +17,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.forecasts.models import CollectionJob
 from pyracast.local_time import local_slot
@@ -454,7 +455,7 @@ def test_start_rechecks_the_plant_when_its_availability_changes_during_submissio
 
     def change_availability() -> None:
         if change == "trash":
-            trash_region(system.member, system.tenant.pk, system.region.pk)
+            trash_region(Member(system.member), system.tenant.pk, system.region.pk)
         else:
             Region.objects.filter(pk=system.region.pk).update(status="suspended")
 
@@ -538,7 +539,7 @@ def test_calculation_urls_do_not_expose_trashed_plants_or_other_plants_requests(
     for endpoint in (url, fragment):
         for unknown in (0, request.pk + 1, "unknown", 10**30):
             assert client.get(endpoint, {"request": unknown}).status_code == 404
-    trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     assert client.get(url).status_code == 404
     assert client.get(fragment).status_code == 404
     assert client.post(url, body(facts=facts.pk)).status_code == 404
@@ -1043,7 +1044,7 @@ def test_the_preview_reports_why_a_selection_has_no_work(
     if case == "invalid":
         first = DAY + timedelta(days=1)
     if case == "trashed":
-        trash_region(system.member, system.tenant.pk, system.region.pk)
+        trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     url = reverse("admin:workspace_retrospective_preview", args=(system.region.pk,))
     response = client.get(url, body(first, DAY, facts=facts.pk))
     assert response.status_code == (404 if case == "trashed" else 200)

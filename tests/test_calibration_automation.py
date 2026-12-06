@@ -9,6 +9,7 @@ from django.core.management import call_command
 from django.db import close_old_connections, connections, transaction
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.errors import DomainError
 from pyracast.irradiance import local_day_bounds
@@ -55,7 +56,7 @@ def test_automation_can_start_before_a_fit_and_disable_without_reset(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    scope = (system.admin, system.tenant.pk, system.region.pk, plant.pk)
+    scope = (Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk)
 
     enabled = set_calibration_automation(*scope, enabled=True)
 
@@ -88,7 +89,7 @@ def test_automatic_evaluation_requires_recent_holdout_but_manual_selection_remai
 ) -> None:
     system, plant = make_plant(monkeypatch)
     set_calibration_automation(
-        system.admin, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, enabled=True
     )
     run = evaluated_run(system, plant)
     holdout = [NOW.date() - timedelta(days=age) for age in ages]
@@ -116,7 +117,7 @@ def test_automatic_evaluation_requires_recent_holdout_but_manual_selection_remai
         assert not CalibrationActivation.objects.exists()
         assert PlantEvent.objects.latest("pk").details["reason"] == "stale_automatic_evaluation"
         activation = activate_calibration(
-            system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk
+            Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, run.pk
         )
         assert activation.calibration_id == run.pk
 
@@ -158,7 +159,7 @@ def test_automation_prepares_daily_work_without_an_enabler_membership(
 ) -> None:
     system, plant = make_plant(monkeypatch)
     set_calibration_automation(
-        system.admin, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, enabled=True
     )
     Plant.objects.filter(pk=plant.pk).update(automatic_calibration_enabled_by=system.member)
     Membership.objects.filter(user=system.member).delete()
@@ -179,7 +180,7 @@ def test_automation_promotes_a_ready_candidate_without_an_enabler_membership(
 ) -> None:
     system, plant = make_plant(monkeypatch)
     set_calibration_automation(
-        system.admin, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, enabled=True
     )
     Plant.objects.filter(pk=plant.pk).update(automatic_calibration_enabled_by=system.member)
     candidate = evaluated_run(system, plant)
@@ -203,7 +204,7 @@ def test_daily_calibration_prepares_and_promotes_while_enabled(
 ) -> None:
     system, plant = make_plant(monkeypatch)
     set_calibration_automation(
-        system.admin, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, enabled=True
     )
     Plant.objects.filter(pk=plant.pk).update(automatic_calibration_enabled_by=system.member)
     candidate = evaluated_run(system, plant)
@@ -245,12 +246,12 @@ def test_a_revision_keeps_the_calibration_schedule_and_supersedes_the_open_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    scope = (system.admin, system.tenant.pk, system.region.pk, plant.pk)
+    scope = (Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk)
     enabled = set_calibration_automation(*scope, enabled=True)
     pending = request_run(system, plant)
 
     revised = revise_plant(
-        system.member, *scope[1:], PlantParameters(name="Plant", dc_capacity_mw=140)
+        Member(system.member), *scope[1:], PlantParameters(name="Plant", dc_capacity_mw=140)
     )
 
     assert revised.current_configuration_id != pending.configuration_id
@@ -275,7 +276,7 @@ def test_activation_enables_updates_disable_keeps_factor_and_reset_stops_updates
 ) -> None:
     system, plant = make_plant(monkeypatch)
     run = ready_run(system, plant)
-    scope = (system.admin, system.tenant.pk, system.region.pk, plant.pk)
+    scope = (Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk)
     activation = activate_calibration(*scope, run.pk)
     plant.refresh_from_db()
     assert plant.automatic_calibration_enabled
@@ -298,7 +299,7 @@ def test_ready_evaluated_fit_activates_automatically_once_with_system_origin(
     system, plant = make_plant(monkeypatch)
     run = evaluated_run(system, plant)
     set_calibration_automation(
-        system.admin, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, enabled=True
     )
     assert promote(plant.pk, run)
     activation = CalibrationActivation.objects.get()
@@ -368,7 +369,7 @@ def test_automatic_promotion_requires_reproducible_current_source_evidence(
         )
     run.save()
     set_calibration_automation(
-        system.admin, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, enabled=True
     )
     assert not promote(plant.pk, run)
     assert not CalibrationActivation.objects.exists()
@@ -391,7 +392,7 @@ def test_invalid_or_duplicate_included_days_cannot_establish_current_source_supp
     )
     run.save()
     set_calibration_automation(
-        system.admin, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, enabled=True
     )
     assert not promote(plant.pk, run)
     assert not CalibrationActivation.objects.exists()
@@ -439,7 +440,7 @@ def test_auto_guards_preserve_last_good_fit_and_record_reason(
             run.result[key] = value
     run.save()
     set_calibration_automation(
-        system.admin, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, enabled=True
     )
     assert not promote(plant.pk, run)
     assert not CalibrationActivation.objects.exists()
@@ -461,7 +462,7 @@ def test_next_promotion_waits_for_seven_wholly_new_holdout_dates(
     declare_native_sources(initial)
     initial.save()
     activation = activate_calibration(
-        system.admin, system.tenant.pk, system.region.pk, plant.pk, initial.pk
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, initial.pk
     )
     candidate = evaluated_run(system, plant)
     candidate.window_start = date(2026, 10, 1)
@@ -490,7 +491,7 @@ def test_daily_catchup_is_bounded_idempotent_and_survives_missed_days(
 ) -> None:
     system, plant = make_plant(monkeypatch)
     set_calibration_automation(
-        system.admin, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, enabled=True
     )
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(days=4))
     start, _ = local_day_bounds(date(2026, 11, 13), system.region.timezone)
@@ -508,7 +509,7 @@ def test_offline_fit_publication_automatically_promotes_without_external_io(
 ) -> None:
     system, plant = make_plant(monkeypatch)
     set_calibration_automation(
-        system.admin, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, enabled=True
     )
     import_fit_history(system, plant)
     run = CalibrationRun.objects.get()
@@ -525,7 +526,7 @@ def test_offline_fit_finishes_without_promotion_when_automation_is_disabled_afte
 ) -> None:
     system, plant = make_plant(monkeypatch)
     set_calibration_automation(
-        system.admin, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, enabled=True
     )
     import_fit_history(system, plant)
     run = CalibrationRun.objects.get(plant=plant)
@@ -561,7 +562,7 @@ def test_concurrent_daily_dispatchers_advance_the_due_slot_once(
 ) -> None:
     system, plant = make_plant(monkeypatch)
     set_calibration_automation(
-        system.admin, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, enabled=True
     )
     unpublished_history(system, plant)
     barrier = Barrier(2)
@@ -589,7 +590,7 @@ def test_due_scan_rechecks_a_concurrent_disable_or_definition_removal(
     monkeypatch: pytest.MonkeyPatch, mutation: str
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    scope = (system.admin, system.tenant.pk, system.region.pk, plant.pk)
+    scope = (Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk)
     set_calibration_automation(*scope, enabled=True)
     before_lock, proceed = Event(), Event()
     original = Tenant.objects.select_for_update
@@ -616,7 +617,7 @@ def test_due_scan_rechecks_a_concurrent_disable_or_definition_removal(
             if mutation == "disable":
                 set_calibration_automation(*scope, enabled=False)
             else:
-                trash_region(system.member, system.tenant.pk, system.region.pk)
+                trash_region(Member(system.member), system.tenant.pk, system.region.pk)
             if mutation.startswith("purge"):
                 purge_expired(NOW + timedelta(days=31))
         finally:
@@ -629,7 +630,7 @@ def test_auto_promotion_rejects_stale_incumbent_and_configuration(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    scope = (system.admin, system.tenant.pk, system.region.pk, plant.pk)
+    scope = (Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk)
     set_calibration_automation(*scope, enabled=True)
     candidate = evaluated_run(system, plant)
     reset_calibration(*scope)
@@ -637,7 +638,9 @@ def test_auto_promotion_rejects_stale_incumbent_and_configuration(
     set_calibration_automation(*scope, enabled=True)
     assert not promote(plant.pk, candidate)
     assert "changed" in PlantEvent.objects.latest("pk").details["reason"]
-    revise_plant(system.member, *scope[1:], PlantParameters(name="Changed", dc_capacity_mw=140))
+    revise_plant(
+        Member(system.member), *scope[1:], PlantParameters(name="Changed", dc_capacity_mw=140)
+    )
     set_calibration_automation(*scope, enabled=True)
     assert not promote(plant.pk, candidate)
     assert PlantEvent.objects.latest("pk").details["reason"] == "configuration_changed"
@@ -648,7 +651,7 @@ def test_automation_enable_requires_approval_but_disable_remains_available(
 ) -> None:
     system, plant = make_plant(monkeypatch)
     Region.objects.filter(pk=system.region.pk).update(status="suspended")
-    scope = (system.admin, system.tenant.pk, system.region.pk, plant.pk)
+    scope = (Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk)
     with pytest.raises(DomainError) as refusal:
         set_calibration_automation(*scope, enabled=True)
     assert refusal.value.code == "configuration_changed"
@@ -664,7 +667,7 @@ def test_malformed_automatic_evaluation_never_activates_a_factor(
 ) -> None:
     system, plant = make_plant(monkeypatch)
     set_calibration_automation(
-        system.admin, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, enabled=True
     )
     candidate = evaluated_run(system, plant)
     original = candidate.result.copy()
@@ -702,7 +705,9 @@ def test_existing_legacy_activation_uses_its_window_end_for_new_holdout_guard(
     initial = ready_run(system, plant)
     initial.window_start, initial.window_end = date(2026, 10, 1), date(2026, 10, 23)
     initial.save()
-    activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, initial.pk)
+    activate_calibration(
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, initial.pk
+    )
     candidate = evaluated_run(system, plant)
     candidate.result["candidate"] = {"interval_mae_mw": 0.99, "daily_mae_mwh": 0.99}
     candidate.save()
@@ -715,7 +720,7 @@ def test_enable_waits_for_pending_work_and_handles_explicit_baseline_selection(
 ) -> None:
     system, plant = make_plant(monkeypatch)
     candidate = evaluated_run(system, plant)
-    scope = (system.admin, system.tenant.pk, system.region.pk, plant.pk)
+    scope = (Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk)
     baseline = reset_calibration(*scope)
     candidate.comparison_activation = baseline
     candidate.save()
@@ -750,7 +755,7 @@ def test_terminal_fit_failures_keep_baseline_and_record_the_failure(
 ) -> None:
     system, plant = make_plant(monkeypatch)
     set_calibration_automation(
-        system.admin, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, enabled=True
     )
     run = evaluated_run(system, plant)
     run.status, run.attempts = "pending", 3 if failure == "claim" else 2

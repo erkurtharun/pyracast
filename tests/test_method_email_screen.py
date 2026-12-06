@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.forecasts.models import CollectionJob
 from pyracast.incidents.operations import save_incident
 from pyracast.notifications.mail import build_message
@@ -59,7 +60,7 @@ def test_workbook_matches_the_published_issue_before_the_next_update_completes(
     second_slot = SLOT + timedelta(minutes=7)
     monkeypatch.setattr(timezone, "now", lambda: second_slot - timedelta(seconds=1))
     save_incident(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,

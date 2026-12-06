@@ -10,6 +10,7 @@ from django.db.models import F
 from django.test import Client
 from django.utils import translation
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.connections.models import ProviderAccount
 from pyracast.errors import DomainError
@@ -203,7 +204,7 @@ def test_a_disabled_account_does_not_change_email_state_or_recipient_limit_warni
     EmailAddress.objects.create(user=viewer, email=viewer.email, verified=True, primary=True)
     NotificationSettings.objects.update_or_create(pk=1, defaults={"max_recipients": 2})
     configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         now=NOW,
@@ -260,7 +261,7 @@ def test_reminder_limit_is_ten_in_both_languages(language: str, message: str) ->
 
     with translation.override(language), pytest.raises(DomainError) as caught:
         configure_reminders(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             now=NOW,

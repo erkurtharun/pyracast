@@ -2,6 +2,7 @@ from typing import Any
 
 from django.core.management.base import BaseCommand, CommandParser
 
+from pyracast.accounts.authorization import Platform
 from pyracast.plants.automation import set_calibration_automation
 from pyracast.plants.management.operator import operator_scope, refusals
 
@@ -20,8 +21,10 @@ class Command(BaseCommand):
         username: str = options["username"]
         plant_id: int = options["plant_id"]
         enabled: bool = options["on"]
-        scope = operator_scope(username, plant_id)
+        actor, tenant_id, region_id, plant_id = operator_scope(username, plant_id)
         with refusals("Automatic calibration", username, plant_id):
-            set_calibration_automation(*scope, enabled=enabled)
+            set_calibration_automation(
+                Platform(actor), tenant_id, region_id, plant_id, enabled=enabled
+            )
         state = "on" if enabled else "off"
         self.stdout.write(f"Automatic calibration {state} for plant {plant_id}.")

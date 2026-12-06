@@ -10,6 +10,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import escape
 
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.connections.contracts import ProviderError
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.connections.secrets import decrypt_api_key, encrypt_secret
@@ -532,7 +533,7 @@ def test_duplicate_setup_post_does_not_replace_the_binding_at_the_new_location()
     client, _ = verified_admin()
     region = system.region
     correct_location(
-        system.admin,
+        Platform(system.admin),
         region.pk,
         expected_revision=region.revision,
         latitude=41,
@@ -564,7 +565,7 @@ def approved_admin_system() -> tuple[System, list[int]]:
     system.binding.settings_verification_reference = "Verified synthetic site settings"
     system.binding.save(update_fields=("installation_date", "settings_verification_reference"))
     create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(name="Plant", dc_capacity_mw=1),

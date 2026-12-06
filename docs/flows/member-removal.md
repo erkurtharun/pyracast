@@ -6,7 +6,7 @@ A workspace administrator opens the Members screen, sees the active members and 
 
 - `web/src/features/workspace/workspace-members.tsx` `WorkspaceMembers` at `/app/w/<tenant>/members/` (`MembersPage`, administrators only) renders `web/src/features/workspace/members/member-list.tsx` `MemberList`. The remove panel is one `removal` union (idle, confirming, pending, success, error) around `web/src/ui/action.tsx` `ConfirmAction`; the button shows only for viewers other than the signed-in user.
 - Actor workspace administrator: `GET /api/tenants/{t}/members/` -> `pyracast.api.workspaces.WorkspaceMembersView` (active members and `plants_at_recipient_limit`); `DELETE /api/tenants/{t}/members/{u}/` -> `WorkspaceMemberView`, which calls `pyracast.accounts.operations.remove_workspace_member` (routes in `src/pyracast/urls.py`, both `ADMIN` in `ROUTE_POLICIES`).
-- Platform console: `GET|POST /admin/workspaces/{id}/members/{user_id}/removal/` (`pyracast.platform_admin.tenant_views.member_removal`) shows a confirmation page and calls the same operation with `platform=True`. It refuses removal of the workspace administrator. A GET on someone who is no longer a member answers 404.
+- Platform console: `GET|POST /admin/workspaces/{id}/members/{user_id}/removal/` (`pyracast.platform_admin.tenant_views.member_removal`) shows a confirmation page and calls the same operation with `Platform(user)`. It refuses removal of the workspace administrator. A GET on someone who is no longer a member answers 404.
 - `pyracast.notifications.recipients.remove_member_recipients` is called only by that operation; no command, script or job removes members.
 
 ## Sequence
@@ -25,13 +25,17 @@ sequenceDiagram
     alt not authenticated, no CSRF token or not administrator
         V-->>UI: "401 or 403 from session auth, CSRF or the route policy"
     end
-    V->>Op: "actor, tenant_id, user_id"
+    V->>Op: "workspace access, tenant_id, user_id"
     Op->>DB: "BEGIN, check admin and the target without a lock"
     opt target is the administrator or the actor
         V-->>UI: "400 workspace_admin_not_removable, nothing locked"
     end
+    opt no membership here at the first read
+        Op->>DB: "lock tenant, check admin again, lock no account"
+        V-->>UI: "204 and nothing written"
+    end
     Op->>DB: "lock the member's account rows, lock tenant, check admin again, read target membership"
-    alt no membership here
+    alt no membership here any more
         V-->>UI: "204 and nothing written"
     else target became the administrator meanwhile
         V-->>UI: "400 workspace_admin_not_removable, rollback"
@@ -66,7 +70,7 @@ sequenceDiagram
 
 - Authentication: `SessionAuthentication` (`REST_FRAMEWORK` in `src/pyracast/settings.py`); inactive users count as anonymous, DELETE needs the CSRF header.
 - Route: `RoutePolicy` (`pyracast.api.permissions`) requires an active administrator membership of the tenant for both methods, read without a lock; the list takes no tenant lock either.
-- Operation: `authorize_workspace_admin` repeats the check without a lock, then under the tenant lock after the account rows are locked; platform superusers and administrators of other tenants are rejected on the API (a platform administrator uses the console route). Target lookup is filtered by `tenant_id`.
+- Operation: `authorize` repeats the check without a lock, then `authorize_change` under the tenant lock after the account rows are locked (`Member` from the API, `Platform` from the console); platform superusers and administrators of other tenants are rejected on the API (a platform administrator uses the console route). Target lookup is filtered by `tenant_id`.
 - Database: `membership_tenant_administrator_uniq` and `membership_tenant_user_uniq` only; nothing forbids deleting the administrator row. The hidden UI controls are convenience, not enforcement.
 
 ## Failure paths
@@ -88,7 +92,7 @@ sequenceDiagram
 
 ## Rules and invariants
 
-- Removing the administrator, or oneself, is refused before any lock is taken, and checked again under the account and tenant locks. Lock order is the member's account rows (`FOR NO KEY UPDATE`), Tenant, Region (pk order), the backend's one order for a person and a workspace (`docs/ARCHITECTURE.md`). Mail transmission in `pyracast.notifications.jobs` takes Tenant first, then Region and delivery, so removal cannot interleave with the transmit marker. The marker only fixes the recipients of the current attempt, whose send happens after it commits and may still reach the removed member; the revocation is still written, and a retry after a known not-sent outcome excludes the revoked address. Account rows come first so an address verified or an acceptance committed meanwhile is among the addresses read.
+- Removing the administrator, or oneself, is refused before any lock is taken, and checked again under the account and tenant locks. An account that is no member of this workspace at the first read is answered as absent under the tenant lock and its account is never locked. Lock order is the member's account rows (`FOR NO KEY UPDATE`), Tenant, Region (pk order), the backend's one order for a person and a workspace (`docs/ARCHITECTURE.md`). Mail transmission in `pyracast.notifications.jobs` takes Tenant first, then Region and delivery, so removal cannot interleave with the transmit marker. The marker only fixes the recipients of the current attempt, whose send happens after it commits and may still reach the removed member; the revocation is still written, and a retry after a known not-sent outcome excludes the revoked address. Account rows come first so an address verified or an acceptance committed meanwhile is among the addresses read.
 - Removal is idempotent and writes the audit row only when a membership was deleted. The workspace administrator's role blocks self-removal in the app. Platform accounts hold no memberships. The `workspace_member_removed` security event is written after commit.
 - Invitation closing uses every `EmailAddress` row (verified or not) plus the primary email, case-insensitively, over the workspace's pending (open, unexpired) invitations. Recipient stripping uses verified addresses and the primary email (`recipient_key`: the exact text with only `A`-`Z` lower-cased; a blank address is no key) and the rows tied to the membership; an address another active member holds stays on open deliveries, and an unverified alias saved as an external recipient stays. The revocation (`recipients._revoke_unauthorized`) selects in SQL, by stored key, the open delivery rows of the workspace's schedules whose key is one of the departure's keys (the member's addresses and the keys of the typed rows the removal deletes), returns before any statement when there is none, and revokes those the schedule no longer authorizes without the leaving membership; rows of other keys are left to narrowing.
 - A departure hides (`recipients.hide_visible_schedules`, after the region locks and before a recipient row goes): it reads nothing about holders or spellings, writes no audit event of its own (the removal row records the cause) and leaves a hidden schedule as it is; one removal advances a schedule's revision once. Every other stored choice stays; a membership id left in a typed row's `role_members` keeps that choice resting until the next decision. The administrator's next save is the fresh decision and clears `hidden_by_departure` (flow `reminder-configuration`).

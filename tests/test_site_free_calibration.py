@@ -2,6 +2,7 @@ from datetime import timedelta
 
 import pytest
 
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.connections.models import ProviderAccount
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.plants.activation import ActivationBlocker, activate_calibration, activation_blocker
@@ -26,7 +27,7 @@ def test_plant_without_a_provider_site_does_not_start_calibration(site_free: Sit
     assert prepare_calibration(site_free.plant.pk) is None
     with pytest.raises(DomainError) as refusal:
         request_calibration(
-            site_free.operator,
+            Platform(site_free.operator),
             site_free.tenant.pk,
             site_free.region.pk,
             site_free.plant.pk,
@@ -47,7 +48,7 @@ def test_an_approved_plant_can_save_details_with_a_disabled_provider_account(
     ProviderAccount.objects.filter(pk=system.account.pk).update(enabled=False)
 
     updated = revise_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -81,7 +82,9 @@ def test_calibration_request_and_activation_still_require_an_authorized_provider
     with pytest.raises(DomainError) as request_refusal:
         request_run(system, plant)
     with pytest.raises(DomainError) as activation_refusal:
-        activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk)
+        activate_calibration(
+            Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, run.pk
+        )
 
     for refusal in (request_refusal, activation_refusal):
         assert refusal.value.code == ErrorCode.CONFIGURATION_CHANGED

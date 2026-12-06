@@ -85,7 +85,7 @@ sequenceDiagram
 
 ## Rules and invariants
 
-- Lock order: Tenant in one `transaction.atomic`. Memberships are not locked; the tenant lock and the partial index guard them. Demote precedes promote so the index never trips. Workspace-scoped writers take the same tenant lock first (`tenant_membership(lock=True)`) and re-read the membership under it, so they serialize with a transfer.
+- Lock order: Tenant in one `transaction.atomic`. Memberships are not locked; the tenant lock and the partial index guard them. Demote precedes promote so the index never trips. Workspace-scoped writers take the same tenant lock first (`authorize_change`) and re-read the membership under it, so they serialize with a transfer.
 - `expected_admin_id` is an optimistic check read from a hidden field; a 400 re-render keeps the stale value, so retrying fails until the page is reloaded. A tenant with no administrator expects `None`, which a blank field satisfies.
 - Reassigning to the current administrator writes nothing: no automation change, revocation, audit row, mail or security event.
 - The transfer preserves each plant's automation flag, recorded enabler and next check. Existing sessions continue.

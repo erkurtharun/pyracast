@@ -69,7 +69,7 @@ def test_forecast_reads_run_on_one_read_only_snapshot_without_row_locks(
 def _incident(system: System, plant: Plant) -> None:
     start, _ = local_day_bounds(date(2026, 11, 4), system.binding.timezone)
     save_incident(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -86,7 +86,7 @@ def _incident(system: System, plant: Plant) -> None:
 
 def _revision(system: System, plant: Plant) -> None:
     revise_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -119,7 +119,7 @@ def _paused_read(system: System, plant: Plant, reached: Event, resume: Event) ->
     try:
         with connection.execute_wrapper(pause_at_incidents):
             return plant_outlook(
-                Member(Membership.objects.get(user=system.member, tenant=system.tenant)),
+                Member(system.member),
                 system.tenant.pk,
                 system.region.pk,
                 plant.pk,
@@ -136,7 +136,7 @@ def test_open_forecast_read_lets_writers_commit_and_keeps_its_snapshot(
 ) -> None:
     system, plant = series_reads.system, series_reads.plant
     scope = (
-        Member(Membership.objects.get(user=system.member, tenant=system.tenant)),
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,

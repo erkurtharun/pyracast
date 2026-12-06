@@ -8,6 +8,7 @@ from django.core.management import get_commands
 from django.db.models import QuerySet
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import invite_workspace_member
 from pyracast.accounts.models import OutboundMail
 from pyracast.background.deadlines import LEASE
@@ -148,7 +149,7 @@ def test_trash_supersedes_the_waiting_and_running_epias_jobs_of_its_region(
     system, waiting, running = epias_jobs(monkeypatch)
     lease = claim_epias_job(running.pk, NOW)
     assert lease is not None
-    trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     requested: list[date] = []
 
     def fetch(plant: EpiasPlant, day: date) -> EpiasDay:
@@ -259,7 +260,7 @@ def test_a_reminder_narrowed_to_no_recipient_before_its_marker_releases_its_leas
 
     def replace_recipients() -> None:
         configure_reminders(
-            administrator,
+            Member(administrator),
             schedule.region.tenant_id,
             schedule.region_id,
             enabled=True,
@@ -289,7 +290,7 @@ def test_a_reminder_narrowed_to_no_recipient_before_its_marker_releases_its_leas
 
 def outbound_mail() -> OutboundMail:
     system = make_system()
-    invite_workspace_member(system.member, system.tenant.pk, "guest@example.com")
+    invite_workspace_member(Member(system.member), system.tenant.pk, "guest@example.com")
     return OutboundMail.objects.get()
 
 

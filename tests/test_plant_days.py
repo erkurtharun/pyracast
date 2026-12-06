@@ -20,6 +20,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from pyracast.accounts.audit import logger as security_logger
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.connections.models import SiteBinding
 from pyracast.errors import DomainError, ErrorCode
@@ -905,7 +906,7 @@ def test_only_a_member_reads_the_days_of_a_plant_of_an_active_location_in_the_ad
 ) -> None:
     system, plant = make_plant(monkeypatch)
     sibling_region = submit_region(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         name="Sibling",
         latitude=41,
@@ -913,7 +914,7 @@ def test_only_a_member_reads_the_days_of_a_plant_of_an_active_location_in_the_ad
         timezone="Europe/Istanbul",
     )
     sibling = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         sibling_region.pk,
         PlantParameters(name="Sibling", dc_capacity_mw=10),
@@ -922,7 +923,7 @@ def test_only_a_member_reads_the_days_of_a_plant_of_an_active_location_in_the_ad
     other_tenant = Tenant.objects.create(name="Other")
     Membership.objects.create(user=other_member, tenant=other_tenant, role=WorkspaceRole.ADMIN)
     foreign_region = submit_region(
-        other_member,
+        Member(other_member),
         other_tenant.pk,
         name="Foreign",
         latitude=42,
@@ -930,7 +931,7 @@ def test_only_a_member_reads_the_days_of_a_plant_of_an_active_location_in_the_ad
         timezone="Europe/Istanbul",
     )
     foreign = create_plant(
-        other_member,
+        Member(other_member),
         other_tenant.pk,
         foreign_region.pk,
         PlantParameters(name="Foreign", dc_capacity_mw=10),

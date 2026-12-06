@@ -7,7 +7,7 @@ from django.db import models, transaction
 from django.utils import timezone
 from django.utils.translation import gettext_lazy
 
-from pyracast.accounts.authorization import authorize_workspace_admin
+from pyracast.accounts.authorization import Platform, authorize_change
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.forecasts.actuals import ACTUAL_COMPOSITION_POLICY
 from pyracast.forecasts.history import HISTORY_SELECTION_POLICY
@@ -127,10 +127,10 @@ def record_activation(
 
 
 def activate_calibration(
-    actor: User, tenant_id: int, region_id: int, plant_id: int, calibration_id: int
+    access: Platform, tenant_id: int, region_id: int, plant_id: int, calibration_id: int
 ) -> CalibrationActivation:
     with transaction.atomic():
-        authorize_workspace_admin(actor, tenant_id, platform=True)
+        actor = authorize_change(access, tenant_id).user
         region = Region.objects.active().select_for_update().get(pk=region_id, tenant_id=tenant_id)
         plant = Plant.objects.select_for_update().get(pk=plant_id, region=region)
         configuration = current_configuration(plant)
@@ -148,10 +148,10 @@ def activate_calibration(
 
 
 def reset_calibration(
-    actor: User, tenant_id: int, region_id: int, plant_id: int
+    access: Platform, tenant_id: int, region_id: int, plant_id: int
 ) -> CalibrationActivation:
     with transaction.atomic():
-        authorize_workspace_admin(actor, tenant_id, platform=True)
+        actor = authorize_change(access, tenant_id).user
         region = Region.objects.active().select_for_update().get(pk=region_id, tenant_id=tenant_id)
         plant = Plant.objects.select_for_update().get(pk=plant_id, region=region)
         set_automation_state(

@@ -8,6 +8,7 @@ from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
+from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import OutboundMail
 from pyracast.connections.models import Provider, ProviderAccount, SiteBinding
 from pyracast.connections.secrets import encrypt_secret
@@ -363,7 +364,7 @@ def test_moved_provider_plant_keeps_history_without_an_unusable_validation_actio
     system = provider_plant
     approve_region(system.admin, system.region.pk, system.binding.pk, NOW)
     correct_location(
-        system.admin,
+        Platform(system.admin),
         system.region.pk,
         expected_revision=1,
         latitude=39,
@@ -425,7 +426,7 @@ def test_site_free_page_refuses_approval_after_the_plant_changes(
     post = site_free_approval(region)
     if change == "move":
         correct_location(
-            site_free.operator,
+            Platform(site_free.operator),
             region.pk,
             expected_revision=1,
             latitude=40,
@@ -524,7 +525,7 @@ def test_page_opened_without_a_site_refuses_approval_after_a_replacement_is_save
     region = system.region
     approve_region(system.admin, region.pk, system.binding.pk, NOW)
     correct_location(
-        system.admin,
+        Platform(system.admin),
         region.pk,
         expected_revision=1,
         latitude=39,

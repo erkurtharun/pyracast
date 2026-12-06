@@ -1,6 +1,7 @@
 import pytest
 from django.contrib.auth.models import User
 
+from pyracast.accounts.authorization import Member
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.plants import operations
 from pyracast.plants.models import (
@@ -34,7 +35,7 @@ def test_a_member_configures_plants_production_and_forecast_mail(
     def create_with_issues(
         actor: User, tenant_id: int, region_id: int, parameters: PlantParameters
     ) -> Plant:
-        plant = create_plant(actor, tenant_id, region_id, parameters)
+        plant = create_plant(Member(actor), tenant_id, region_id, parameters)
         issue_forecast_days(plant, days, system.admin)
         return plant
 

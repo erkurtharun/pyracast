@@ -6,6 +6,7 @@ from django.contrib.auth.models import User
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
+from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.errors import ErrorCode, ForbiddenError
 from pyracast.plants.activation import activate_calibration, reset_calibration
@@ -19,19 +20,21 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def activate(actor: User, system: System, plant: Plant, run: CalibrationRun) -> None:
-    result = activate_calibration(actor, system.tenant.pk, system.region.pk, plant.pk, run.pk)
+    result = activate_calibration(
+        Platform(actor), system.tenant.pk, system.region.pk, plant.pk, run.pk
+    )
     assert result.actor_id == actor.pk
 
 
 def reset(actor: User, system: System, plant: Plant, _run: CalibrationRun) -> None:
-    result = reset_calibration(actor, system.tenant.pk, system.region.pk, plant.pk)
+    result = reset_calibration(Platform(actor), system.tenant.pk, system.region.pk, plant.pk)
     assert result.actor_id == actor.pk
 
 
 def request(actor: User, system: System, plant: Plant, _run: CalibrationRun) -> None:
     assert plant.current_configuration_id is not None
     result = request_calibration(
-        actor,
+        Platform(actor),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -44,14 +47,14 @@ def request(actor: User, system: System, plant: Plant, _run: CalibrationRun) -> 
 
 def enable(actor: User, system: System, plant: Plant, _run: CalibrationRun) -> None:
     result = set_calibration_automation(
-        actor, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+        Platform(actor), system.tenant.pk, system.region.pk, plant.pk, enabled=True
     )
     assert result.automatic_calibration_enabled_by_id == actor.pk
 
 
 def disable(actor: User, system: System, plant: Plant, _run: CalibrationRun) -> None:
     result = set_calibration_automation(
-        actor, system.tenant.pk, system.region.pk, plant.pk, enabled=False
+        Platform(actor), system.tenant.pk, system.region.pk, plant.pk, enabled=False
     )
     result.refresh_from_db()
     assert not result.automatic_calibration_enabled
@@ -113,7 +116,7 @@ def test_platform_administrator_can_change_calibration_without_a_membership(
     if operation is disable:
         enabler = User.objects.create_user("enabler", is_staff=True, is_superuser=True)
         set_calibration_automation(
-            enabler, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+            Platform(enabler), system.tenant.pk, system.region.pk, plant.pk, enabled=True
         )
     run = ready_run(system, plant)
     assert not Membership.objects.filter(user=system.admin).exists()

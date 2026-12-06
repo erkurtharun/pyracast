@@ -8,7 +8,7 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 from django.utils.translation import gettext
 
-from pyracast.accounts.authorization import WorkspaceAccess, confirm_access
+from pyracast.accounts.authorization import WorkspaceAccess, authorize
 from pyracast.db import read_snapshot
 from pyracast.errors import UNKNOWN_FORECAST_TIME
 from pyracast.forecasts.faults import CALCULATION_FAULTS, log_fault, stored_data
@@ -66,7 +66,7 @@ def plant_production_comparison(
     plan_source: PlanSource | None = None,
 ) -> dict[str, Any]:
     with read_snapshot():
-        include_costs = confirm_access(access, tenant_id).administrator
+        include_costs = authorize(access, tenant_id).administrator
         region = Region.objects.active().get(pk=region_id, tenant_id=tenant_id)
         plants = Plant.objects.select_related("current_configuration")
         plant = plants.get(pk=plant_id, region=region)

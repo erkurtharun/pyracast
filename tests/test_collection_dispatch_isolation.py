@@ -9,6 +9,7 @@ from django.contrib.auth.models import User
 from django.db import close_old_connections, connection, connections, transaction
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.background.failures import PhaseOutcome
 from pyracast.connections.contracts import ProviderError
@@ -60,7 +61,7 @@ def test_dispatch_rechecks_regions_that_change_after_selection(
         if change == "suspended":
             decide_review(system.admin, region_id, ReviewDecision.SUSPEND, reason="Suspended")
         else:
-            trash_region(system.member, system.tenant.pk, region_id)
+            trash_region(Member(system.member), system.tenant.pk, region_id)
             assert purge_expired(now) == {"regions": 1, "plants": 0}
         return original(region_id, now)
 
@@ -81,7 +82,7 @@ def test_contended_region_does_not_suppress_another_tenants_due_collection(
     tenant = Tenant.objects.create(name="Another tenant")
     Membership.objects.create(user=member, tenant=tenant, role=WorkspaceRole.ADMIN)
     region = submit_region(
-        member,
+        Member(member),
         tenant.pk,
         name="Independent region",
         latitude=41,

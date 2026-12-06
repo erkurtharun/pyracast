@@ -1,5 +1,6 @@
 from datetime import date, timedelta
 
+from pyracast.accounts.authorization import Member
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.models import (
     Plant,
@@ -45,7 +46,7 @@ def add_days(
             )
             cursor += duration
     import_observations(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,

@@ -10,6 +10,7 @@ from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone, translation
 
+from pyracast.accounts.authorization import Member
 from pyracast.connections import operations
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.connections.recovery import clear_provider_cooldown
@@ -308,7 +309,7 @@ def test_a_new_account_with_a_stored_key_is_refused_next_to_the_key_field() -> N
 
 def plant_on(system: System, name: str, latitude: float) -> SiteBinding:
     region = submit_region(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         name=name,
         latitude=latitude,

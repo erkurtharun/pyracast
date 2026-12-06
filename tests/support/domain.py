@@ -19,10 +19,6 @@ from pyracast.regions.operations import submit_region
 NOW = datetime(2026, 11, 9, 13, tzinfo=UTC)
 
 
-def member_access(user: User, tenant_id: int) -> Member:
-    return Member(Membership.objects.get(user=user, tenant_id=tenant_id))
-
-
 def provider_key(name: str = "TEST_KEY") -> str:
     return f"test-only-{name}"
 
@@ -93,7 +89,12 @@ def make_system(*, approved: bool = False) -> System:
     tenant = Tenant.objects.create(name="Tenant")
     Membership.objects.create(user=member, tenant=tenant, role=WorkspaceRole.ADMIN)
     region = submit_region(
-        member, tenant.pk, name="Site", latitude=40, longitude=29, timezone="Europe/Istanbul"
+        Member(member),
+        tenant.pk,
+        name="Site",
+        latitude=40,
+        longitude=29,
+        timezone="Europe/Istanbul",
     )
     account = create_account(admin, provider="fixture", external_account_id="customer", api_key="")
     binding = seed_binding(

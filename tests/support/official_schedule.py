@@ -1,5 +1,6 @@
 from datetime import date, datetime
 
+from pyracast.accounts.authorization import Member
 from pyracast.epias import TIMEZONE
 from pyracast.forecasts.validation import validate_binding
 from pyracast.metering.models import (
@@ -81,7 +82,7 @@ def verified_schedule(
     unit: OfficialScheduleUnitInput,
 ) -> OfficialScheduleMapping:
     region = submit_site(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         PlantParameters(name=name, dc_capacity_mw=15, export_limit_mw=10),
         latitude=latitude,

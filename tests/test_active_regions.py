@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from pyracast.accounts.authorization import Member
 from pyracast.forecasts.models import CollectionJob
 from pyracast.plants.models import Plant, active_plant
 from pyracast.plants.operations import create_plant
@@ -35,7 +36,7 @@ def test_active_rows_exclude_trashed_regions_and_everything_under_them(
     system, plant = make_plant(monkeypatch)
     job = snapshot_for(system, NOW.date()).job
     kept = submit_region(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         name="Kept",
         latitude=41,
@@ -43,7 +44,10 @@ def test_active_rows_exclude_trashed_regions_and_everything_under_them(
         timezone="Europe/Istanbul",
     )
     kept_plant = create_plant(
-        system.member, system.tenant.pk, kept.pk, PlantParameters(name="Kept", dc_capacity_mw=5)
+        Member(system.member),
+        system.tenant.pk,
+        kept.pk,
+        PlantParameters(name="Kept", dc_capacity_mw=5),
     )
     Region.objects.filter(pk=system.region.pk).update(deleted_at=NOW)
 

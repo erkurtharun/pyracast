@@ -6,6 +6,7 @@ import pytest
 from django.core.exceptions import ValidationError
 from django.test import Client
 
+from pyracast.accounts.authorization import Member
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.models import ProductionObservation
 from pyracast.plants.operations import revise_plant
@@ -113,7 +114,7 @@ def test_csv_warns_only_when_proposed_native_rows_leave_provider_gaps(
 
     def preview(observations: list[ObservationInput]) -> dict[str, Any]:
         return preview_production(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             plant.pk,
@@ -156,7 +157,7 @@ def test_native_earlier_configuration_correction_is_shown_apart_and_reentry_afte
     restored = write(system, plant, [edit(start, 3, revision_id=tombstone)])["ids"][0]
     assert ProductionObservation.objects.get(pk=restored).supersedes_id == tombstone
     revise_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -294,7 +295,7 @@ def test_legacy_import_reads_only_live_head_and_rejects_withdrawal_cleanly(
 
     def legacy(energy: float) -> Any:
         return import_observations(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             plant.pk,

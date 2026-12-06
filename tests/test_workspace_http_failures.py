@@ -9,6 +9,7 @@ from django.contrib.auth.models import User
 from django.db import connection, connections, transaction
 from django.test import Client, override_settings
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import accept_workspace_invitation, invite_workspace_member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceInvitation, WorkspaceRole
 from pyracast.errors import MESSAGES, ErrorCode
@@ -70,7 +71,7 @@ def held_workspace(space: Workspace, request: Callable[[], Any]) -> Any:
 
 
 def accepted_invitation(space: Workspace) -> WorkspaceInvitation:
-    invite_workspace_member(space.administrator, space.tenant.pk, "joined@example.com")
+    invite_workspace_member(Member(space.administrator), space.tenant.pk, "joined@example.com")
     accept_workspace_invitation(
         verified_account("joined", "joined@example.com"), invitation_token()
     )
@@ -101,12 +102,14 @@ def repeated_invitation(space: Workspace) -> Any:
 
 
 def immediate_resend(space: Workspace) -> Any:
-    invitation = invite_workspace_member(space.administrator, space.tenant.pk, "guest@example.com")
+    invitation = invite_workspace_member(
+        Member(space.administrator), space.tenant.pk, "guest@example.com"
+    )
     return signed_in(space.administrator).post(f"{space.base}invitations/{invitation.pk}/resend/")
 
 
 def unverified_acceptance(space: Workspace) -> Any:
-    invite_workspace_member(space.administrator, space.tenant.pk, "guest@example.com")
+    invite_workspace_member(Member(space.administrator), space.tenant.pk, "guest@example.com")
     return post(signed_in(space.outsider), ACCEPT, {"token": invitation_token()})
 
 

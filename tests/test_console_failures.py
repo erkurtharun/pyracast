@@ -21,6 +21,7 @@ from django.utils import timezone
 from psycopg.errors import DeadlockDetected, LockNotAvailable, QueryCanceled
 
 from pyracast.accounts import session_lock
+from pyracast.accounts.authorization import Platform
 from pyracast.accounts.invitations import invite_workspace_member
 from pyracast.accounts.models import (
     Membership,
@@ -354,7 +355,7 @@ def invitation(monkeypatch: pytest.MonkeyPatch, client: Client, operator: User) 
 
 def reissue(monkeypatch: pytest.MonkeyPatch, client: Client, operator: User) -> Form:
     tenant, _, _ = workspace()
-    sent = invite_workspace_member(operator, tenant.pk, "guest@example.com", platform=True)
+    sent = invite_workspace_member(Platform(operator), tenant.pk, "guest@example.com")
     WorkspaceInvitation.objects.update(created_at=timezone.now() - timedelta(minutes=2))
     return Form(
         tenant_url(tenant),
@@ -367,7 +368,7 @@ def reissue(monkeypatch: pytest.MonkeyPatch, client: Client, operator: User) -> 
 
 def revocation(monkeypatch: pytest.MonkeyPatch, client: Client, operator: User) -> Form:
     tenant, _, _ = workspace()
-    sent = invite_workspace_member(operator, tenant.pk, "guest@example.com", platform=True)
+    sent = invite_workspace_member(Platform(operator), tenant.pk, "guest@example.com")
     return Form(
         tenant_url(tenant),
         reverse("admin:workspace_invitation_revocation", args=(tenant.pk, sent.pk)),

@@ -1,5 +1,6 @@
 from datetime import date, datetime, timedelta
 
+from pyracast.accounts.authorization import Member
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.models import (
@@ -41,7 +42,7 @@ def history(system: System, plant: Plant) -> list[int]:
             for hour in range(24)
         )
     import_observations(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,

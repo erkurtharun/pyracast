@@ -12,6 +12,7 @@ from django.db.models import F
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.connections.models import ProviderAccount
 from pyracast.notifications.models import NotificationSettings, ReminderSchedule
@@ -81,7 +82,9 @@ def put(system: System, **changes: Any) -> Any:
 def save(system: System, **changes: Any) -> ReminderSchedule:
     values = submission(**changes)
     del values["expected_revision"]
-    return configure_reminders(system.member, system.tenant.pk, system.region.pk, now=NOW, **values)
+    return configure_reminders(
+        Member(system.member), system.tenant.pk, system.region.pk, now=NOW, **values
+    )
 
 
 def test_a_viewer_reads_recipient_counts_but_no_addresses() -> None:
@@ -224,7 +227,7 @@ def test_reminder_refusals_name_their_code_and_field(
 def test_turning_reminders_on_needs_an_approved_plant() -> None:
     system = approved()
     pending = submit_region(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         name="Second site",
         latitude=41,
@@ -257,7 +260,7 @@ def test_an_enabled_schedule_remains_sending_when_its_provider_is_disabled() -> 
 
 def test_a_trashed_plant_is_not_found_before_its_input_is_checked() -> None:
     system = approved()
-    trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
 
     response = put(system, recipients=["ops@example.com", "OPS@example.com"])
 

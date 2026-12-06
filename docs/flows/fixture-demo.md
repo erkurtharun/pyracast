@@ -63,7 +63,7 @@ sequenceDiagram
 
 ## Authorization
 
-- Command: the `settings.DEBUG` gate and `is_platform_admin` (active, staff and superuser), both in `Command.handle`. `create_account`, `validate_binding` and `approve_region` use `require_platform_admin`. `submit_region` and `create_plant` run with `platform=True` and take their normal workspace locks.
+- Command: the `settings.DEBUG` gate and `is_platform_admin` (active, staff and superuser), both in `Command.handle`. `create_account`, `validate_binding` and `approve_region` use `require_platform_admin`. `submit_region` and `create_plant` run with `Platform(user)` and take their normal workspace locks.
 - Database: `provideraccount_encrypted_api_key_chk` lets a `fixture` account have an empty key. No HTTP route accepts the fixture provider; the development command and the container smoke use it.
 - Fixture provider gate: `settings.PYRACAST_FIXTURE_PROVIDER` is on with `PYRACAST_DEBUG=1` or `PYRACAST_FIXTURE_PROVIDER=1`. Without it `create_account` refuses a fixture account ("Fixture accounts are available only in development.") and `providers.adapter_for` refuses a fixture binding (`ProviderError("fixture_provider_disabled")`). `deploy/compose.yaml` pins it to `"0"` for every application container; only `deploy/compose.smoke.yaml` sets `"1"` on `api` and `worker`, where `deploy/smoke.sh` creates its own fixture account; `deploy/host_secrets.py set` refuses it for the runtime secret. The deployment check `accounts.E006` (`check --deploy`) refuses it outside debug.
 

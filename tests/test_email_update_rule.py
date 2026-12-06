@@ -8,6 +8,7 @@ import pytest
 from django.test import Client
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.models import CollectionJob
@@ -177,7 +178,7 @@ def test_email_after_an_approved_move_uses_only_the_new_locations_forecasts(
     moved = at("15:00", YESTERDAY)
     monkeypatch.setattr(timezone, "now", lambda: moved)
     correct_location(
-        system.admin,
+        Platform(system.admin),
         system.region.pk,
         expected_revision=system.region.revision,
         latitude=38,

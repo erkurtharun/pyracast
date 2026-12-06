@@ -16,7 +16,7 @@ from django.utils import timezone
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 
-from pyracast.accounts.authorization import require_platform_admin
+from pyracast.accounts.authorization import Platform, require_platform_admin
 from pyracast.accounts.invitations import invite_workspace_member
 from pyracast.accounts.models import (
     InvitationDeliveryStatus,
@@ -149,12 +149,11 @@ class WorkspaceForm(WorkspaceNameForm):
             _log(actor, self.instance, ADDITION, "Created.")
             invitation = (
                 invite_workspace_member(
-                    actor,
+                    Platform(actor),
                     self.instance.pk,
                     email,
                     role=WorkspaceRole.ADMIN,
                     language=self.cleaned_data["language"],
-                    platform=True,
                 )
                 if email
                 else None
@@ -211,12 +210,11 @@ class InvitationForm(forms.Form):
         email: str = self.cleaned_data["email"]
         _refuse_own_address(actor, email, "email")
         return invite_workspace_member(
-            actor,
+            Platform(actor),
             tenant.pk,
             email,
             role=self.cleaned_data["role"] or WorkspaceRole.VIEWER,
             language=self.cleaned_data["language"],
-            platform=True,
         )
 
 

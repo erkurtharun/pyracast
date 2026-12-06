@@ -10,6 +10,7 @@ from django.db.models import QuerySet
 from django.test import Client
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Tenant
 from pyracast.forecasts.validation import validate_binding
 from pyracast.plants.approval import approve_region, decide_review
@@ -215,7 +216,7 @@ def test_a_second_plant_at_the_same_location_is_refused_in_the_form() -> None:
 def approved_plant() -> tuple[System, Plant]:
     system = make_system(approved=True)
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(name="Plant", dc_capacity_mw=130, export_limit_mw=100),
@@ -273,7 +274,7 @@ def test_console_details_save_keeps_the_calibration_schedule_and_supersedes_the_
 ) -> None:
     system, plant = make_plant(monkeypatch)
     enabled = set_calibration_automation(
-        system.admin, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, enabled=True
     )
     pending = request_run(system, plant)
     client, _ = verified_admin()
@@ -326,7 +327,7 @@ def test_details_of_an_approved_plant_are_saved_as_a_new_configuration() -> None
 def test_details_shown_at_full_precision_are_saved_back_without_a_new_revision() -> None:
     system = make_system(approved=True)
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(name="Plant", dc_capacity_mw=1.2345678901234567, export_limit_mw=100),
@@ -438,7 +439,7 @@ def test_a_location_correction_returns_the_plant_to_review_with_both_audit_event
 def test_a_waiting_location_request_blocks_a_correction_and_is_linked() -> None:
     system, _ = approved_plant()
     request_location_change(
-        system.member,
+        Member(system.member),
         system.region.pk,
         system.tenant.pk,
         expected_revision=system.region.revision,
@@ -497,7 +498,7 @@ def test_a_stale_details_page_asks_for_a_reload_and_a_plant_in_review_updates_it
 ):
     system = make_system()
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(name="Plant", dc_capacity_mw=5),
@@ -611,7 +612,7 @@ def test_a_details_page_saved_after_its_workspace_was_removed_answers_not_found(
 def test_a_details_page_opened_before_an_approval_cannot_save_onto_the_approved_plant() -> None:
     system = make_system()
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(name="Plant", dc_capacity_mw=130, export_limit_mw=100),

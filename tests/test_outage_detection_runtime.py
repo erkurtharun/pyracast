@@ -5,6 +5,7 @@ from django.conf import LazySettings
 from django.utils import timezone
 from dramatiq.brokers.stub import StubBroker
 
+from pyracast.accounts.authorization import Member
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.connections.secrets import encrypt_secret
 from pyracast.incidents.detection_state import (
@@ -355,7 +356,7 @@ def test_worker_lease_rejects_duplicate_and_expired_publications(
 
     from pyracast.trash import trash_region
 
-    trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     assert _claim(scan.pk, replacement.lease_end) is None
     _publish(replacement, result, claim.lease_end)
     scan.refresh_from_db()
@@ -443,7 +444,7 @@ def test_operator_rescan_retracts_old_shadow_support_and_invalidates_inflight_de
     pending = OutageCandidate.objects.get(plant=plant, starts_at=left)
     reviewed = OutageCandidate.objects.get(plant=plant, starts_at=newer_left)
     reviewed = review_candidate(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,

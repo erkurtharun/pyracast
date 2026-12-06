@@ -15,6 +15,7 @@ from django.db import connection, connections, transaction
 from django.db.migrations.loader import MigrationLoader
 from psycopg import sql
 
+from pyracast.accounts.authorization import Member
 from pyracast.connections.secrets import api_key_fingerprints, decrypt_api_key
 from pyracast.db import RenameInPlace
 from pyracast.forecasts.models import HistoricalReferenceImport
@@ -324,7 +325,7 @@ def populate(monkeypatch: pytest.MonkeyPatch) -> None:
         interval_count=0,
     )
     pending = submit_region(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         name="Second site",
         latitude=41,
@@ -332,7 +333,7 @@ def populate(monkeypatch: pytest.MonkeyPatch) -> None:
         timezone="Europe/Istanbul",
     )
     create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         pending.pk,
         PlantParameters(

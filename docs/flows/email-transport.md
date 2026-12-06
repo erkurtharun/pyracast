@@ -58,7 +58,7 @@ sequenceDiagram
 
 ## Authorization
 
-- The transport has no caller check: it sends whatever the caller built. Authorization is the caller's: `authorize_workspace_admin` in `invite_workspace_member`, allauth flows for account mail, and at send time the intent's own recheck (an invitation must still be pending, event mail needs a current member) and, for reminders, the tenant and region lock, the recipient recheck and the check of the composed message's To, Cc and Bcc in `_mark_transmit`.
+- The transport has no caller check: it sends whatever the caller built. Authorization is the caller's: `authorize_change` in `invite_workspace_member`, allauth flows for account mail, and at send time the intent's own recheck (an invitation must still be pending, event mail needs a current member) and, for reminders, the tenant and region lock, the recipient recheck and the check of the composed message's To, Cc and Bcc in `_mark_transmit`.
 - Gmail enforces one sender: `_send` refuses a message whose `From` differs from the `DEFAULT_FROM_EMAIL` address and the token response must carry exactly the `gmail.send` scope.
 
 ## Failure paths

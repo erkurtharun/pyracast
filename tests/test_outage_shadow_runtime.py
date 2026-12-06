@@ -10,6 +10,7 @@ from django.db import connection, connections, transaction
 from django.utils import timezone
 from dramatiq.brokers.stub import StubBroker
 
+from pyracast.accounts.authorization import Member
 from pyracast.background import failures
 from pyracast.background.deadlines import LEASE
 from pyracast.background.failures import BACK_OFF
@@ -120,7 +121,7 @@ def test_shadow_admission_selects_one_eligible_recent_pair_and_stores_a_snapshot
     assert row.reserved_until is None
     assert row.claimed_until is None
 
-    trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     assert purge_expired(NOW + RETENTION + DAY)["plants"] == 1
     assert not OutageShadowSample.objects.filter(pk=row.pk).exists()
 
@@ -263,7 +264,7 @@ def test_expired_worker_cannot_publish_over_a_new_lease(
     assert runtime.dispatch_outage_shadow(actor, now=later) == 1
     purged = runtime._claim(pending.pk, later)
     assert purged is not None
-    trash_region(system.member, system.tenant.pk, system.region.pk)
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     runtime._finish(purged, later, {"worker": "trash"})
     pending.refresh_from_db()
     assert pending.evaluated_at is None
@@ -338,7 +339,7 @@ def test_plant_trashed_after_claim_is_never_evaluated(monkeypatch: pytest.Monkey
 
     @contextmanager
     def snapshot_after_trash() -> Iterator[None]:
-        trash_region(system.member, system.tenant.pk, system.region.pk)
+        trash_region(Member(system.member), system.tenant.pk, system.region.pk)
         with read_snapshot():
             yield
 

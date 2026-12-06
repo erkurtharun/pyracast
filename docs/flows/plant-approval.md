@@ -69,7 +69,7 @@ sequenceDiagram
 ## Authorization
 
 - Console: the console gate (`admin-console-access`): an active staff superuser with MFA evidence, a proof by the authenticator within the last hour for every request and a recent confirmation for every unsafe one. `admin_view` also adds CSRF.
-- Operation: `require_platform_admin` (active staff superuser, no MFA check) first in `approve_region` and `decide_review`. Administrators are not tenant scoped. `resubmit_region` is a workspace-administrator operation (`authorize_workspace_admin`, admin route `regions/{r}/resubmit/` under the `submission` throttle).
+- Operation: `require_platform_admin` (active staff superuser, no MFA check) first in `approve_region` and `decide_review`. Administrators are not tenant scoped. `resubmit_region` is a workspace-administrator operation (`authorize_change`, admin route `regions/{r}/resubmit/` under the `submission` throttle).
 - Database: `region_approved_binding_fk` keeps the binding in the same region, `region_status_chk` limits values, `region_status_approved_revision_chk` requires an approval revision and moment. `collectionjob_binding_endpoint_scheduled_for_uniq` prevents a duplicate job. The operation checks validation for the current provider site when one exists.
 
 ## Failure paths

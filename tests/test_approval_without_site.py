@@ -10,6 +10,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import OutboundMail, OutboundMailKind
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.errors import MESSAGES, ConflictError, ErrorCode
@@ -98,7 +99,7 @@ def test_approval_saves_the_submitted_plant_and_sends_one_notice(site_free: Site
 
 def test_a_location_without_a_plant_cannot_be_approved(site_free: SiteFree) -> None:
     region = submit_region(
-        site_free.member,
+        Member(site_free.member),
         site_free.tenant.pk,
         name="Empty location",
         latitude=40,
@@ -124,7 +125,7 @@ def test_an_earlier_location_page_cannot_approve_a_reapproved_plant(site_free: S
     seen = ReviewSnapshot(region.status, region.revision, declaration_fingerprint(region.pk))
     assert approve_without_site(site_free).status_code == 302
     correct_location(
-        site_free.operator,
+        Platform(site_free.operator),
         region.pk,
         expected_revision=1,
         latitude=40,
@@ -166,7 +167,7 @@ def test_forecast_email_starts_with_the_first_slot_at_or_after_approval(
     )
     if moved:
         correct_location(
-            site_free.operator,
+            Platform(site_free.operator),
             region.pk,
             expected_revision=1,
             latitude=40,
@@ -198,7 +199,7 @@ def test_the_only_send_after_a_reapproval_on_its_day_is_not_an_edition(
     region = site_free.region
     assert approve_without_site(site_free).status_code == 302
     configure_reminders(
-        site_free.member,
+        Member(site_free.member),
         site_free.tenant.pk,
         region.pk,
         language="en",
@@ -210,7 +211,7 @@ def test_the_only_send_after_a_reapproval_on_its_day_is_not_an_edition(
     nine = MORNING.replace(hour=6, minute=0)
     monkeypatch.setattr(timezone, "now", lambda: nine - timedelta(hours=1))
     correct_location(
-        site_free.operator,
+        Platform(site_free.operator),
         region.pk,
         expected_revision=1,
         latitude=39.1,
@@ -277,7 +278,7 @@ def test_reapproval_keeps_its_time_until_the_location_changes(
 
     job = MethodSlotJob.objects.create(plant=site_free.plant, slot_at=MORNING, available_at=MORNING)
     configure_reminders(
-        site_free.member,
+        Member(site_free.member),
         site_free.tenant.pk,
         region.pk,
         language="en",
@@ -294,7 +295,7 @@ def test_reapproval_keeps_its_time_until_the_location_changes(
     moved_at = MORNING.replace(hour=8, minute=0)
     monkeypatch.setattr(timezone, "now", lambda: moved_at)
     correct_location(
-        site_free.operator,
+        Platform(site_free.operator),
         region.pk,
         expected_revision=1,
         latitude=39.1,
@@ -354,7 +355,7 @@ def test_a_replacement_site_reopens_a_plant_approved_after_a_move(
     system, plant = make_plant(monkeypatch)
     region = system.region
     correct_location(
-        system.admin,
+        Platform(system.admin),
         region.pk,
         expected_revision=region.revision,
         latitude=41,
@@ -400,7 +401,7 @@ def test_approved_plant_can_save_technical_details_and_connect_metering(
     assert plant_edit_block(site_free.region) is None
 
     plant = revise_plant(
-        site_free.member,
+        Member(site_free.member),
         site_free.tenant.pk,
         site_free.region.pk,
         site_free.plant.pk,

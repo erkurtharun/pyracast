@@ -4,6 +4,7 @@ from typing import Any
 import pytest
 from django.db import IntegrityError, transaction
 
+from pyracast.accounts.authorization import Member
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.models import CollectionJob
 from pyracast.plants.models import (
@@ -22,7 +23,7 @@ def test_observation_overlap_is_scoped_to_plant_and_not_configuration() -> None:
     system = make_system()
     plant = Plant.objects.create(region=system.region, name="One")
     other_region = submit_region(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         name="Other",
         latitude=41,

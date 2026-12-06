@@ -8,6 +8,7 @@ from django.db import connection, transaction
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
 
+from pyracast.accounts.authorization import Member
 from pyracast.change_requests.models import ChangeRequest, IncidentChange
 from pyracast.change_requests.operations import (
     approve_request,
@@ -34,7 +35,7 @@ from tests.support.change_request_boundaries import (
     make_request_case,
     production_request,
 )
-from tests.support.domain import NOW, member_access
+from tests.support.domain import NOW
 from tests.support.production_changes import provider
 from tests.support.provisional_measurements import DAY, acquisition
 
@@ -65,9 +66,7 @@ def test_approval_validation_detail_is_plain_localized_text(
         values=incident_values(),
     )
     save_incident(*case.scope(case.system.member), **incident_values())
-    detail = request_detail(
-        member_access(case.system.member, case.system.tenant.pk), case.system.tenant.pk, request.pk
-    )
+    detail = request_detail(Member(case.system.member), case.system.tenant.pk, request.pk)
     client = Client(headers={"accept-language": language})
     client.force_login(case.system.member)
     response = client.post(
@@ -157,7 +156,7 @@ def test_incident_key_replays_terminal_decision_without_new_payload(
         *case.scope(case.proposer), action="create", idempotency_key=key, values=incident_values()
     )
     rejected = reject_request(
-        case.system.member, case.system.tenant.pk, request.pk, reason="Not confirmed"
+        Member(case.system.member), case.system.tenant.pk, request.pk, reason="Not confirmed"
     )
     replay = submit_incident(
         *case.scope(case.proposer), action="create", idempotency_key=key, values=incident_values()
@@ -175,11 +174,11 @@ def test_administrator_cannot_consume_another_members_personal_request_actions(
     request = production_request(case)
     if action == "seen":
         reject_request(
-            case.system.member, case.system.tenant.pk, request.pk, reason="Not confirmed"
+            Member(case.system.member), case.system.tenant.pk, request.pk, reason="Not confirmed"
         )
     operation = withdraw_request if action == "withdraw" else mark_seen
     with pytest.raises(ChangeRequest.DoesNotExist):
-        operation(case.system.member, case.system.tenant.pk, request.pk)
+        operation(Member(case.system.member), case.system.tenant.pk, request.pk)
     request.refresh_from_db()
     assert request.status == ("pending" if action == "withdraw" else "rejected")
     assert request.outcome_seen_at is None
@@ -188,8 +187,8 @@ def test_administrator_cannot_consume_another_members_personal_request_actions(
 def test_withdrawal_retry_preserves_the_first_outcome(monkeypatch: pytest.MonkeyPatch) -> None:
     case = make_request_case(monkeypatch)
     request = production_request(case)
-    first = withdraw_request(case.proposer, case.system.tenant.pk, request.pk)
-    repeated = withdraw_request(case.proposer, case.system.tenant.pk, request.pk)
+    first = withdraw_request(Member(case.proposer), case.system.tenant.pk, request.pk)
+    repeated = withdraw_request(Member(case.proposer), case.system.tenant.pk, request.pk)
     assert repeated.closed_at == first.closed_at
     assert repeated.status == "withdrawn"
 
@@ -286,16 +285,18 @@ def test_rejected_production_history_preserves_decision_time_context(
         idempotency_key=uuid4(),
     )
     acquisition(source, minute=1, values=["30"] * 24)
-    reject_request(case.system.member, case.system.tenant.pk, request.pk, reason="Not confirmed")
-    frozen = request_detail(
-        member_access(case.system.member, case.system.tenant.pk), case.system.tenant.pk, request.pk
-    )["production_items"]
+    reject_request(
+        Member(case.system.member), case.system.tenant.pk, request.pk, reason="Not confirmed"
+    )
+    frozen = request_detail(Member(case.system.member), case.system.tenant.pk, request.pk)[
+        "production_items"
+    ]
     assert frozen[0]["baseline_energy_mwh"] == 26
     assert frozen[0]["current"]["energy_mwh"] == 30
     acquisition(source, minute=2, values=["40"] * 24)
     assert (
         request_detail(
-            member_access(case.system.member, case.system.tenant.pk),
+            Member(case.system.member),
             case.system.tenant.pk,
             request.pk,
         )["production_items"]
@@ -335,11 +336,9 @@ def test_completed_incident_proposal_preserves_its_bounded_period(
     request = submit_incident(
         *case.scope(case.proposer), action="create", idempotency_key=uuid4(), values=values
     )
-    detail = request_detail(
-        member_access(case.system.member, case.system.tenant.pk), case.system.tenant.pk, request.pk
-    )
+    detail = request_detail(Member(case.system.member), case.system.tenant.pk, request.pk)
     approved = approve_request(
-        case.system.member,
+        Member(case.system.member),
         case.system.tenant.pk,
         request.pk,
         review_fingerprint=detail["review_fingerprint"],

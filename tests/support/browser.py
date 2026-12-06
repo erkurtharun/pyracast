@@ -25,6 +25,7 @@ from django.test import override_settings
 from django.utils import timezone
 
 from pyracast.accounts.adapters import AccountAdapter
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.mfa import MFAAdapter
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.calculation import calculate
@@ -362,7 +363,12 @@ def seed_other_workspace() -> OtherWorkspace:
     removable = User.objects.create_user(username="removable", email="removable@example.test")
     Membership.objects.create(user=removable, tenant=tenant)
     region = submit_region(
-        owner, tenant.pk, name="Private", latitude=40, longitude=29, timezone="Europe/Istanbul"
+        Member(owner),
+        tenant.pk,
+        name="Private",
+        latitude=40,
+        longitude=29,
+        timezone="Europe/Istanbul",
     )
     return OtherWorkspace(tenant, owner, removable, region)
 
@@ -377,7 +383,7 @@ def seed_review(accounts: Accounts, other: OtherWorkspace) -> Review:
     system = accounts.system
     now = timezone.now()
     region = submit_site(
-        other.owner,
+        Member(other.owner),
         other.tenant.pk,
         PlantParameters(
             name="Review solar plant",
@@ -401,7 +407,7 @@ def seed_review(accounts: Accounts, other: OtherWorkspace) -> Review:
     )
     validate_binding(system.admin, binding.pk, FakeAdapter(), now)
     location_change = request_location_change(
-        other.owner,
+        Member(other.owner),
         region.pk,
         other.tenant.pk,
         expected_revision=region.revision,

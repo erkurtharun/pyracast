@@ -16,6 +16,7 @@ from django.urls import URLPattern, URLResolver, get_resolver
 from django.utils import timezone
 from openpyxl import load_workbook
 
+from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.models import Membership
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.connections.secrets import encrypt_secret
@@ -840,7 +841,7 @@ def test_production_history_returns_customer_source_text_unchanged(
     start, _ = local_day_bounds(DAY, system.binding.timezone)
     assert plant.current_configuration_id is not None
     change_production(
-        system.member,
+        WorkspaceMember(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,

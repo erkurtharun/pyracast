@@ -1,6 +1,7 @@
 import pytest
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.plants.models import Plant
@@ -17,7 +18,7 @@ def report_delivery(
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     system, _ = configured()
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(name="Electrical plant", dc_capacity_mw=130, export_limit_mw=100),

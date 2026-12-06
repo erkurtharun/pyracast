@@ -8,6 +8,7 @@ import pytest
 from django.db import connection as database
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Platform
 from pyracast.connections.contracts import ProviderData
 from pyracast.epias import TIMEZONE, EpiasDay, EpiasPlant, EpiasReading
 from pyracast.forecasts.jobs.claim import claim
@@ -116,7 +117,9 @@ def test_provisional_fit_freezes_sources_then_settlement_prepares_a_new_candidat
 
     moment = NOW + timedelta(minutes=1)
     monkeypatch.setattr(timezone, "now", lambda: moment)
-    activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk)
+    activate_calibration(
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, run.pk
+    )
     saved = publish_snapshot(snapshot_for(system, date(2026, 11, 10), collected_at=moment))
     issuance = ForecastIssuance.objects.get(plant=plant, snapshot=saved)
     numerical = issuance.payloads["60"]
@@ -317,7 +320,7 @@ def test_changed_production_identity_uses_baseline_and_preserves_archived_foreca
     moment = NOW + timedelta(minutes=1)
     monkeypatch.setattr(timezone, "now", lambda: moment)
     activation = activate_calibration(
-        system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, run.pk
     )
     target = date(2026, 11, 10)
     saved = publish_snapshot(snapshot_for(system, target, collected_at=moment))

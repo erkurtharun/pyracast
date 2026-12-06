@@ -17,6 +17,7 @@ from uuid import uuid4
 import psutil
 import pytest
 
+from pyracast.accounts.authorization import Member
 from scripts import dev as launcher
 
 
@@ -280,7 +281,7 @@ def test_worker_drain_waits_for_outbound_mail_being_sent() -> None:
     from tests.support.domain import NOW, make_system
 
     system = make_system()
-    invite_workspace_member(system.member, system.tenant.pk, "guest@example.com")
+    invite_workspace_member(Member(system.member), system.tenant.pk, "guest@example.com")
     OutboundMail.objects.update(
         status="sending", lease_token=uuid4(), lease_expires_at=NOW + timedelta(minutes=5)
     )

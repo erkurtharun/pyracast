@@ -14,7 +14,6 @@ from pyracast.accounts.audit import SecurityEvent, record_security_event
 from pyracast.accounts.models import (
     SupportClosing,
     SupportRead,
-    SupportScreen,
     SupportVisit,
     Tenant,
 )
@@ -27,7 +26,7 @@ VISIT_HEADER = "X-Support-Visit"
 @dataclass(frozen=True)
 class ReadTarget:
     visit: SupportVisit
-    screen: SupportScreen
+    resource: str
     site_id: int | None
 
 
@@ -160,7 +159,7 @@ def record_read(request: HttpRequest) -> bool:
         return False
     _, created = SupportRead.objects.get_or_create(
         visit=visit,
-        screen=target.screen,
+        resource=target.resource,
         site_id=target.site_id,
         defaults={"read_at": now},
     )
@@ -171,7 +170,7 @@ def record_read(request: HttpRequest) -> bool:
             user_id=visit.user_id,
             tenant_id=visit.tenant_id,
             target_id=visit.pk,
-            view=target.screen,
+            view=target.resource,
             site_id=target.site_id,
         )
     return True

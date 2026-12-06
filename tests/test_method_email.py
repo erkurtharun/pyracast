@@ -7,6 +7,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.incidents.operations import save_incident
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.mail import build_message
@@ -36,7 +37,7 @@ def test_method_email_uses_issued_figures_and_only_applies_known_outage_limits(
     tomorrow = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 70)
     monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=5))
     save_incident(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,

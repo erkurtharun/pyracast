@@ -6,6 +6,7 @@ import pytest
 from django.contrib.auth.models import User
 from django.test import Client
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.operations import submit_incident, submit_production, withdraw_request
@@ -40,7 +41,7 @@ def _propose(
 ) -> ChangeRequest:
     assert plant.current_configuration_id is not None
     return submit_production(
-        actor,
+        Member(actor),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -84,7 +85,7 @@ def _colleague(case: RequestCase) -> User:
 def _other_workspace_plant(case: RequestCase) -> tuple[System, Plant]:
     other = second_workspace(case.system)
     plant = create_plant(
-        other.member,
+        Member(other.member),
         other.tenant.pk,
         other.region.pk,
         PlantParameters(name="Other plant", dc_capacity_mw=130, export_limit_mw=100),
@@ -151,7 +152,7 @@ def test_history_leaves_withdrawn_and_decided_requests_unmarked(
 ) -> None:
     case = make_request_case(monkeypatch)
     withdrawn = _propose(case.proposer, case.system, case.plant, _slot(3))
-    withdraw_request(case.proposer, case.system.tenant.pk, withdrawn.pk)
+    withdraw_request(Member(case.proposer), case.system.tenant.pk, withdrawn.pk)
     approve(case, _propose(case.proposer, case.system, case.plant, _slot(2)))
 
     assert _marked(case.proposer, case.system, case.plant) == {}
@@ -193,7 +194,7 @@ def test_history_markers_keep_a_fixed_number_of_queries(monkeypatch: pytest.Monk
 def _outage(case: RequestCase) -> int:
     system = case.system
     incident = save_incident(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         case.plant.pk,
@@ -204,7 +205,7 @@ def _outage(case: RequestCase) -> int:
 
 def _propose_outage_update(case: RequestCase, actor: User, incident_id: int) -> ChangeRequest:
     return submit_incident(
-        actor,
+        Member(actor),
         case.system.tenant.pk,
         case.system.region.pk,
         case.plant.pk,
@@ -239,7 +240,7 @@ def test_outage_list_marks_only_the_members_own_pending_request(
     assert _outage_markers(colleague, case) == {incident: None}
     assert _outage_markers(case.system.member, case) == {incident: None}
 
-    withdraw_request(case.proposer, case.system.tenant.pk, request.pk)
+    withdraw_request(Member(case.proposer), case.system.tenant.pk, request.pk)
     assert _outage_markers(case.proposer, case) == {incident: None}
 
 
@@ -293,7 +294,7 @@ def test_markers_never_cross_to_another_plant_of_the_same_workspace(
     there = _propose(case.proposer, beside, sibling, _slot(2))
     _propose_outage_update(case, case.proposer, _outage(case))
     sibling_outage = save_incident(
-        beside.member,
+        Member(beside.member),
         beside.tenant.pk,
         beside.region.pk,
         sibling.pk,

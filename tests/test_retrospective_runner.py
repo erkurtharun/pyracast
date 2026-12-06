@@ -18,6 +18,7 @@ from dramatiq import Message, Worker
 from dramatiq.brokers.rabbitmq import RabbitmqBroker
 from dramatiq.brokers.stub import StubBroker
 
+from pyracast.accounts.authorization import Member
 from pyracast.background.deadlines import ACTORS
 from pyracast.db import read_snapshot, violated_constraint
 from pyracast.forecasts.models import CollectionJob, DispatcherStatus
@@ -184,7 +185,7 @@ def test_the_phase_yields_to_due_or_running_live_forecasts(
         job.available_at = NOW + timedelta(days=1) if status == "retry_later" else NOW
         job.save(update_fields=("status", "available_at"))
     elif status == "trashed":
-        trash_region(system.member, system.tenant.pk, job_plant.region_id)
+        trash_region(Member(system.member), system.tenant.pk, job_plant.region_id)
     actor = MagicMock()
 
     assert dispatch_retrospective(actor) == int(not block)
@@ -484,7 +485,7 @@ def test_the_oldest_request_with_eligible_work_goes_first(
     ).units.get()
     older = request_days(system, facts).units.get()
     if first_state == "trashed":
-        trash_region(system.member, system.tenant.pk, system.region.pk)
+        trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     if first_state == "unapproved":
         type(system.region).objects.filter(pk=system.region.pk).update(
             status="pending", approved_binding=None
@@ -549,7 +550,7 @@ def test_the_console_and_dispatcher_agree_on_the_first_due_unit(
         request.finished_at = sample
         request.save(update_fields=("status", "finished_at"))
     if state == "trashed":
-        trash_region(system.member, system.tenant.pk, system.region.pk)
+        trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     if state in {"leased", "retry_later", "unapproved", "closed", "trashed"}:
         expected = newer.pk
     with transaction.atomic():

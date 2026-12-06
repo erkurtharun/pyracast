@@ -18,6 +18,7 @@ from django.test import Client, override_settings
 from openpyxl import load_workbook
 from openpyxl.worksheet.worksheet import Worksheet
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership
 from pyracast.calculation import calculate
 from pyracast.connections.contracts import ProviderData
@@ -135,7 +136,7 @@ def configured() -> tuple[System, ReminderSchedule]:
     system.member.email = "default@example.com"
     system.member.save()
     schedule = configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         language="en",
@@ -219,7 +220,9 @@ def confirmed_put(client: Client, url: str, body: dict[str, Any]) -> Any:
 def disclosed(actor: User, tenant_id: int, region_id: int, **settings: Any) -> str:
     """The `disclosure` the preview of these settings answers."""
     with transaction.atomic():
-        schedule = configure_reminders(actor, tenant_id, region_id, preview=True, **settings)
+        schedule = configure_reminders(
+            Member(actor), tenant_id, region_id, preview=True, **settings
+        )
         digest = reminder_overview(schedule, settings["now"], administrator=True).disclosure
         transaction.set_rollback(True)
     assert digest is not None
@@ -231,7 +234,7 @@ def confirmed_save(
 ) -> ReminderSchedule:
     """`configure_reminders` with the `disclosure` its preview answers."""
     digest = disclosed(actor, tenant_id, region_id, **settings)
-    return configure_reminders(actor, tenant_id, region_id, disclosure=digest, **settings)
+    return configure_reminders(Member(actor), tenant_id, region_id, disclosure=digest, **settings)
 
 
 def reminder_schedule_payload(

@@ -4,6 +4,7 @@ import pytest
 from django.core.mail import EmailMultiAlternatives
 from django.test import override_settings
 
+from pyracast.accounts.authorization import Member
 from pyracast.connections.models import ProviderAccount
 from pyracast.notifications import jobs
 from pyracast.notifications.models import NotificationDelivery
@@ -37,7 +38,7 @@ def delivery(language: str, times: tuple[str, ...] = ("10:00",)) -> Notification
     system.tenant.save(update_fields=["name"])
     Plant.objects.create(region=system.region, name="Kayseri solar park")
     configure_reminders(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         language=language,

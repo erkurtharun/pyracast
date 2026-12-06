@@ -3,6 +3,7 @@ from datetime import date, timedelta
 import pytest
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.epias import (
     CREDENTIALS_MISSING,
     TIMEZONE,
@@ -56,7 +57,7 @@ def test_operator_recovers_market_catalog_and_queues_bounded_history(
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), now)
     approve_region(system.admin, system.region.pk, system.binding.pk, now)
     plant = create_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         PlantParameters(name="Browser solar plant", dc_capacity_mw=16, export_limit_mw=12),

@@ -5,6 +5,7 @@ from django.contrib.auth.models import User
 from django.core.exceptions import ObjectDoesNotExist, PermissionDenied, ValidationError
 from django.core.management.base import BaseCommand, CommandError, CommandParser
 
+from pyracast.accounts.authorization import Member
 from pyracast.plants.operations import create_plant, revise_plant_outcome
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import Region
@@ -63,11 +64,11 @@ class Command(BaseCommand):
                 **{field.name: options[field.name] for field in fields(PlantParameters)}
             )
             if options["plant_id"] is None:
-                plant = create_plant(actor, region.tenant_id, region.pk, parameters)
+                plant = create_plant(Member(actor), region.tenant_id, region.pk, parameters)
                 revisions = str(plant.parameters_revision)
             else:
                 outcome = revise_plant_outcome(
-                    actor,
+                    Member(actor),
                     region.tenant_id,
                     region.pk,
                     options["plant_id"],

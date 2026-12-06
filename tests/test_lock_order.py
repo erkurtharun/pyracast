@@ -14,6 +14,7 @@ from django.db.models.expressions import RawSQL
 from django.test import Client
 from psycopg.pq import TransactionStatus
 
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.invitations import accept_workspace_invitation, invitation_digest
 from pyracast.accounts.models import Membership, Tenant, WorkspaceInvitation, WorkspaceRole
 from pyracast.accounts.operations import remove_workspace_member
@@ -192,7 +193,7 @@ def lock_order() -> Iterator[LockOrder]:
 
 def automated(system: System, plant: Plant) -> None:
     set_calibration_automation(
-        system.admin, system.tenant.pk, system.region.pk, plant.pk, enabled=True
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, enabled=True
     )
 
 
@@ -212,7 +213,7 @@ def erasure(monkeypatch: pytest.MonkeyPatch, system: System, plant: Plant) -> Ca
 def removal(monkeypatch: pytest.MonkeyPatch, system: System, plant: Plant) -> Callable[[], object]:
     viewer = User.objects.create(username="viewer")
     Membership.objects.create(user=viewer, tenant=system.tenant)
-    return lambda: remove_workspace_member(system.member, system.tenant.pk, viewer.pk)
+    return lambda: remove_workspace_member(Member(system.member), system.tenant.pk, viewer.pk)
 
 
 def acceptance(
@@ -347,7 +348,9 @@ def test_removing_an_account_that_is_no_member_of_the_workspace_locks_no_account
     Membership.objects.create(user=stranger, tenant=Tenant.objects.create(name="Other workspace"))
 
     with lock_order() as order:
-        assert remove_workspace_member(system.member, system.tenant.pk, stranger.pk) is False
+        assert (
+            remove_workspace_member(Member(system.member), system.tenant.pk, stranger.pk) is False
+        )
 
     assert PERSON not in order.locked
     assert "accounts_tenant" in order.locked
@@ -370,7 +373,7 @@ def reminder_save(system: System) -> Callable[[], object]:
     }
     digest = disclosed(system.member, system.tenant.pk, system.region.pk, **settings)
     return lambda: configure_reminders(
-        system.member, system.tenant.pk, system.region.pk, disclosure=digest, **settings
+        Member(system.member), system.tenant.pk, system.region.pk, disclosure=digest, **settings
     )
 
 

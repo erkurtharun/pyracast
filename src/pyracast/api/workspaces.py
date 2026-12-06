@@ -9,6 +9,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from pyracast.accounts.addresses import plain_address
+from pyracast.accounts.authorization import access_of
 from pyracast.accounts.invitations import (
     InvitationPreview,
     accept_workspace_invitation,
@@ -98,7 +99,7 @@ class WorkspaceMembersView(APIView):
 class WorkspaceMemberView(APIView):
     @extend_schema(responses={204: None})
     def delete(self, request: Request, tenant_id: int, user_id: int) -> Response:
-        remove_workspace_member(cast(User, request.user), tenant_id, user_id)
+        remove_workspace_member(access_of(request._request), tenant_id, user_id)
         return Response(status=204)
 
 
@@ -113,7 +114,7 @@ class WorkspaceInvitationsView(APIView):
         data = InvitationInput(data=request.data)
         data.is_valid(raise_exception=True)
         invitation = invite_workspace_member(
-            cast(User, request.user), tenant_id, data.validated_data["email"]
+            access_of(request._request), tenant_id, data.validated_data["email"]
         )
         return Response(InvitationOutput(invitation).data, status=201)
 
@@ -121,7 +122,7 @@ class WorkspaceInvitationsView(APIView):
 class WorkspaceInvitationView(APIView):
     @extend_schema(responses={204: None})
     def delete(self, request: Request, tenant_id: int, invitation_id: int) -> Response:
-        revoke_workspace_invitation(cast(User, request.user), tenant_id, invitation_id)
+        revoke_workspace_invitation(access_of(request._request), tenant_id, invitation_id)
         return Response(status=204)
 
 
@@ -129,7 +130,7 @@ class WorkspaceInvitationResendView(APIView):
     @extend_schema(request=None, responses={201: InvitationOutput})
     def post(self, request: Request, tenant_id: int, invitation_id: int) -> Response:
         invitation = reissue_workspace_invitation(
-            cast(User, request.user), tenant_id, invitation_id
+            access_of(request._request), tenant_id, invitation_id
         )
         return Response(InvitationOutput(invitation).data, status=201)
 

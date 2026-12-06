@@ -1,6 +1,5 @@
-from typing import Any, cast
+from typing import Any
 
-from django.contrib.auth.models import User
 from django.db import transaction
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
@@ -30,7 +29,7 @@ def _saved_answer(
     now = timezone.now()
     with transaction.atomic():
         schedule = configure_reminders(
-            cast(User, request.user),
+            access_of(request._request),
             tenant_id,
             region_id,
             now=now,

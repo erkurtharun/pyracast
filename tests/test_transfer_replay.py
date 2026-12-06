@@ -2,6 +2,7 @@ from datetime import date, timedelta
 
 import pytest
 
+from pyracast.accounts.authorization import Platform
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.plants.activation import activate_calibration
@@ -30,7 +31,9 @@ def test_saved_forecast_keeps_its_calibration_after_the_transfer_model_changes(
 ) -> None:
     system, plant = make_plant(monkeypatch)
     run = ready_run(system, plant)
-    activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk)
+    activate_calibration(
+        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, run.pk
+    )
     source = publish_snapshot(snapshot_for(system, DAY, collected_at=NOW))
     saved = _stored(plant, source)
     assert saved.calibration_id == run.pk

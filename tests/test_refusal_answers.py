@@ -7,6 +7,7 @@ from django.core.exceptions import ValidationError
 from django.test import Client
 from django.utils import timezone, translation
 
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.invitations import accept_workspace_invitation, invite_workspace_member
 from pyracast.accounts.models import WorkspaceInvitation
 from pyracast.connections.models import ProviderAccount
@@ -202,7 +203,7 @@ def test_an_unavailable_production_range_has_a_customer_message(
     end = NOW - timedelta(days=1)
     with translation.override(accept), pytest.raises(DomainError) as refusal:
         import_observations(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             plant.pk,
@@ -238,7 +239,7 @@ def test_a_calibration_of_earlier_technical_details_asks_for_a_new_calibration(
     system, plant = make_plant(monkeypatch)
     run = ready_run(system, plant)
     revise_plant(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -246,7 +247,9 @@ def test_a_calibration_of_earlier_technical_details_asks_for_a_new_calibration(
     )
 
     with translation.override(accept), pytest.raises(DomainError) as refusal:
-        activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk)
+        activate_calibration(
+            Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, run.pk
+        )
     with translation.override(accept):
         assert (refusal.value.code, refusal.value.messages) == ("configuration_changed", [text])
 
@@ -266,7 +269,9 @@ def test_a_calibration_of_a_plant_whose_connection_is_blocked_says_no_data_arriv
     ProviderAccount.objects.filter(pk=system.account.pk).update(enabled=False)
 
     with translation.override(accept), pytest.raises(DomainError) as refusal:
-        activate_calibration(system.admin, system.tenant.pk, system.region.pk, plant.pk, run.pk)
+        activate_calibration(
+            Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, run.pk
+        )
     with translation.override(accept):
         assert (refusal.value.code, refusal.value.messages) == ("configuration_changed", [text])
 
@@ -283,7 +288,7 @@ def test_the_administrator_is_told_an_invitation_was_already_accepted(
     accept: str, text: str, action: str
 ) -> None:
     tenant, administrator = administered_workspace()
-    invite_workspace_member(administrator, tenant.pk, "joined@example.com")
+    invite_workspace_member(Member(administrator), tenant.pk, "joined@example.com")
     accept_workspace_invitation(
         verified_account("joined", "joined@example.com"), invitation_token()
     )
@@ -356,12 +361,12 @@ def test_character_limits_are_written_with_the_language_grouping(
 ) -> None:
     system = make_system(approved=True)
     plant = create_plant(
-        system.member, system.tenant.pk, system.region.pk, PlantParameters("PV", 1)
+        Member(system.member), system.tenant.pk, system.region.pk, PlantParameters("PV", 1)
     )
 
     def long_reason() -> object:
         return request_location_change(
-            system.member,
+            Member(system.member),
             system.region.pk,
             system.tenant.pk,
             expected_revision=system.region.revision,
@@ -373,7 +378,7 @@ def test_character_limits_are_written_with_the_language_grouping(
 
     def long_notes() -> object:
         return save_incident(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             plant.pk,

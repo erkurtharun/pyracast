@@ -7,7 +7,7 @@ from django.core.management.base import BaseCommand, CommandError, CommandParser
 from django.db import transaction
 from django.utils import timezone
 
-from pyracast.accounts.authorization import is_platform_admin
+from pyracast.accounts.authorization import Platform, is_platform_admin
 from pyracast.accounts.models import Tenant
 from pyracast.calculation import calculate
 from pyracast.connections.models import SiteBinding
@@ -31,24 +31,22 @@ REGION = "Synthetic Ankara"
 def _region(actor: User, tenant: Tenant) -> Region:
     existing = Region.objects.active().filter(tenant=tenant, name=REGION).first()
     return existing or submit_region(
-        actor,
+        Platform(actor),
         tenant.pk,
         name=REGION,
         latitude=39.9,
         longitude=32.8,
         timezone="Europe/Istanbul",
-        platform=True,
     )
 
 
 def _plant(actor: User, region: Region) -> Plant:
     existing = Plant.objects.filter(region=region).first()
     return existing or create_plant(
-        actor,
+        Platform(actor),
         region.tenant_id,
         region.pk,
         PlantParameters(name="Synthetic plant", dc_capacity_mw=1),
-        platform=True,
     )
 
 

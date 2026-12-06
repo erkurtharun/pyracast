@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 import pytest
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import EpiasConnection
@@ -128,7 +129,7 @@ def test_meter_selection_uses_the_production_and_outages_known_at_the_slot(
     for index, recorded in ((1, SLOT - timedelta(hours=1)), (2, SLOT + timedelta(hours=1))):
         monkeypatch.setattr(timezone, "now", lambda moment=recorded: moment)
         save_incident(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             plant.pk,
@@ -209,7 +210,7 @@ def outage_meter(
     monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(hours=1))
     for first, last, dc_mw, export_mw in records:
         save_incident(
-            system.member,
+            Member(system.member),
             system.tenant.pk,
             system.region.pk,
             configuration.plant_id,
@@ -274,7 +275,7 @@ def test_editing_a_stop_to_unknown_before_the_slot_restores_its_training_hour(
     outage_end = start + timedelta(hours=2)
     monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(hours=2))
     incident = save_incident(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
@@ -289,7 +290,7 @@ def test_editing_a_stop_to_unknown_before_the_slot_restores_its_training_hour(
     )
     monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(hours=1))
     save_incident(
-        system.member,
+        Member(system.member),
         system.tenant.pk,
         system.region.pk,
         plant.pk,
