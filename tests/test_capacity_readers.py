@@ -885,6 +885,45 @@ def test_a_stop_continues_across_two_covered_days_scanned_in_separate_batches(
     assert continued == fresh_scan_through(site, day)
 
 
+def candidates(site: CapacitySite) -> list[tuple[datetime, datetime | None, float, bool]]:
+    return [
+        (row.starts_at, row.ends_at, row.expected_mwh, "recheck_requested_at" in row.evidence)
+        for row in OutageCandidate.objects.filter(plant=site.plant).order_by("starts_at", "pk")
+    ]
+
+
+def test_a_lower_limit_on_the_second_day_splits_a_joined_stop_like_a_fresh_scan(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    day = date(2025, 11, 26)
+    second = period(day + DAY, 93.01, 121.08)
+    site = make_capacity_site(monkeypatch, [FIRST, second, SECOND])
+    stop_at_end = [(60.0, 60.0), (60.0, 60.0), (60.0, 0.0), (60.0, 0.0)]
+    weak_then_stop = [(60.0, 15.0), (60.0, 0.0), (60.0, 0.0), (60.0, 60.0)]
+    scan_days(monkeypatch, {day: stop_at_end, day + DAY: weak_then_stop})
+    scan = solcast_scan(site)
+    scan_through(scan, day)
+    scan_through(scan, day + DAY)
+    first_stop = datetime.combine(day, time(11), UTC)
+    recovered = datetime.combine(day + DAY, time(12), UTC)
+    assert candidates(site) == [(first_stop, recovered, 225.0, False)]
+    response = site.save("correct", entry=2, **(second | {"export_limit_mw": 35}))
+    assert response.status_code == 200, response.content
+    scan_through(scan, day)
+    scan_through(scan, day + DAY)
+    after_change = candidates(site)
+    assert after_change == [
+        (first_stop, recovered, 90.0, False),
+        (datetime.combine(day + DAY, time(10), UTC), recovered, 70.0, False),
+    ]
+    OutageCandidateEvidence.objects.filter(candidate__plant=site.plant).delete()
+    OutageCandidate.objects.filter(plant=site.plant).delete()
+    fresh = solcast_scan(site)
+    scan_through(fresh, day)
+    scan_through(fresh, day + DAY)
+    assert candidates(site) == after_change
+
+
 def test_stored_outage_evidence_needs_a_positive_declared_panel_capacity(
     capacity_site: CapacitySite,
 ) -> None:
