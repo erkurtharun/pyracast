@@ -8,6 +8,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from allauth.account.utils import user_pk_to_url_str
 from allauth.mfa.models import Authenticator
 from allauth.mfa.recovery_codes.internal.auth import RecoveryCodes
 from django.contrib.auth.models import User
@@ -15,6 +16,7 @@ from django.db import transaction
 from django.http import HttpRequest
 from django.test import Client, RequestFactory
 from django.urls import reverse
+from fido2.utils import websafe_encode
 from fido2.webauthn import AuthenticatorData
 
 from pyracast.accounts import passkey_ceremony, security
@@ -375,8 +377,10 @@ def test_only_the_platform_administrator_reaches_operator_passkey_routes(role: s
                 WorkspaceRole.ADMIN if role == "workspace-admin" else WorkspaceRole.VIEWER
             )
             Membership.objects.create(user=user, tenant=tenant, role=membership_role)
-        client.force_login(user)
+        with_totp(user)
+        client = session(user, Authenticator.objects.get(user=user), confirmed=True)
     initial = proofs(client)
+    assert role == "anonymous" or initial
     for address in (LIST, NEW, VERIFY, removal(key)):
         for response in (client.get(address), console_post(client, address, {})):
             assert response.status_code == 302
@@ -388,7 +392,8 @@ def test_only_the_platform_administrator_reaches_operator_passkey_routes(role: s
             target = urlsplit(redirect["Location"])
             assert target.path == "/app/"
             assert parse_qs(target.query) == ({"next": [address]} if role == "anonymous" else {})
-    assert list(Authenticator.objects.values_list("pk", flat=True)) == [key.pk]
+    passkeys = Authenticator.objects.filter(type=Authenticator.Type.WEBAUTHN)
+    assert list(passkeys.values_list("pk", flat=True)) == [key.pk]
     assert proofs(client) == initial
 
 
@@ -439,6 +444,47 @@ def test_refused_passkey_registration_keeps_the_bridge(
     assert result.status_code == (409 if refusal == "expired" else 400)
     assert factors(user) == ["totp"]
     assert finish(client, {}).status_code == 409
+
+
+def test_a_registration_sent_as_the_verifying_use_is_refused_once(
+    events: Callable[[], list[dict[str, Any]]],
+) -> None:
+    client, user, _, _ = bridge(codes=True)
+    device = PasskeyDevice()
+    staged = staged_options(client, device)
+    registration = PasskeyDevice().registration(
+        {
+            "user": {"id": websafe_encode(user_pk_to_url_str(user).encode())},
+            "rp": {"id": staged["rpId"]},
+            "challenge": staged["challenge"],
+        }
+    )
+    assert finish(client, registration).status_code == 400
+    assert factors(user) == ["recovery_codes", "totp"]
+    assert len(failures(events, "mfa_failed")) == 1
+    assert finish(client, device.assertion(staged)).status_code == 409
+
+
+def malformed(client: Client, path: str) -> Any:
+    token = client.get("/api/session/").json()["csrf_token"]
+    return client.post(AUTH + path, "{", content_type="application/json", HTTP_X_CSRFTOKEN=token)
+
+
+@pytest.mark.parametrize("password_first", [False, True])
+def test_a_malformed_passkey_answer_is_refused_once(
+    password_first: bool, events: Callable[[], list[dict[str, Any]]]
+) -> None:
+    signed_in, user, _, device = passkey_operator()
+    client, path, event = signed_in, CONFIRM, "reauthentication_failed"
+    if password_first:
+        client, path, event = browser(), SECOND, "mfa_failed"
+        pending = submit(client, "auth/login", {"email": user.email, "password": PASSWORD})
+        assert pending.status_code == 401
+    options = requested(client, path)
+    assert malformed(client, path).status_code == 400
+    lines = failures(events, event)
+    assert [line["user_id"] for line in lines] == [user.pk]
+    assert submit(client, path, {"credential": device.assertion(options)}).status_code == 409
 
 
 @pytest.mark.parametrize(
@@ -540,11 +586,26 @@ def test_the_only_passkey_cannot_be_removed() -> None:
     response = client.get(LIST)
     assert response.status_code == 200
     assert removal(key).encode() not in response.content
+    assert re.search(rb"Added \d{1,2} \w{3} \d{4}, \d\d:\d\d UTC", response.content)
     assert device.verify(client, CONFIRM).status_code == 200
     response = console_post(client, removal(key), {})
     assert response.status_code == 400
     assert b"Add another passkey first." in response.content
     assert Authenticator.objects.filter(pk=key.pk).exists()
+
+
+def kept_key_asked(response: Any) -> bool:
+    return (
+        response.status_code == 403
+        and b"Confirm with a passkey you" in response.content
+        and b'data-passkey-action="removal"' in response.content
+    )
+
+
+def fresh_for(response: Any) -> int:
+    match = re.search(rb'data-passkey-fresh-for="(\d+)"', response.content)
+    assert match is not None
+    return int(match[1])
 
 
 def test_removal_requires_confirmation_with_a_passkey_that_stays(
@@ -555,12 +616,21 @@ def test_removal_requires_confirmation_with_a_passkey_that_stays(
     kept_device.seed(user, "Phone")
     other = session(user, first)
     assert session_user(other) == user.pk
+    unproven = browser()
+    unproven.force_login(user)
+    with_proof(unproven, user, "mfa", age=3600, reauthenticated=True, type=first.type, id=first.pk)
+    assert confirmed_page(unproven.get(removal(first)))
+    assert confirmed_page(console_post(unproven, removal(first), {}))
+    stale = console_post(client, removal(first), {})
+    assert kept_key_asked(stale)
+    assert fresh_for(stale) == 0
     assert first_device.verify(client, CONFIRM).status_code == 200
+    assert fresh_for(client.get(removal(first))) == 0
     denied = console_post(client, removal(first), {})
-    assert confirmed_page(denied)
-    assert b"Confirm with a passkey you" in denied.content
+    assert kept_key_asked(denied)
     assert Authenticator.objects.filter(pk=first.pk).exists()
     assert kept_device.verify(client, CONFIRM).status_code == 200
+    assert fresh_for(client.get(removal(first))) > 0
     assert console_post(client, removal(first), {}).status_code == 302
     assert not Authenticator.objects.filter(pk=first.pk).exists()
     assert session_user(other) is None

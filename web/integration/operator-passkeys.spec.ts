@@ -20,6 +20,13 @@ async function addPasskey(page: Page, label: string) {
     ).toBeVisible();
 }
 
+async function signInWithPasskey(page: Page) {
+    await page.goto(passkeys);
+    await page.getByRole("button", { name: "Sign out", exact: true }).click();
+    await page.getByRole("button", { name: "Sign in with a passkey" }).click();
+    await expect(page).toHaveURL("/admin/");
+}
+
 async function checkConsole(page: Page, language: string) {
     await expect(page.locator("html")).toHaveAttribute("lang", language);
     await expect(page.locator("script:not([src])")).toHaveCount(0);
@@ -45,16 +52,20 @@ test("the operator adds, confirms with and removes passkeys under the console po
     const violations = await recordCspViolations(page);
     const cdp = await context.newCDPSession(page);
     await cdp.send("WebAuthn.enable");
-    await cdp.send("WebAuthn.addVirtualAuthenticator", {
-        options: {
-            protocol: "ctap2",
-            transport: "internal",
-            hasResidentKey: true,
-            hasUserVerification: true,
-            isUserVerified: true,
-            automaticPresenceSimulation: true,
-        },
-    });
+    const addAuthenticator = async () =>
+        (
+            await cdp.send("WebAuthn.addVirtualAuthenticator", {
+                options: {
+                    protocol: "ctap2",
+                    transport: "internal",
+                    hasResidentKey: true,
+                    hasUserVerification: true,
+                    isUserVerified: true,
+                    automaticPresenceSimulation: true,
+                },
+            })
+        ).authenticatorId;
+    const phone = await addAuthenticator();
     await page.addInitScript(() => {
         Object.defineProperty(
             PublicKeyCredential,
@@ -84,9 +95,7 @@ test("the operator adds, confirms with and removes passkeys under the console po
         page.getByRole("link", { name: "Add a passkey" }),
     ).toBeVisible();
     await addPasskey(page, name);
-    await page.getByRole("button", { name: "Sign out", exact: true }).click();
-    await page.getByRole("button", { name: "Sign in with a passkey" }).click();
-    await expect(page).toHaveURL("/admin/");
+    await signInWithPasskey(page);
 
     const workspace =
         "/admin/workspaces/" + process.env.BROWSER_OPERATOR_TENANT + "/";
@@ -109,7 +118,16 @@ test("the operator adds, confirms with and removes passkeys under the console po
     await expect(start).toBeFocused();
     await expect(page.getByLabel(/^Reason/)).toHaveValue(reason);
     expect(entryRequests).toEqual([]);
+    await page.evaluate(() =>
+        document.body.removeAttribute("data-dismiss-passkey"),
+    );
+    await start.click();
+    await expect(page).toHaveURL(
+        "/app/w/" + process.env.BROWSER_OPERATOR_TENANT + "/",
+    );
+    expect(entryRequests).toEqual(["POST"]);
 
+    await signInWithPasskey(page);
     await page.goto("/admin/settings/");
     const limit = page.locator('[name="max_recipients"]');
     await limit.fill("6");
@@ -123,16 +141,16 @@ test("the operator adds, confirms with and removes passkeys under the console po
     await save.click();
     await expect(limit).toHaveValue("6");
 
-    await page.goto(workspace);
-    await page.getByLabel(/^Reason/).fill(reason);
-    await start.click();
-    await expect(page).toHaveURL(
-        "/app/w/" + process.env.BROWSER_OPERATOR_TENANT + "/",
-    );
-    expect(entryRequests).toEqual(["POST"]);
-
+    // The phone is lost: the computer adds its own passkey and alone signs in, confirms and
+    // removes the phone's.
+    await cdp.send("WebAuthn.removeVirtualAuthenticator", {
+        authenticatorId: phone,
+    });
+    await addAuthenticator();
     await page.goto(passkeys);
     await addPasskey(page, "Computer");
+    await signInWithPasskey(page);
+    await page.goto(passkeys);
     const removal = await page
         .getByRole("link", { name: "Remove " + name, exact: true })
         .getAttribute("href");
