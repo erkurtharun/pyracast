@@ -496,7 +496,7 @@ const sorted = (ids: Iterable<number>) =>
 const sameIds = (left: number[], right: number[]) =>
     sorted(left).join() === sorted(right).join();
 const verifiedOf = (person: ReminderPerson) =>
-    person.verified ?? [person.primary];
+    (person.verified ?? [person.primary]).filter((address) => address.trim());
 
 const LOCAL = /^[A-Za-z0-9_+-]+(?:\.[A-Za-z0-9_+-]+)*$/;
 const LABEL = /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/;
@@ -586,20 +586,20 @@ function read(persons: ReminderPerson[]): People {
     for (const person of [...persons].sort(
         (a, b) => a.membership - b.membership,
     )) {
+        const verified = verifiedOf(person);
         const own = identity(person.primary);
         if (
             person.active !== false &&
-            verifiedOf(person).some((address) => identity(address) === own)
+            verified.some((address) => identity(address) === own)
         )
             grouped.set(own, [...(grouped.get(own) ?? []), person]);
-        for (const address of [person.primary, ...verifiedOf(person)])
-            if (address.trim())
-                holders.set(
-                    identity(address),
-                    (holders.get(identity(address)) ?? new Set()).add(
-                        person.membership,
-                    ),
-                );
+        for (const address of verified)
+            holders.set(
+                identity(address),
+                (holders.get(identity(address)) ?? new Set()).add(
+                    person.membership,
+                ),
+            );
     }
     const members = [...grouped.values()].map((found) => ({
         address: found[0]!.primary,
@@ -1346,9 +1346,7 @@ export async function reminderApi(page: Page, options: ReminderOptions = {}) {
             if (!person) return;
             persons.splice(index, 1);
             if (!store.saved) return;
-            const keys = new Set(
-                [person.primary, ...verifiedOf(person)].map(identity),
-            );
+            const keys = new Set(verifiedOf(person).map(identity));
             const held = new Set(persons.flatMap(verifiedOf).map(identity));
             const rows = store.rows.flatMap((row) => {
                 const key = identity(row.address);

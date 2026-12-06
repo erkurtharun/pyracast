@@ -217,6 +217,7 @@
         "inboxCount": "Inbox{unread, plural, =0 {} other {, # unread}}{pending, plural, =0 {} other {, # to review}}",
         "workspaceUnavailable": "You do not have access to this workspace.",
         "emailChangeSignsOut": "Other devices are signed out once the new address is verified.",
+        "emailChangeForecastRecipients": "If your current address is on a forecast email list in one of your workspaces, confirming changes it to your new address on that list.",
         "emailCodeSentTo": "Enter the code sent to {email}. It is valid for 10 minutes.",
         "emailCodeResent": "A new code was sent.",
         "sendCodeAgain": "Send code again",

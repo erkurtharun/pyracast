@@ -340,6 +340,7 @@ function RecipientSection({
         return `${stored} · ${effective}`;
     };
     const { prefix, focusRow } = useRowFocus(form.rows);
+    const addressHintId = `${prefix}-address-hint`;
     const added = new Map(
         addresses.added.map((item) => [identity(item.address), item]),
     );
@@ -455,6 +456,11 @@ function RecipientSection({
                 </details>
             )}
             <p className="recipient-label">{t("otherAddresses")}</p>
+            {manage && (
+                <p className="fine" id={addressHintId}>
+                    {t("sharedAddressHint")}
+                </p>
+            )}
             {!manage && (
                 <ul className={styles.members}>
                     {addresses.added.map((item) => (
@@ -473,6 +479,8 @@ function RecipientSection({
             )}
             {manage &&
                 form.rows.map((row, index) => {
+                    const id = `${prefix}-${row.id}`;
+                    const roleHintId = `${id}-role`;
                     const key = typedIdentity(row.text);
                     const item = added.get(key);
                     const member = members.get(key);
@@ -481,13 +489,10 @@ function RecipientSection({
                     return (
                         <div className={styles.entry} key={row.id}>
                             <div className="recipient-row">
-                                <label
-                                    className="field"
-                                    htmlFor={`${prefix}-${row.id}`}
-                                >
+                                <label className="field" htmlFor={id}>
                                     {t("emailAddress", { index: index + 1 })}
                                     <input
-                                        id={`${prefix}-${row.id}`}
+                                        id={id}
                                         name="recipients"
                                         type="email"
                                         autoCapitalize="none"
@@ -495,8 +500,8 @@ function RecipientSection({
                                         value={row.text}
                                         aria-describedby={
                                             pending
-                                                ? `${prefix}-${row.id}-role`
-                                                : undefined
+                                                ? `${addressHintId} ${roleHintId}`
+                                                : addressHintId
                                         }
                                         onChange={(event) => {
                                             const text = event.target.value;
@@ -556,10 +561,7 @@ function RecipientSection({
                                     </div>
                                 )}
                             {pending && (
-                                <p
-                                    className="fine"
-                                    id={`${prefix}-${row.id}-role`}
-                                >
+                                <p className="fine" id={roleHintId}>
                                     {t("roleOnceSaved")}
                                 </p>
                             )}

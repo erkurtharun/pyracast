@@ -1,5 +1,4 @@
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any, ClassVar
 
@@ -26,13 +25,14 @@ from pyracast.notifications.models import (
     RecipientRole,
     ReminderMemberRole,
     ReminderRecipient,
+    ReminderRecipientTie,
     ReminderSchedule,
 )
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.regions.models import AuditEvent, Region
 from pyracast.trash import RETENTION, purge_expired, trash_region
-from tests.support.concurrency import committed_elsewhere, paused_in
+from tests.support.concurrency import behind_open_transaction, paused_in
 from tests.support.domain import NOW, System, make_system
 from tests.support.notification_groups import member
 from tests.support.notification_transmission import replying
@@ -327,6 +327,8 @@ def test_departure_distinguishes_another_verified_holder_from_the_leaving_addres
     if case != "tied":
         EmailAddress.objects.create(user=alice, email=address, verified=True, primary=False)
     row = ReminderRecipient.objects.get(schedule=schedule_of(system), address=address)
+    if case == "tied elsewhere":
+        ReminderRecipientTie.objects.create(recipient=row, membership_id=membership(bob))
     expected_ties = [membership(bob)] if case == "tied elsewhere" else bound
     assert tied_to(row) == set(expected_ties)
     assert_send(system, ([address], [EXT], []), 0)
@@ -418,21 +420,6 @@ def test_a_departure_writes_no_choice_and_the_remaining_holder_keeps_a_shared_ke
         assert_send(system, ([ADMIN, other], [], []), 2)
         assert schedule_snapshot(main) == before
     assert stored_roles(main) == ({} if typed else {bob_id: "to"})
-
-
-@contextmanager
-def after_recipient_read(action: Callable[[], object]) -> Iterator[list[bool]]:
-    fired: list[bool] = []
-
-    def run(execute: Callable[..., Any], sql: str, *args: Any) -> Any:
-        result = execute(sql, *args)
-        if not fired and "account_emailaddress" in sql and "translate(" in sql:
-            fired.append(True)
-            action()
-        return result
-
-    with connection.execute_wrapper(run):
-        yield fired
 
 
 @pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
@@ -583,6 +570,7 @@ def test_a_departure_deletes_only_the_leaving_tie_of_a_row_tied_to_another_membe
     EmailAddress.objects.create(user=bob, email=ops, verified=True)
     schedule = schedule_of(system)
     row = ReminderRecipient.objects.get(schedule=schedule, address=ops)
+    ReminderRecipientTie.objects.create(recipient=row, membership_id=membership(dan))
     assert tied_to(row) == {membership(alice), membership(dan)}
     assert_send(system, ([supplier], [], [ops]), 0)
     queued = queued_on(system, 1)
@@ -639,9 +627,12 @@ def test_a_departure_writes_no_typed_choice_and_a_resting_to_counts_again(
         recipients=[ACE],
         address_roles=[{"address": ACE, "role": "to", "memberships": []}],
     )
+    row = ReminderRecipient.objects.get(schedule=schedule_of(system), address=ACE)
     if dave is not None:
         moved(dave, "dave@example.com")
         EmailAddress.objects.filter(user=dave).update(verified=True)
+        ReminderRecipientTie.objects.create(recipient=row, membership_id=membership(dave))
+    assert tied_to(row) == ({membership(dave)} if dave is not None else set())
     carol = member(system, CAROL)
     chosen(schedule_of(system), carol, RecipientRole.BCC)
     moved(carol, UPPER)
@@ -858,18 +849,18 @@ def test_a_purge_of_a_trashed_region_of_the_workspace_waits_for_an_erasure(
     _, alice, schedule_id = a_trashed_region_whose_visible_schedule_holds_only_a_choice_of(
         monkeypatch
     )
-    forgetting = erasure._forget_recipients
+    erase_recipients = recipient_rows.erase_account_recipients
 
-    def observed(*args: Any) -> None:
+    def observed(*args: Any) -> dict[str, int]:
         Purge.blocked.extend(waiting_on_this_transaction())
-        forgetting(*args)
+        return erase_recipients(*args)
 
-    monkeypatch.setattr(erasure, "_forget_recipients", observed)
+    monkeypatch.setattr(erasure, "erase_account_recipients", observed)
 
     erased, purged = paused_in(
         monkeypatch,
         erasure,
-        "_forget_recipients",
+        "erase_account_recipients",
         lambda: erase_account(alice.pk, execute=True),
         lambda: purge_expired(NOW + RETENTION),
     )
@@ -1174,24 +1165,33 @@ def test_a_save_refuses_a_changed_disclosure_or_a_deleted_typed_row(
 @pytest.mark.parametrize("departure", DEPARTURES)
 @pytest.mark.parametrize("when", ["before the read", "after the read", "after the commit"])
 def test_a_confirmation_around_an_unrelated_departure_keeps_the_default_copy(
-    departure: Departure, when: str
+    departure: Departure, when: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     system, alice, bob = workspace()
     save(system)
     assert_send(system, ([ADMIN], [ALICE, BOB], []), 0)
     confirm = pending_address_change(bob, BOB_NEW)
 
+    def depart() -> bool:
+        return departure(system, alice)
+
     if when == "before the read":
-        confirm()
-    if when == "after the read":
-        with after_recipient_read(lambda: committed_elsewhere(confirm)) as fired:
-            assert departure(system, alice)
-        assert fired
+        _, departed = behind_open_transaction(confirm, depart)
+    elif when == "after the read":
+        departed, _ = paused_in(
+            monkeypatch,
+            recipient_rows,
+            "plan_departure",
+            depart,
+            confirm,
+            after=True,
+            require_blocking=True,
+        )
     else:
-        assert departure(system, alice)
-    if when == "after the commit":
+        departed = depart()
         confirm()
 
+    assert departed
     assert stored_roles(schedule_of(system)) == {}
     assert_send(system, ([ADMIN], [BOB_NEW], []), 1)
 

@@ -68,6 +68,7 @@ from pyracast.notifications import outbox
 from pyracast.notifications.models import (
     DeliveryRecipient,
     NotificationDelivery,
+    NotificationDeliveryStatus,
     ReminderRecipient,
     ReminderRecipientTie,
     ReminderSchedule,
@@ -600,10 +601,20 @@ def test_erasure_leaves_no_personal_data_and_keeps_the_history_that_points_at_th
         "usersessions_usersession.user_agent",
     ]
     revisions = dict(ReminderSchedule.objects.values_list("pk", "revision"))
+    remaining_recipients = set(
+        ReminderRecipient.objects.filter(
+            address__in=[COLLEAGUE, KEPT_ADDRESS, REMOVED]
+        ).values_list("pk", "address")
+    )
+    remaining_delivery = DeliveryRecipient.objects.get(address=COLLEAGUE)
 
     erasure_result = erase_account(person.pk, execute=True)
 
-    assert rows_holding(PERSONAL) == []
+    assert rows_holding(tuple(value for value in PERSONAL if value != REMOVED)) == []
+    assert rows_holding((REMOVED,)) == [
+        "notifications_reminderrecipient.address",
+        "notifications_reminderrecipient.key",
+    ]
     assert bystanders_left() == seed.bystanders
     after = pointing_at(person)
     assert {relation: after[relation] for relation in ERASED} == dict.fromkeys(ERASED, 0)
@@ -649,11 +660,10 @@ def test_erasure_leaves_no_personal_data_and_keeps_the_history_that_points_at_th
     assert not EmailConfirmation.objects.exists()
     assert not SocialToken.objects.exists()
     assert NotificationDelivery.objects.get().prepared_message is not None
-    assert sorted(ReminderRecipient.objects.values_list("address", flat=True)) == [
-        COLLEAGUE,
-        KEPT_ADDRESS,
+    assert set(ReminderRecipient.objects.values_list("pk", "address")) == remaining_recipients
+    assert list(DeliveryRecipient.objects.values_list("pk", "address")) == [
+        (remaining_delivery.pk, COLLEAGUE)
     ]
-    assert list(DeliveryRecipient.objects.values_list("address", flat=True)) == [COLLEAGUE]
     assert dict(ReminderSchedule.objects.values_list("pk", "revision")) == {
         pk: revision + 1 for pk, revision in revisions.items()
     }
@@ -671,7 +681,7 @@ def test_erasure_leaves_no_personal_data_and_keeps_the_history_that_points_at_th
         "mfa.Authenticator": 1,
         "notifications.DeliveryRecipient": 1,
         "notifications.OutboundMail": 6,
-        "notifications.ReminderRecipient": 4,
+        "notifications.ReminderRecipient": 3,
         "notifications.ReminderRecipientTie": 2,
         "notifications.ReminderSchedule": 2,
         "sessions.Session": 6,
@@ -746,7 +756,7 @@ def test_erasure_deletes_only_mail_and_cache_entries_that_hold_the_exact_address
     ) == (2, 2)
 
 
-def test_erasure_follows_the_earlier_addresses_of_the_account_everywhere() -> None:
+def test_erasure_follows_earlier_addresses_for_identity_cleanup() -> None:
     person = person_with("now@example.com")
     tenant, inviter = administered_workspace()
     membership = Membership.objects.create(tenant=tenant, user=person)
@@ -788,8 +798,21 @@ def test_erasure_follows_the_earlier_addresses_of_the_account_everywhere() -> No
             outbound(OutboundMailKind.PASSWORD_RESET, "first@example.com", {}, finished=True).pk
         },
     }
-    ReminderRecipient.objects.create(
+    independent = ReminderRecipient.objects.create(
         schedule=schedule, address="gone@example.com", key="gone@example.com"
+    )
+    sent = NotificationDelivery.objects.create(
+        schedule=schedule,
+        scheduled_for=NOW,
+        available_at=NOW,
+        region_revision=region.revision,
+        preparation_deadline=NOW,
+        status=NotificationDeliveryStatus.SENT,
+        transmit_started_at=NOW,
+        sent_at=NOW,
+    )
+    recorded = DeliveryRecipient.objects.create(
+        delivery=sent, address=independent.address, key=independent.key, role="cc"
     )
     AuthenticationCacheEntry.objects.create(
         cache_key="provider-login:gone", value={"email": "GONE@example.com"}, expires=None
@@ -808,11 +831,29 @@ def test_erasure_follows_the_earlier_addresses_of_the_account_everywhere() -> No
         "bystander-reset", {PASSWORD_RESET_VERIFICATION_SESSION_KEY: {"email": "x@example.com"}}
     )
 
-    erase_account(person.pk, execute=True)
+    dry_run = erase_account(person.pk, execute=False)
+    assert ReminderRecipient.objects.filter(pk=recipient.pk).exists()
+    assert erase_account(person.pk, execute=True) == dry_run
 
     assert not WorkspaceInvitation.objects.filter(pk__in=held["invitations"]).exists()
     assert list(OutboundMail.objects.values_list("pk", flat=True)) == [bystander.pk]
-    assert not ReminderRecipient.objects.exists()
+    assert list(ReminderRecipient.objects.values_list("pk", "address")) == [
+        (independent.pk, independent.address)
+    ]
+    assert list(DeliveryRecipient.objects.values_list("pk", "address", "role", "revoked")) == [
+        (recorded.pk, independent.address, "cc", False)
+    ]
+    assert ReminderSchedule.objects.get(pk=schedule.pk).revision == schedule.revision + 1
+    assert {
+        label: count
+        for label, count in dry_run.changes.items()
+        if label.startswith("notifications.")
+    } == {
+        "notifications.OutboundMail": 4,
+        "notifications.ReminderRecipient": 1,
+        "notifications.ReminderRecipientTie": 1,
+        "notifications.ReminderSchedule": 1,
+    }
     assert not AuthenticationCacheEntry.objects.exists()
     assert list(Session.objects.values_list("session_key", flat=True)) == ["bystander-reset"]
 
@@ -904,15 +945,6 @@ def test_an_earlier_address_another_account_holds_verified_keeps_its_rows(
     assert dry_run.addresses_left_out == 1
 
 
-NO_ADDRESS_ROWS: dict[str, set[Any]] = {
-    "sessions": set(),
-    "mail": set(),
-    "cache": set(),
-    "invitations": set(),
-    "recipients": set(),
-}
-
-
 @pytest.mark.parametrize("claim", ["account_address", "unverified_row"])
 @pytest.mark.parametrize("claimed", ["earlier", "own"])
 def test_an_unverified_claim_never_keeps_an_address_out_of_erasure(
@@ -938,12 +970,23 @@ def test_an_unverified_claim_never_keeps_an_address_out_of_erasure(
         {"from_email": earlier, "to_email": current},
         finished=True,
     )
-    address_rows(earlier, "earlier", tenant, inviter)
+    notice_destination = address_rows(earlier, "earlier", tenant, inviter)
     address_rows(current, "own", tenant, inviter)
+    own_schedule = ReminderRecipient.objects.get(key=current).schedule_id
+    revisions = dict(ReminderSchedule.objects.values_list("pk", "revision"))
 
     erased = erase_account(person.pk, execute=True)
 
-    assert address_rows_left() == NO_ADDRESS_ROWS
+    assert address_rows_left() == {
+        "sessions": set(),
+        "mail": set(),
+        "cache": set(),
+        "invitations": set(),
+        "recipients": notice_destination["recipients"],
+    }
+    assert dict(ReminderSchedule.objects.values_list("pk", "revision")) == (
+        revisions | {own_schedule: revisions[own_schedule] + 1}
+    )
     assert (
         User.objects.filter(pk=claimant.pk).values().get(),
         list(EmailAddress.objects.filter(user=claimant).values()),
@@ -1218,17 +1261,11 @@ def test_a_password_reset_typed_with_a_capital_the_database_cannot_lower_is_eras
 def test_a_reminder_entry_typed_in_other_letter_case_stays_only_while_another_account_verifies_it(
     verified: bool,
 ) -> None:
-    earlier, current = "Held.Later@Example.com", "moved.on@example.com"
-    person = person_with(current)
+    spelling = "Held.Later@Example.com"
+    person = person_with(spelling.upper())
     tenant, _inviter = administered_workspace()
     Membership.objects.create(tenant=tenant, user=person)
     newcomer = User.objects.create_user(username="newcomer", email="newcomer@example.com")
-    outbound(
-        OutboundMailKind.EMAIL_CHANGED,
-        earlier.lower(),
-        {"from_email": earlier.lower(), "to_email": current},
-        finished=True,
-    )
     schedule = ReminderSchedule.objects.create(
         region=Region.objects.create(
             tenant=tenant, name="Site", latitude=38, longitude=27, timezone="Europe/Istanbul"
@@ -1236,7 +1273,7 @@ def test_a_reminder_entry_typed_in_other_letter_case_stays_only_while_another_ac
         effective_from=NOW,
     )
     entry = ReminderRecipient.objects.create(
-        schedule=schedule, address=earlier, key=recipient_key(earlier)
+        schedule=schedule, address=spelling, key=recipient_key(spelling)
     )
     revision = ReminderSchedule.objects.get(pk=schedule.pk).revision
 
@@ -1244,13 +1281,13 @@ def test_a_reminder_entry_typed_in_other_letter_case_stays_only_while_another_ac
         Tenant.objects.select_for_update().get(pk=tenant.pk)
         if verified:
             EmailAddress.objects.create(
-                user=newcomer, email=earlier.lower(), primary=True, verified=True
+                user=newcomer, email=spelling.lower(), primary=True, verified=True
             )
 
     behind_open_transaction(verify, lambda: erase_account(person.pk, execute=True))
 
     assert list(ReminderRecipient.objects.values_list("pk", "address")) == (
-        [(entry.pk, earlier)] if verified else []
+        [(entry.pk, spelling)] if verified else []
     )
     assert ReminderSchedule.objects.get(pk=schedule.pk).revision == revision + (
         0 if verified else 1
@@ -1465,6 +1502,7 @@ def test_an_audit_entry_on_a_region_erasure_holds_is_recorded_while_its_actor_is
 ) -> None:
     platform_administrator("remaining-admin")
     person = platform_administrator("erased-admin")
+    EmailAddress.objects.create(user=person, email=person.email, primary=True, verified=True)
     tenant, _inviter = administered_workspace()
     region = Region.objects.create(
         tenant=tenant, name="Reminded", latitude=38, longitude=27, timezone="Europe/Istanbul"
@@ -1481,7 +1519,7 @@ def test_an_audit_entry_on_a_region_erasure_holds_is_recorded_while_its_actor_is
     erased, (audited, actor_active_at_audit) = paused_in(
         monkeypatch,
         erasure,
-        "_forget_recipients",
+        "erase_account_recipients",
         lambda: erase_account(person.pk, execute=True),
         audit_and_see_actor,
     )
@@ -1512,7 +1550,7 @@ def test_an_administrator_assignment_reaching_a_workspace_erasure_holds_waits_fo
     erased, refused = paused_in(
         monkeypatch,
         erasure,
-        "_forget_recipients",
+        "erase_account_recipients",
         lambda: erase_account(person.pk, execute=True),
         lambda: refusal(
             lambda: reassign_workspace_admin(
@@ -1554,7 +1592,7 @@ def test_a_reminder_change_to_a_region_erasure_is_clearing_waits_for_it(
     erased, refused = paused_in(
         monkeypatch,
         erasure,
-        "_forget_recipients",
+        "erase_account_recipients",
         lambda: erase_account(person.pk, execute=True),
         lambda: refusal(
             lambda: configure(["reminded.during@example.com", COLLEAGUE], schedule.revision)

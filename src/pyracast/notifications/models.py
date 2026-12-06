@@ -101,6 +101,7 @@ class ReminderRecipient(models.Model):
     # `recipients.recipient_key(address)`, the identity: for uniqueness and departure selection.
     key = models.TextField()
     role = models.CharField(max_length=3, choices=RecipientRole, blank=True, default="")
+    address_only_bcc = models.BooleanField(default=False)
     # Plain membership ids, like the ties: the address's members when its To or Cc was chosen.
     role_members = ArrayField(models.BigIntegerField(), blank=True, default=list)
 
@@ -109,6 +110,10 @@ class ReminderRecipient(models.Model):
         constraints = (
             models.UniqueConstraint(fields=("schedule", "key"), name="%(class)s_schedule_key_uniq"),
             choices_check("role", RecipientRole, blank=True),
+            models.CheckConstraint(
+                condition=models.Q(address_only_bcc=False) | models.Q(role=RecipientRole.BCC),
+                name="%(class)s_address_only_bcc_chk",
+            ),
             models.CheckConstraint(
                 condition=models.Q(models.lookups.Exact(Cardinality("role_members"), 0))
                 | models.Q(
@@ -320,10 +325,7 @@ class NotificationDelivery(models.Model):
 
 
 class DeliveryRecipient(models.Model):
-    """A candidate address of one delivery. The claim and the transmit marker delete the rows they
-    exclude, so after the marker the rows are the envelope and `role` is the header each address
-    had in that attempt; a later member removal only sets `revoked`, which keeps the address out
-    of later attempts."""
+    """After handoff, the recorded role describes that attempt. Revocation excludes safe retries."""
 
     delivery = models.ForeignKey(
         NotificationDelivery, on_delete=models.CASCADE, related_name="recipient_rows"

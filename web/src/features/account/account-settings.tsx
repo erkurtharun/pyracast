@@ -21,7 +21,10 @@ export function AccountSettings() {
             <section className="panel narrow">
                 <h2>{t("emailAddress")}</h2>
                 <p className="account-email">{user.email}</p>
-                <EmailChange email={user.email} />
+                <EmailChange
+                    email={user.email}
+                    isPlatformAccount={user.is_platform_account}
+                />
             </section>
             <AccountSecurity
                 key={`${user.id}:${user.mfa_required}`}

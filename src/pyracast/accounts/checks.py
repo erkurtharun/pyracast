@@ -98,6 +98,19 @@ def check_code_modes(**_kwargs: Any) -> list[CheckMessage]:
     ]
 
 
+@register(Tags.compatibility)
+def check_single_address_change(**_kwargs: Any) -> list[CheckMessage]:
+    if settings.ACCOUNT_CHANGE_EMAIL:
+        return []
+    return [
+        Error(
+            "An email change must replace the account's previous address.",
+            hint="Set ACCOUNT_CHANGE_EMAIL to True.",
+            id="accounts.E008",
+        )
+    ]
+
+
 @register(Tags.security, deploy=True)
 def check_authentication_origin(**_kwargs: Any) -> list[CheckMessage]:
     try:

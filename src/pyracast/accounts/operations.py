@@ -82,7 +82,7 @@ def remove_workspace_member(access: WorkspaceAccess, tenant_id: int, user_id: in
 
     addresses = list(EmailAddress.objects.filter(user_id=user_id).values_list("email", "verified"))
     primary = membership.user.email
-    forecast_addresses = {email for email, verified in addresses if verified} | {primary}
+    forecast_addresses = {email for email, verified in addresses if verified}
     remove_member_recipients(tenant_id, membership.pk, user_id, forecast_addresses)
     _revoke_removal_invitations(
         tenant_id, [email.lower() for email, _ in addresses] + [primary.lower()]

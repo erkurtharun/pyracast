@@ -12,8 +12,10 @@ from django.http import HttpRequest
 from django.test import Client, override_settings
 
 from pyracast.accounts.authorization import Member
-from pyracast.notifications.operations import configure_reminders, recipient_limit
+from pyracast.notifications.models import NotificationSettings
+from pyracast.notifications.operations import configure_reminders
 from tests.support.auth_lifecycle import PASSWORD, mailed_code, submit
+from tests.support.concurrency import row_locked_elsewhere, short_lock_timeout
 from tests.support.domain import NOW, make_system
 from tests.support.notifications import member_set, schedule_addresses
 
@@ -33,9 +35,7 @@ def pending_email_change(user: User) -> tuple[Client, str]:
 @override_settings(
     MAILERS={"default": {"BACKEND": "django.core.mail.backends.locmem.EmailBackend"}}
 )
-def test_account_email_confirmation_ignores_notification_lock_and_preserves_saved_recipients() -> (
-    None
-):
+def test_confirmation_updates_a_paused_schedule_with_the_recipient_limit_locked() -> None:
     system = make_system()
     user = system.member
     user.email = "old@example.com"
@@ -55,23 +55,15 @@ def test_account_email_confirmation_ignores_notification_lock_and_preserves_save
     )
     client, key = pending_email_change(user)
 
-    def update_email() -> int:
-        close_old_connections()
-        try:
-            return int(submit(client, "auth/email/verify", {"key": key}).status_code)
-        finally:
-            connections.close_all()
-
-    with ThreadPoolExecutor(max_workers=1) as pool, transaction.atomic():
-        recipient_limit(lock=True)
-        future = pool.submit(update_email)
-        assert future.result(timeout=10) == 200
+    with row_locked_elsewhere(NotificationSettings, 1), short_lock_timeout():
+        assert submit(client, "auth/email/verify", {"key": key}).status_code == 200
         user.refresh_from_db()
         assert user.email == "new@example.com"
-    user.refresh_from_db()
-    assert user.email == "new@example.com"
+    revision = schedule.revision
     schedule.refresh_from_db()
-    assert schedule_addresses(schedule) == ["old@example.com"]
+    assert schedule_addresses(schedule) == ["new@example.com"]
+    assert schedule.revision == revision + 1
+    assert not schedule.enabled
 
 
 @override_settings(

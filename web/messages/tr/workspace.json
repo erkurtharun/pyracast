@@ -140,6 +140,7 @@
         "workspaceMembers": "Üyeler ({count, number})",
         "noWorkspaceMembers": "Henüz üye yok.",
         "otherAddresses": "Diğer adresler",
+        "sharedAddressHint": "Bir üye giriş e-postasını değiştirirse buradaki adresi de değişir. Eski adres ortak bir posta kutusuysa ve tahminlerin oraya da gönderilmesini istiyorsanız adresi yeniden ekleyin.",
         "deliveryRecipientCount": "{count, number} alıcı",
         "lastEmail": "Son e-posta: {status} (planlanan {scheduled}).",
         "noEmailYet": "Henüz planlanmış e-posta yok.",

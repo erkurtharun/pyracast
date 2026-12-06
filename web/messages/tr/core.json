@@ -217,6 +217,7 @@
         "inboxCount": "Gelen kutusu{unread, plural, =0 {} other {, # okunmamış}}{pending, plural, =0 {} other {, # onay bekleyen}}",
         "workspaceUnavailable": "Bu çalışma alanına erişiminiz yok.",
         "emailChangeSignsOut": "Yeni adres doğrulandığında diğer cihazlarda çıkış yapılır.",
+        "emailChangeForecastRecipients": "Mevcut adresiniz çalışma alanlarınızdan birinin tahmin e-postası listesindeyse onayladığınızda listedeki adresiniz yeni adresinizle değişir.",
         "emailCodeSentTo": "{email} adresine gönderilen kodu girin. Kod 10 dakika geçerlidir.",
         "emailCodeResent": "Yeni bir kod gönderildi.",
         "sendCodeAgain": "Kodu yeniden gönder",

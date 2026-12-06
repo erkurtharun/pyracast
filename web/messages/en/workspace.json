@@ -140,6 +140,7 @@
         "workspaceMembers": "Members ({count, number})",
         "noWorkspaceMembers": "No members yet.",
         "otherAddresses": "Other addresses",
+        "sharedAddressHint": "If a member changes their sign-in email, it changes here too. If it was a shared mailbox, add it again if you still want forecasts sent there.",
         "deliveryRecipientCount": "{count, plural, one {# recipient} other {# recipients}}",
         "lastEmail": "Last email: {status} (scheduled {scheduled}).",
         "noEmailYet": "No email has been scheduled yet.",

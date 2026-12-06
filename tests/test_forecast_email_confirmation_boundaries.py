@@ -2,6 +2,7 @@ import time
 from threading import Event
 
 import pytest
+from allauth.account.internal.flows.email_verification_by_code import EmailVerificationProcess
 from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
 from django.core.mail import EmailMessage
@@ -204,6 +205,50 @@ def test_verifying_a_second_address_keeps_the_primary_forecast_destination() -> 
     assert response.status_code == 200, response.content
     assert EmailAddress.objects.get(user=user, primary=True).email == OLD
     assert EmailAddress.objects.get(user=user, email=NEW).verified
+    assert snapshot(schedule) == state
+    assert delivery_envelope(delivery) == frozen
+
+
+@pytest.mark.parametrize(
+    ("primary", "login", "retained"),
+    [
+        pytest.param(NEW, NEW, OLD.upper(), id="retained-old-key"),
+        pytest.param("ops!team@example.com", "ops!team@example.com", None, id="non-plain-primary"),
+        pytest.param(NEW, SECOND, None, id="unbacked-login"),
+        pytest.param(OLD.upper(), OLD.upper(), None, id="same-folded-primary"),
+    ],
+)
+def test_forecast_changes_require_a_persisted_replacement_of_the_previous_key(
+    primary: str, login: str, retained: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system = make_system(approved=True)
+    user = member(system, OLD)
+    schedule = save_forecast_schedule(system, [OLD, OUTSIDE])
+    delivery = queue_forecast_slot(schedule, 0)
+    state, frozen = snapshot(schedule), delivery_envelope(delivery)
+    confirm = pending_address_change(user, NEW)
+    finish = EmailVerificationProcess.finish
+
+    def finish_with_legacy_identity(process: EmailVerificationProcess) -> EmailAddress:
+        confirmed = finish(process)
+        assert confirmed is not None
+        EmailAddress.objects.filter(pk=confirmed.pk).update(email=primary)
+        User.objects.filter(pk=confirmed.user_id).update(email=login)
+        if retained is not None:
+            EmailAddress.objects.create(user_id=confirmed.user_id, email=retained)
+        return confirmed
+
+    monkeypatch.setattr(EmailVerificationProcess, "finish", finish_with_legacy_identity)
+    confirm()
+
+    user.refresh_from_db()
+    assert user.email == login
+    assert list(
+        EmailAddress.objects.filter(user=user)
+        .order_by("-primary")
+        .values_list("email", "primary", "verified")
+    ) == [(primary, True, True), *([] if retained is None else [(retained, False, False)])]
+    assert addresses(schedule) == [OLD, OUTSIDE]
     assert snapshot(schedule) == state
     assert delivery_envelope(delivery) == frozen
 

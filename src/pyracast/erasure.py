@@ -40,7 +40,7 @@ from pyracast.notifications.models import (
     DeliveryRecipient,
     ReminderRecipient,
 )
-from pyracast.notifications.recipients import plan_departure, recipient_key
+from pyracast.notifications.recipients import erase_account_recipients, recipient_keys
 from pyracast.regions.models import Region
 
 # Mail that names an address the account changed away from or removed, beside its current one.
@@ -186,27 +186,22 @@ def _mail() -> models.QuerySet[OutboundMail]:
 
 
 @dataclass(frozen=True)
-class ErasureAddresses:
-    identity: set[str]
-    forecast_keys: set[str]
+class IdentityAddresses:
+    addresses: set[str]
     left_out: int
 
 
-def _erasure_addresses(account: User) -> ErasureAddresses:
+def _identity_addresses(account: User) -> IdentityAddresses:
     current = [
         account.email,
         *EmailAddress.objects.filter(user=account).values_list("email", flat=True),
     ]
-    tied = list(
-        ReminderRecipient.objects.filter(
-            ties__membership_id__in=Membership.objects.filter(user=account).values("pk")
-        ).values_list("address", "key")
-    )
-    forecast_keys = {recipient_key(address) for address in current if address.strip()}
-    forecast_keys.update(key for _, key in tied)
+    tied = ReminderRecipient.objects.filter(
+        ties__membership_id__in=Membership.objects.filter(user=account).values("pk")
+    ).values_list("address", flat=True)
     found: set[str] = set()
     held: set[str] = set()
-    new = _normalized([*current, *(address for address, _ in tied)])
+    new = _normalized([*current, *tied])
     while new:
         held |= _held_elsewhere(account.pk, new)
         new -= held
@@ -217,13 +212,9 @@ def _erasure_addresses(account: User) -> ErasureAddresses:
             .filter(_naming(account.pk, new), kind__in=ADDRESS_HISTORY_MAIL)
             .values_list("recipient", "context")
         ):
-            values = [recipient, *(context.get(key) for key in MAIL_ADDRESS_KEYS)]
-            forecast_keys.update(
-                recipient_key(value) for value in values if isinstance(value, str) and value.strip()
-            )
-            named |= _normalized(values)
+            named |= _normalized([recipient, *(context.get(key) for key in MAIL_ADDRESS_KEYS)])
         new = named - found - held
-    return ErasureAddresses(identity=found, forecast_keys=forecast_keys, left_out=len(held))
+    return IdentityAddresses(addresses=found, left_out=len(held))
 
 
 def _refuse_administrator(account_id: int) -> None:
@@ -233,23 +224,6 @@ def _refuse_administrator(account_id: int) -> None:
         .values_list("tenant_id", flat=True)
     ):
         raise AdministersWorkspaceError(account_id, administered)
-
-
-def _forget_recipients(
-    account_id: int,
-    keys: set[str],
-    regions: Collection[int],
-    leaving: frozenset[int],
-    changes: Counter[str],
-) -> None:
-    departure = plan_departure(account_id, leaving, regions, keys)
-    changes.update(departure.apply())
-    delivered = _locked(
-        DeliveryRecipient.objects.filter(
-            key__in=departure.exclusive_keys, delivery__schedule__region_id__in=regions
-        )
-    )
-    _count(changes, DeliveryRecipient.objects.filter(pk__in=delivered).delete())
 
 
 def _forget_mail(account_id: int, addresses: Collection[str], changes: Counter[str]) -> None:
@@ -382,8 +356,10 @@ def _erase(account_id: int) -> Erasure:
         .exists()
     ):
         raise LastPlatformAdministratorError(account_id)
-    addresses = _erasure_addresses(account)
-    keys = addresses.forecast_keys
+    addresses = _identity_addresses(account)
+    keys = recipient_keys(
+        EmailAddress.objects.filter(user=account, verified=True).values_list("email", flat=True)
+    )
     memberships = dict(Membership.objects.filter(user_id=account_id).values_list("pk", "tenant_id"))
     entries = ReminderRecipient.objects.filter(
         Q(key__in=keys) | Q(ties__membership_id__in=memberships)
@@ -410,9 +386,9 @@ def _erase(account_id: int) -> Erasure:
         Region.objects.filter(pk__in=regions, tenant_id__in=list(workspaces)), no_key=True
     )
     changes: Counter[str] = Counter()
-    _forget_recipients(account_id, keys, list(locked_regions), frozenset(memberships), changes)
-    _forget_mail(account_id, addresses.identity, changes)
-    _forget_sessions(account, addresses.identity, changes)
+    changes.update(erase_account_recipients(account_id, memberships, list(locked_regions), keys))
+    _forget_mail(account_id, addresses.addresses, changes)
+    _forget_sessions(account, addresses.addresses, changes)
     _forget_identity(account_id, changes)
     staff = account.is_staff or account.is_superuser
     _anonymize(account)
@@ -428,12 +404,7 @@ def _erase(account_id: int) -> Erasure:
 
 
 def erase_account(account_id: int, *, execute: bool) -> Erasure:
-    """Anonymizes the account in place: its credentials, second factors, sessions, provider
-    identities and addresses go, as do the invitations, mail, cache entries, pending flows and
-    recipient entries that name those addresses, except an address another account holds
-    verified, and the ties of reminder entries to its memberships; history that points at the
-    account keeps pointing at it. Without `execute` the same work is
-    rolled back, so the result reports what erasure would change."""
+    """Anonymize the account in place. A dry run rolls back the same work to report its counts."""
     if is_erased(User.objects.get(pk=account_id)):
         return Erasure(account_id, {}, already_erased=True)
     # Refused before any lock, so a refused erasure waits for no account or workspace.

@@ -17,9 +17,9 @@ from pyracast.accounts.invitations import accept_workspace_invitation, invitatio
 from pyracast.accounts.models import Membership, Tenant, WorkspaceInvitation, WorkspaceRole
 from pyracast.accounts.operations import reassign_workspace_admin, remove_workspace_member
 from pyracast.erasure import erase_account
-from pyracast.errors import ConflictError
+from pyracast.errors import ConflictError, ErrorCode
 from pyracast.mail.errors import NotSentError
-from pyracast.notifications import operations, views
+from pyracast.notifications import jobs, operations, views
 from pyracast.notifications import recipients as recipient_rows
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import (
@@ -39,7 +39,7 @@ from pyracast.notifications.operations import (
 from pyracast.notifications.retention import trim_rendered_mail
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.regions.models import AuditEvent
-from tests.support.concurrency import committed_elsewhere, paused_in
+from tests.support.concurrency import behind_open_transaction, committed_elsewhere, paused_in
 from tests.support.domain import NOW, System, make_system
 from tests.support.notification_groups import member
 from tests.support.notification_transmission import OpeningBackend, replying
@@ -585,10 +585,12 @@ def test_a_save_racing_a_member_deletion_ends_without_the_members_choice(
 
 
 @pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
-def test_an_address_confirmed_after_a_saves_read_of_people_leaves_the_save_one_picture() -> None:
+@pytest.mark.parametrize("save_first", [True, False], ids=["save-first", "confirmation-first"])
+def test_settings_and_confirmation_each_read_one_committed_recipient_list(
+    save_first: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
     system, _, bob = workspace()
     confirm = pending_address_change(bob, "bob.new@example.com")
-    hook = StatementHook("account_emailaddress", lambda: committed_elsewhere(confirm))
     settings: dict[str, Any] = {
         "enabled": True,
         "recipients": ["bob@example.com"],
@@ -603,20 +605,32 @@ def test_an_address_confirmed_after_a_saves_read_of_people_leaves_the_save_one_p
     }
     digest = disclosed(system.member, system.tenant.pk, system.region.pk, **settings)
 
-    with after_statement(hook):
-        schedule = configure_reminders(
+    def save() -> ReminderSchedule:
+        return configure_reminders(
             Member(system.member), system.tenant.pk, system.region.pk, disclosure=digest, **settings
         )
 
-    assert hook.fired
+    if not save_first:
+        with pytest.raises(ConflictError) as conflict:
+            behind_open_transaction(confirm, save)
+        assert conflict.value.code == ErrorCode.REMINDER_SCHEDULE_CHANGED
+        assert User.objects.get(pk=bob.pk).email == "bob.new@example.com"
+        assert not ReminderSchedule.objects.filter(region=system.region).exists()
+        assert events(system) == []
+        return
+
+    schedule, _ = paused_in(
+        monkeypatch, operations, "workspace", save, confirm, after=True, require_blocking=True
+    )
     assert User.objects.get(pk=bob.pk).email == "bob.new@example.com"
-    assert ties(schedule) == {"bob@example.com": [membership(bob)]}
-    assert list(ReminderRecipient.objects.values_list("role", "role_members")) == [
-        ("to", [membership(bob)])
+    assert ties(schedule) == {"bob.new@example.com": [membership(bob)]}
+    assert list(ReminderRecipient.objects.values_list("address", "role", "role_members")) == [
+        ("bob.new@example.com", "to", [membership(bob)])
     ]
     assert stored_roles(system)[1] == {"bob.new@example.com": "cc"}
     assert events(system) == [
-        {"schedule_revision": 1, "visible_recipients": 3, "visible_outside": 0}
+        {"schedule_revision": 1, "visible_recipients": 3, "visible_outside": 0},
+        {"schedule_revision": 2, "visible_recipients": 3, "visible_outside": 0},
     ]
 
 
@@ -1414,33 +1428,30 @@ def test_a_member_tied_to_a_hidden_typed_row_stays_hidden_at_a_new_address() -> 
 
 
 @pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
-def test_an_address_change_inside_the_marker_leaves_a_tied_hidden_member_hidden(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("marker_first", [True, False], ids=["marker-first", "confirmation-first"])
+def test_confirmation_and_marker_keep_the_tied_member_in_a_blind_copy(
+    marker_first: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    system, alice, _ = workspace()
+    system, alice, bob = workspace()
     hidden_through_a_typed_row(system, alice)
     confirm = pending_address_change(alice, "alice.new@example.com")
-    hook = StatementHook("accounts_membership", lambda: committed_elsewhere(confirm), armed=False)
-    opening = OpeningBackend.open
+    enqueue_due(SLOT)
+    if marker_first:
+        first, _ = paused_in(
+            monkeypatch,
+            jobs,
+            "record_roles",
+            lambda: sent_headers(0),
+            confirm,
+            after=True,
+            require_blocking=True,
+        )
+    else:
+        _, first = behind_open_transaction(confirm, lambda: sent_headers(0))
 
-    def arm(backend: OpeningBackend) -> bool:
-        hook.armed = True
-        return opening(backend)
-
-    monkeypatch.setattr(OpeningBackend, "open", arm)
-
-    with after_statement(hook):
-        first = sent_headers(0)
-
-    assert hook.fired
     assert User.objects.get(pk=alice.pk).email == "alice.new@example.com"
-    assert (first[0], "alice@example.com" in first[2]) == ([ADMIN], True)
-    to, cc, bcc = sent_headers(1)
-    assert (to, "alice.new@example.com" in cc, "alice.new@example.com" in bcc) == (
-        [ADMIN],
-        False,
-        True,
-    )
+    assert first == ([ADMIN], [bob.email], ["alice@example.com"] if marker_first else [])
+    assert sent_headers(1) == ([ADMIN], [bob.email], ["alice.new@example.com"])
 
 
 def test_a_save_that_only_ties_a_typed_row_to_its_new_holder_is_a_change() -> None:

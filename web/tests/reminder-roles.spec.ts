@@ -1403,7 +1403,9 @@ test("a new typed address offers its role only once it is saved", async ({
     await address(page, 2).fill("new@example.test");
     await expect(group(page, "new@example.test")).toHaveCount(0);
     await expect(line(page, ONCE_SAVED)).toBeVisible();
-    await expect(address(page, 2)).toHaveAccessibleDescription(ONCE_SAVED);
+    await expect(address(page, 2)).toHaveAccessibleDescription(
+        `${sharedAddressHint.en} ${ONCE_SAVED}`,
+    );
     const { body } = await saveVisible(page);
     expect(body.recipients).toEqual([OUTSIDE, "new@example.test"]);
     expect(body).not.toHaveProperty("address_roles");

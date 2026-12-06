@@ -15,9 +15,9 @@ from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import accept_workspace_invitation, invitation_digest
 from pyracast.accounts.models import Membership, WorkspaceInvitation
 from pyracast.accounts.operations import reassign_workspace_admin, remove_workspace_member
-from pyracast.mail import smtp
 from pyracast.mail.errors import NotSentError
 from pyracast.mail.gmail import SEND_SCOPE, TOKEN_URL
+from pyracast.notifications import jobs
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import (
     DeliveryRecipient,
@@ -31,15 +31,13 @@ from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.recipients import placements, recipient_key, resolve
 from pyracast.notifications.scheduler import enqueue_due
 from tests.smtp_server import Script
-from tests.support.concurrency import committed_elsewhere
+from tests.support.concurrency import behind_open_transaction, paused_in
 from tests.support.domain import NOW, System, make_system
 from tests.support.notification_groups import group, member
 from tests.support.notification_transmission import OpeningBackend, replying
 from tests.support.notifications import (
     SENDER,
     SLOT,
-    StatementHook,
-    after_statement,
     candidates,
     chosen,
     confirmed_save,
@@ -502,8 +500,9 @@ def test_a_reassigned_administrator_and_a_joined_member_change_the_next_send() -
 
 
 @pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
-def test_an_address_confirmed_after_the_markers_read_of_people_leaves_that_attempt_hidden(
-    smtp_wire: Script, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("marker_first", [True, False], ids=["marker-first", "confirmation-first"])
+def test_a_confirmation_and_a_marker_choose_one_hidden_envelope(
+    smtp_wire: Script, monkeypatch: pytest.MonkeyPatch, marker_first: bool
 ) -> None:
     system, (alice,) = workspace_with_members("alice@example.com")
     schedule = visible(group(system, ["alice@example.com"]))
@@ -511,30 +510,29 @@ def test_an_address_confirmed_after_the_markers_read_of_people_leaves_that_attem
     chosen(schedule, alice, BCC)
     moved(alice, "alice.b@example.com")
     confirm = pending_address_change(alice, "alice@example.com")
-    hook = StatementHook("accounts_membership", lambda: committed_elsewhere(confirm), armed=False)
-    opening = smtp.EmailBackend.open
+    enqueue_due(SLOT)
+    if marker_first:
+        delivery_id, _ = paused_in(
+            monkeypatch, jobs, "record_roles", send_on, confirm, after=True, require_blocking=True
+        )
+    else:
+        _, delivery_id = behind_open_transaction(confirm, send_on)
 
-    def arm(backend: smtp.EmailBackend) -> bool | None:
-        hook.armed = True
-        return opening(backend)
-
-    monkeypatch.setattr(smtp.EmailBackend, "open", arm)
-
-    with after_statement(hook):
-        delivery_id = send_on()
-
-    assert hook.fired
     assert User.objects.get(pk=alice.pk).email == "alice@example.com"
     (transaction,) = smtp_wire.transactions
-    assert transaction.recipients == [ADMIN, "alice@example.com", "alice.b@example.com"]
+    trailing = ["alice.b@example.com"] if marker_first else []
+    assert transaction.recipients == [ADMIN, "alice@example.com", *trailing]
     message = parsed(transaction.data)
     assert (mailboxes(message, "To"), mailboxes(message, "Cc")) == ([ADMIN], [])
     assert b"alice@example.com" not in transaction.data
     assert delivered_roles(delivery_id) == [
         ("alice@example.com", BCC),
         (ADMIN, TO),
-        ("alice.b@example.com", BCC),
+        *((address, BCC) for address in trailing),
     ]
+    next_delivery_id = send_on(1)
+    assert smtp_wire.transactions[-1].recipients == [ADMIN, "alice@example.com"]
+    assert delivered_roles(next_delivery_id) == [("alice@example.com", BCC), (ADMIN, TO)]
 
 
 def test_a_hidden_choice_of_the_higher_member_of_a_folded_address_keeps_it_off_the_wire(

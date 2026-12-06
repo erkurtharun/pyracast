@@ -47,7 +47,13 @@ async function changeEnded(failure: unknown) {
     );
 }
 
-export function EmailChange({ email }: { email: string }) {
+export function EmailChange({
+    email,
+    isPlatformAccount,
+}: {
+    email: string;
+    isPlatformAccount: boolean;
+}) {
     const t = useTranslations("Dashboard");
     const security = useTranslations("Security");
     const [step, setStep] = useState<Step>({ kind: "loading" });
@@ -195,6 +201,11 @@ export function EmailChange({ email }: { email: string }) {
                                 label={t("emailCode")}
                                 name="key"
                                 autoComplete="one-time-code"
+                                hint={
+                                    isPlatformAccount
+                                        ? undefined
+                                        : t("emailChangeForecastRecipients")
+                                }
                                 required
                             />
                         </ActionForm>
