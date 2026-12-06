@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import cast
+from uuid import UUID, uuid4
 
 from django.contrib.auth.models import AnonymousUser, User
 from django.db.models import Q, QuerySet
@@ -32,8 +33,18 @@ class Member:
 
 
 @dataclass(frozen=True)
+class VisitAct:
+    method: str
+    resource: str
+    site_id: int | None
+    client_ip: str | None = None
+    mark: UUID = field(default_factory=uuid4)
+
+
+@dataclass(frozen=True)
 class Support:
     visit: SupportVisit
+    act: VisitAct
 
 
 @dataclass(frozen=True)
@@ -67,9 +78,7 @@ def member_of(request: HttpRequest) -> Member:
     return access
 
 
-def workspace_access(request: HttpRequest, tenant_id: int) -> Member | Support:
-    if support.VISIT_HEADER not in request.headers:
-        return Member(cast(User, request.user))
+def visit_in_progress(request: HttpRequest, tenant_id: int) -> SupportVisit:
     visit = support.named_visit(request, tenant_id)
     if visit is None:
         raise ForbiddenError(ErrorCode.SUPPORT_ENDED)
@@ -79,7 +88,7 @@ def workspace_access(request: HttpRequest, tenant_id: int) -> Member | Support:
     if not has_platform_admin_session(request):
         support.close(visit, SupportClosing.REVOKED, request=request)
         raise ForbiddenError(ErrorCode.SUPPORT_ENDED)
-    return Support(visit)
+    return visit
 
 
 def own_membership(authority: Authority) -> Membership:
@@ -106,6 +115,24 @@ def _visit_authority(visit: SupportVisit, tenant_id: int) -> Authority:
     if open_visit is None:
         raise ForbiddenError(ErrorCode.SUPPORT_ENDED)
     return Authority(tenant_id, open_visit.user, True, None)
+
+
+def _changing_visit_authority(visit: SupportVisit, tenant_id: int) -> Authority:
+    # Account, visit, then workspace, as every transaction that touches a visit takes them; a
+    # switch or an end that holds the visit first decides what this change finds.
+    operator = User.objects.select_for_update().get(pk=visit.user_id)
+    current = SupportVisit.objects.select_for_update().get(pk=visit.pk)
+    if (
+        not is_platform_admin(operator)
+        or current.closed_at is not None
+        or current.ends_at <= timezone.now()
+        or current.tenant_id != tenant_id
+    ):
+        raise ForbiddenError(ErrorCode.SUPPORT_ENDED)
+    Tenant.objects.select_for_update().get(pk=tenant_id)
+    if not support.is_editing(current):
+        raise ForbiddenError(ErrorCode.SUPPORT_READ_ONLY)
+    return Authority(tenant_id, operator, True, None)
 
 
 def _platform_authority(user: User, tenant_id: int) -> Authority:
@@ -146,8 +173,10 @@ def authorize_change(
         case Platform(user):
             authority = _platform_authority(user, tenant_id)
             Tenant.objects.select_for_update().get(pk=tenant_id)
-        case _:
-            raise ForbiddenError(ErrorCode.PERMISSION_DENIED)
+        case Support(visit, act):
+            authority = _with_role(_changing_visit_authority(visit, tenant_id), role)
+            support.record_change(visit, act)
+            return authority
     return _with_role(authority, role)
 
 

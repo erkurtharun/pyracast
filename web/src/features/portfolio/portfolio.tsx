@@ -63,7 +63,7 @@ export function Portfolio() {
     const refresh = useRefresh();
     const { tenant } = useWorkspace();
     usePageTitle(`${t("plants")} · ${tenant.name}`);
-    const { manage: canManage, adminView, keep } = useWorkspaceCapabilities();
+    const { manage: canManage } = useWorkspaceCapabilities();
     const [creating, setCreating] = useState(false);
     const [search, setSearch] = useState("");
     const [status, setStatus] = useState("all");
@@ -86,7 +86,7 @@ export function Portfolio() {
         <>
             <div className="page-heading">
                 <div>
-                    {keep && <p className="eyebrow name">{tenant.name}</p>}
+                    <p className="eyebrow name">{tenant.name}</p>
                     <h1>
                         {t("plants")}{" "}
                         {sites.data && (
@@ -264,7 +264,7 @@ export function Portfolio() {
                         )}
                     </>
                 )}
-                {adminView && (
+                {canManage && (
                     <div className="portfolio-footer">
                         <button
                             className="text-button"
@@ -273,6 +273,13 @@ export function Portfolio() {
                             {t("recycleBin")}
                         </button>
                     </div>
+                )}
+                {tenant.support_changed_at && (
+                    <p className="fine">
+                        {t("supportChanged", {
+                            time: format.deviceTime(tenant.support_changed_at),
+                        })}
+                    </p>
                 )}
             </section>
         </>

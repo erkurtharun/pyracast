@@ -221,8 +221,13 @@ def _pending_production(screens: WorkspaceScreens, hours: int) -> ChangeRequest:
     )
 
 
-def _fingerprint(client: Client, screens: WorkspaceScreens, request: ChangeRequest) -> str:
-    detail = client.get(screens.base + f"change-requests/{request.pk}/")
+def _fingerprint(
+    client: Client,
+    screens: WorkspaceScreens,
+    request: ChangeRequest,
+    headers: dict[str, str] | None = None,
+) -> str:
+    detail = client.get(screens.base + f"change-requests/{request.pk}/", headers=headers)
     fingerprint: str = detail.json()["review_fingerprint"]
     return fingerprint
 
@@ -260,7 +265,7 @@ def test_each_change_in_a_visit_is_recorded_once_without_customer_values(
         send(
             "POST",
             approval,
-            {"review_fingerprint": _fingerprint(client, screens, screens.proposal)},
+            {"review_fingerprint": _fingerprint(client, screens, screens.proposal, headers)},
         ),
         send("DELETE", screens.base + f"members/{screens.viewer.pk}/", {}),
         send(
@@ -439,12 +444,12 @@ def test_a_visit_sends_exactly_what_the_administrators_same_act_sends(
             "PUT",
             region + "reminders/",
             {
-                "enabled": True,
+                "enabled": False,
                 "include_workspace_members": False,
                 "language": "en",
-                "recipients": [ADDRESS],
-                "times": ["10:00"],
-                "expected_revision": 1,
+                "recipients": [],
+                "times": [],
+                "expected_revision": admin.get(region + "reminders/").json()["revision"],
             },
         ),
         lambda: ("POST", plant + "outages/", outage()),
@@ -461,7 +466,7 @@ def test_a_visit_sends_exactly_what_the_administrators_same_act_sends(
             "POST",
             plant + "production/changes/",
             {
-                "configuration_id": screens.plant.current_configuration_id,
+                "configuration_id": Plant.objects.get(pk=screens.plant.pk).current_configuration_id,
                 "unit": "MWh",
                 "changes": [
                     observation | {"energy": 1, "expected_revision_id": None, "action": "set"}

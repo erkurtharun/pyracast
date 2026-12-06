@@ -92,9 +92,9 @@ sequenceDiagram
 
 ## Authorization
 
-A [support visit](support-visit.md) reads the administrator's settings, recipient addresses and delivery history. With hiding off, recipient rows show the effective placement with the stored choice first when it is Default or differs. With hiding on, the visit shows that all recipients are hidden. History takes placements from the recorded delivery and wraps long addresses in the recipients column.
+A [support visit](support-visit.md) sees the administrator's editor, recipient addresses and delivery history and saves through the same review dialog while its editing is on. History takes placements from the recorded delivery and wraps long addresses in the recipients column.
 
-- Authentication and view: `SessionAuthentication` with CSRF on PUT and POST; `RoutePolicy` (`api/permissions.py`) admits GET to active members and bound support visits. PUT and the preview require an active tenant administrator (403 `membership_required` or `workspace_admin_required`) before the body is read.
+- Authentication and view: `SessionAuthentication` with CSRF on PUT and POST; `RoutePolicy` (`api/permissions.py`) admits GET to active members and bound support visits. PUT and the preview require an active tenant administrator (403 `membership_required` or `workspace_admin_required`), or a support visit with editing on (403 `support_read_only` otherwise), before the body is read.
 - Operation: GET resolves the reader with `authorize`. PUT and the preview call `authorize_change` with `role=ADMIN`, which rechecks the role under the tenant lock.
 - Tenant scope: the region is always fetched with `tenant_id` and `Region.objects.active()`; a foreign or trashed region under the caller's tenant is a 404, a foreign tenant id is a 403. For members who do not administer the workspace, the API returns recipient and delivery counts and sets `addresses`, `member_set`, delivery `recipients` and `recipient_roles` to `null`. Only the preview's answer carries `disclosure`.
 

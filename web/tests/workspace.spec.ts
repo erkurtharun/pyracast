@@ -1655,6 +1655,7 @@ const decidedBy = {
 function decidedRequest(
     id: number,
     status: "approved" | "rejected" | "pending",
+    decider: string,
 ) {
     const decided = status !== "pending";
     return {
@@ -1674,7 +1675,7 @@ function decidedRequest(
         proposed_by: { name: "Member" },
         created_at: "2026-11-09T12:00:00Z",
         reason: "Verified meter reading",
-        reviewed_by: decided ? { name: "Pyracast support" } : null,
+        reviewed_by: decided ? { name: decider } : null,
         closed_at: decided ? "2026-11-09T13:00:00Z" : null,
         decision_reason: status === "rejected" ? "Reading checked" : "",
         former_member: false,
@@ -1742,10 +1743,14 @@ test.describe("support changes shown to the workspace", () => {
                     },
                 }),
             );
+            const support =
+                language === "en"
+                    ? "Pyracast support"
+                    : "Pyracast destek ekibi";
             const requests = {
-                1: decidedRequest(1, "approved"),
-                2: decidedRequest(2, "rejected"),
-                3: decidedRequest(3, "pending"),
+                1: decidedRequest(1, "approved", support),
+                2: decidedRequest(2, "rejected", support),
+                3: decidedRequest(3, "pending", support),
             };
             await page.route("**/api/tenants/1/change-requests/*/", (route) => {
                 const id = Number(

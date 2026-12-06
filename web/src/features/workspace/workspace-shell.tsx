@@ -28,11 +28,7 @@ import {
 import { Brand } from "@/ui/brand";
 import { LanguageSelect } from "@/ui/language-select";
 import { Empty, Notice, RefreshFailed } from "@/ui/ui";
-import {
-    memberCapabilities,
-    visitCapabilities,
-    WorkspaceCapabilities,
-} from "@/ui/workspace-access";
+import { capabilities, WorkspaceCapabilities } from "@/ui/workspace-access";
 import {
     useSavedFigures,
     useShownWorkspace,
@@ -43,7 +39,7 @@ import { SupportWorkspace } from "./support-workspace";
 import { chooseWorkspace, rememberWorkspace } from "./workspace-choice";
 
 const Workspace = createContext<{
-    tenant?: Pick<Tenant, "id" | "name">;
+    tenant?: Tenant;
     member?: Tenant;
     user: SessionUser;
     navigating: boolean;
@@ -90,37 +86,40 @@ export function WorkspaceShell({
     const { session, supportVisit } = useSessionState();
     if (supportVisit && session?.user)
         return (
-            <WorkspaceCapabilities value={visitCapabilities}>
-                <Workspace
-                    value={{
-                        tenant: {
-                            id: supportVisit.tenant_id,
-                            name: supportVisit.workspace,
-                        },
-                        user: session.user,
-                        navigating: false,
-                    }}
-                >
-                    <Suspense>
-                        <SupportWorkspace visit={supportVisit}>
-                            {children}
-                        </SupportWorkspace>
-                    </Suspense>
-                </Workspace>
-            </WorkspaceCapabilities>
+            <SupportWorkspace visit={supportVisit}>
+                <Shell tenantId={supportVisit.tenant_id} visit>
+                    {children}
+                </Shell>
+            </SupportWorkspace>
         );
-    return (
-        <MemberWorkspaceShell tenantId={tenantId}>
-            {children}
-        </MemberWorkspaceShell>
-    );
+    return <Shell tenantId={tenantId}>{children}</Shell>;
 }
 
-function MemberWorkspaceShell({
+// What this device keeps of a member's workspace: the saved figures and the last workspace shown.
+function DeviceWorkspace({
+    tenant,
+    chosen,
+}: {
+    tenant?: number;
+    chosen: boolean;
+}) {
+    const { session } = useSessionState();
+    const client = useQueryClient();
+    useSavedFigures(client, session);
+    useEffect(() => {
+        if (chosen && tenant !== undefined) rememberWorkspace(tenant);
+    }, [chosen, tenant]);
+    useShownWorkspace(tenant);
+    return null;
+}
+
+function Shell({
     tenantId,
+    visit = false,
     children,
 }: {
     tenantId?: number;
+    visit?: boolean;
     children: ReactNode;
 }) {
     const t = useTranslations("Dashboard");
@@ -137,7 +136,6 @@ function MemberWorkspaceShell({
     );
     const owner = useContext(QueryOwner);
     const client = useQueryClient();
-    useSavedFigures(client, session);
     useEffect(() => {
         if (owner === undefined) return;
         const list = keys.path(owner, "/api/tenants/");
@@ -155,10 +153,6 @@ function MemberWorkspaceShell({
         tenantId === undefined
             ? chooseWorkspace(rows)
             : rows.find((row) => row.id === tenantId);
-    useEffect(() => {
-        if (tenantId !== undefined && tenant) rememberWorkspace(tenant.id);
-    }, [tenantId, tenant]);
-    useShownWorkspace(tenant?.id);
     const canManage = tenant?.role === "admin";
     const pendingCount = canManage ? (tenant?.pending_review_count ?? 0) : 0;
     const unreadCount = tenant?.unread_outcome_count ?? 0;
@@ -194,6 +188,12 @@ function MemberWorkspaceShell({
             >
                 {t("skipContent")}
             </a>
+            {!visit && (
+                <DeviceWorkspace
+                    tenant={tenant?.id}
+                    chosen={tenantId !== undefined}
+                />
+            )}
             <aside className="sidebar">
                 <Brand surface="dark" />
                 {!user.is_platform_account && (
@@ -232,7 +232,7 @@ function MemberWorkspaceShell({
                     </p>
                 )}
                 <nav aria-label={t("navigation")}>
-                    {user.can_admin && (
+                    {!visit && user.can_admin && (
                         <a href="/admin/">{t("administration")}</a>
                     )}
                     {(!user.is_platform_account || tenant) && (
@@ -285,12 +285,14 @@ function MemberWorkspaceShell({
                             )}
                         </button>
                     )}
-                    <button
-                        {...entry(screen === "account")}
-                        onClick={() => go(routes.account())}
-                    >
-                        <span aria-hidden="true">⚙</span> {t("account")}
-                    </button>
+                    {!visit && (
+                        <button
+                            {...entry(screen === "account")}
+                            onClick={() => go(routes.account())}
+                        >
+                            <span aria-hidden="true">⚙</span> {t("account")}
+                        </button>
+                    )}
                 </nav>
                 <LanguageSelect />
                 <div className="user-box">
@@ -308,7 +310,7 @@ function MemberWorkspaceShell({
                         ↪
                     </button>
                 </div>
-                <InstallApp />
+                {!visit && <InstallApp />}
             </aside>
             <div className="main-wrap">
                 <header className="topbar">
@@ -331,12 +333,18 @@ function MemberWorkspaceShell({
                     {changed && <Notice>{errors("sessionChanged")}</Notice>}
                     <RefreshFailed resource={tenants} />
                     <WorkspaceCapabilities
-                        value={memberCapabilities(
-                            screen === "account" || canManage,
+                        value={capabilities(
+                            screen === "account" ? "admin" : tenant?.role,
+                            visit,
                         )}
                     >
                         <Workspace
-                            value={{ tenant, member: tenant, user, navigating }}
+                            value={{
+                                tenant,
+                                member: visit ? undefined : tenant,
+                                user,
+                                navigating,
+                            }}
                         >
                             <RecentDeletionProvider tenant={tenant?.id}>
                                 {screen === "account" ? (

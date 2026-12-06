@@ -89,6 +89,7 @@ sequenceDiagram
 
 ## Rules and invariants
 
+- Below the plant list every member, and a support visit, sees "Pyracast support last made changes on {time}." when a visit changed something in the workspace (`support_changed_at` of its `GET /api/tenants/` row, the newest recorded change); reads and the editing switch leave it unchanged.
 - Every error body is `{code, message, fields?, retry_after?, request_id?}`; see `api-error-contract`.
 - `SiteOutput` is built from `site_queryset` and `sites`: one query for the page (with the approved binding and its account), one for its plants with configuration and submission, plus the page `COUNT` and the reminder reads; the request stays within a fixed query budget however many sites exist.
 - `fetchList` follows every `next` link (it must start with `/api/`, no repeats) and swaps the data once all pages arrived, so filters and counts cover the whole workspace; a list of several pages polls that many times less often. An open plant learns about approval only through the sites poll: `region.status` and the plant come from the selected list row.

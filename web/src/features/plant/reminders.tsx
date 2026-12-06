@@ -233,14 +233,14 @@ function ReminderSettings({ scope, region }: ReminderProps) {
     const headingId = useId();
     const resource = useApiQuery(PATH, { path: scope });
     const refresh = useRefresh();
-    const { adminView } = useWorkspaceCapabilities();
+    const { manage } = useWorkspaceCapabilities();
     const [panel, setPanel] = useState(START);
     const heading = useRef<HTMLHeadingElement>(null);
     const line = useRef<HTMLParagraphElement>(null);
     const focused = useRef<EventTarget | null>(null);
     const answer = resource.data;
     const carried = !!answer?.addresses;
-    const access = !adminView || resource.denied ? false : answer && carried;
+    const access = !manage || resource.denied ? false : answer && carried;
     const was = useRef<boolean | undefined>(undefined);
     const lose = useEffectEvent(() => {
         setPanel((now) => ({ ...now, draft: EMPTY, dropped: [] }));
@@ -374,7 +374,7 @@ function ReminderPanel({
     region,
 }: ReminderProps & { answer: Answer; desk: Desk }) {
     const t = useTranslations("Reminders");
-    const addresses = useWorkspaceCapabilities().adminView
+    const addresses = useWorkspaceCapabilities().manage
         ? answer.addresses
         : null;
     return (

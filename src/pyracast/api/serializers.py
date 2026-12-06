@@ -67,10 +67,18 @@ class TenantOutput(serializers.ModelSerializer[Tenant]):
     role = serializers.ChoiceField(choices=WorkspaceRole.choices, read_only=True)
     pending_review_count = serializers.IntegerField(allow_null=True, read_only=True)
     unread_outcome_count = serializers.IntegerField(read_only=True)
+    support_changed_at = serializers.DateTimeField(allow_null=True, read_only=True)
 
     class Meta:
         model = Tenant
-        fields = ("id", "name", "role", "pending_review_count", "unread_outcome_count")
+        fields = (
+            "id",
+            "name",
+            "role",
+            "pending_review_count",
+            "unread_outcome_count",
+            "support_changed_at",
+        )
         read_only_fields = fields
 
 

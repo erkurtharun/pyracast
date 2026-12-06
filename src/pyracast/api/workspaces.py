@@ -52,7 +52,7 @@ class InvitationOutput(serializers.ModelSerializer[WorkspaceInvitation]):
 class InvitationPreviewOutput(serializers.Serializer[InvitationPreview]):
     workspace = serializers.CharField()
     role = serializers.ChoiceField(choices=WorkspaceRole.choices)
-    inviter = serializers.EmailField(allow_null=True)
+    inviter = serializers.CharField(allow_null=True)
     email = serializers.EmailField()
     expires_at = serializers.DateTimeField()
 

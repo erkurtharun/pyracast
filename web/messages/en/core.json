@@ -180,6 +180,7 @@
         "administration": "Pyracast console",
         "overview": "Plants",
         "recycleBin": "Recycle bin",
+        "supportChanged": "Pyracast support last made changes on {time}.",
         "account": "Account",
         "changeEmail": "Change email",
         "accountSettings": "Account",

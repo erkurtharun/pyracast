@@ -13,7 +13,7 @@ import { useOptionalWorkspace, useWorkspace } from "./workspace-shell";
 
 function AdminOnly({ children }: { children: ReactNode }) {
     const { tenant } = useWorkspace();
-    return useWorkspaceCapabilities().adminView ? (
+    return useWorkspaceCapabilities().manage ? (
         children
     ) : (
         <Replace href={routes.portfolio(tenant.id)} />

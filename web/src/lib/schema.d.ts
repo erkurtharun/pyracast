@@ -68,6 +68,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/session/support/editing/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["session_support_editing_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/session/support/end/": {
         parameters: {
             query?: never;
@@ -1250,7 +1266,6 @@ export interface components {
             readonly energy_mwh: number;
             readonly quality: components["schemas"]["ObservationQualityEnum"];
             readonly source: string;
-            recorded_by_id: number;
             /** Format: date-time */
             readonly created_at: string;
             supersedes_id: number | null;
@@ -1371,6 +1386,8 @@ export interface components {
          *     * `invalid_proxy_headers` - Invalid Proxy Headers
          *     * `membership_required` - Membership Required
          *     * `support_ended` - Support Ended
+         *     * `support_read_only` - Support Read Only
+         *     * `passkey_required` - Passkey Required
          *     * `workspace_admin_required` - Workspace Admin Required
          *     * `admin_edits_directly` - Admin Edits Directly
          *     * `platform_admin_required` - Platform Admin Required
@@ -1462,6 +1479,8 @@ export interface components {
             | "invalid_proxy_headers"
             | "membership_required"
             | "support_ended"
+            | "support_read_only"
+            | "passkey_required"
             | "workspace_admin_required"
             | "admin_edits_directly"
             | "platform_admin_required"
@@ -1819,7 +1838,6 @@ export interface components {
         InvitationPreviewOutput: {
             workspace: string;
             role: components["schemas"]["WorkspaceRoleEnum"];
-            /** Format: email */
             inviter: string | null;
             /** Format: email */
             email: string;
@@ -2021,7 +2039,6 @@ export interface components {
             readonly energy_mwh: number;
             readonly quality: components["schemas"]["ObservationQualityEnum"];
             readonly source: string;
-            recorded_by_id: number;
             /** Format: date-time */
             readonly created_at: string;
             supersedes_id: number | null;
@@ -3205,6 +3222,7 @@ export interface components {
             workspace: string;
             /** Format: date-time */
             ends_at: string;
+            readonly editing: boolean;
         };
         SessionUserOutput: {
             id: number;
@@ -3308,12 +3326,17 @@ export interface components {
          * @enum {string}
          */
         StaleReasonEnum: "collection_overdue";
+        SupportEditingInput: {
+            editing: boolean;
+        };
         TenantOutput: {
             readonly id: number;
             readonly name: string;
             readonly role: components["schemas"]["WorkspaceRoleEnum"];
             readonly pending_review_count: number | null;
             readonly unread_outcome_count: number;
+            /** Format: date-time */
+            readonly support_changed_at: string | null;
         };
         TimeWindowOutput: {
             /** Format: date-time */
@@ -3355,7 +3378,6 @@ export interface components {
          */
         UnitEnum: "MWh" | "kWh";
         UserOutput: {
-            id: number;
             name: string;
         };
         WorkspaceInvitationsOutput: {
@@ -3582,6 +3604,74 @@ export interface operations {
             };
             /** @description The request input was refused. */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Send the request as JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    session_support_editing_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupportEditingInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionOutput"];
+                };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

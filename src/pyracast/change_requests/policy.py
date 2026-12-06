@@ -82,11 +82,7 @@ def is_unread(request: ChangeRequest, authority: Authority) -> bool:
 
 
 def can_review(request: ChangeRequest, authority: Authority) -> bool:
-    return (
-        authority.membership is not None
-        and authority.administrator
-        and request.status == ChangeRequestStatus.PENDING
-    )
+    return authority.administrator and request.status == ChangeRequestStatus.PENDING
 
 
 def can_withdraw(request: ChangeRequest, authority: Authority) -> bool:
@@ -124,6 +120,12 @@ def former_proposers(tenant_id: int, requests: Iterable[ChangeRequest]) -> set[i
         ).values_list("pk", flat=True)
     )
     return {row.pk for row in rows if row.proposer_membership_id not in active}
+
+
+def pending_reviews(tenant_id: int) -> int:
+    return ChangeRequest.objects.filter(
+        active_plant("plant__"), PENDING, plant__region__tenant_id=tenant_id
+    ).count()
 
 
 def workspace_counters(

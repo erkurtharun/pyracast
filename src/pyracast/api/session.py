@@ -20,10 +20,18 @@ from pyracast.accounts.language import (
     set_language_cookie,
     user_language,
 )
-from pyracast.accounts.models import Language, SupportClosing
+from pyracast.accounts.models import Language, SupportClosing, SupportVisit
+from pyracast.accounts.security import (
+    CONFIRMATION,
+    Factor,
+    has_passkey_evidence,
+    holds_passkey,
+)
 from pyracast.accounts.session_tag import session_tag
 from pyracast.accounts.sessions import absolute_end, idle_seconds
+from pyracast.accounts.step_up import step_up_refusal
 from pyracast.api.serializers import InputSerializer
+from pyracast.errors import ErrorCode, ForbiddenError
 
 
 class SessionUserOutput(serializers.Serializer[Any]):
@@ -57,6 +65,11 @@ class SessionSupportOutput(serializers.Serializer[Any]):
     tenant_id = serializers.IntegerField()
     workspace = serializers.CharField()
     ends_at = serializers.DateTimeField()
+    editing = serializers.SerializerMethodField()
+
+    @staticmethod
+    def get_editing(visit: SupportVisit) -> bool:
+        return support.is_editing(visit)
 
 
 class SessionOutput(serializers.Serializer[Any]):
@@ -124,6 +137,30 @@ class SessionSupportEndView(APIView):
         if visit := support.named_visit(django_request):
             support.close(visit, SupportClosing.LEFT, request=django_request)
         return Response(status=204)
+
+
+class SupportEditingInput(InputSerializer):
+    editing = serializers.BooleanField()
+
+
+@method_decorator(never_cache, name="dispatch")
+class SessionSupportEditingView(APIView):
+    @extend_schema(request=SupportEditingInput, responses=SessionOutput)
+    def post(self, request: Request) -> Response:
+        payload = SupportEditingInput(data=request.data)
+        payload.is_valid(raise_exception=True)
+        editing = payload.validated_data["editing"]
+        django_request = http_request(request)
+        visit = support.named_visit(django_request)
+        if visit is None:
+            raise ForbiddenError(ErrorCode.SUPPORT_ENDED)
+        if editing and not holds_passkey(request.user):
+            raise ForbiddenError(ErrorCode.PASSKEY_REQUIRED)
+        if editing and not has_passkey_evidence(django_request, within=CONFIRMATION):
+            return Response(step_up_refusal(django_request, Factor.MFA), status=401)
+        if not support.switch_editing(django_request, visit, editing):
+            raise ForbiddenError(ErrorCode.SUPPORT_ENDED)
+        return Response(session_output(request))
 
 
 @extend_schema(auth=[])

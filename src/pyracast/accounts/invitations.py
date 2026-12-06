@@ -19,12 +19,14 @@ from django.views.decorators.debug import sensitive_variables
 
 from pyracast.accounts.account_mail import ACCOUNT_ZONE, mail_time
 from pyracast.accounts.addresses import plain_address
+from pyracast.accounts.attribution import shown_actor
 from pyracast.accounts.audit import SecurityEvent, record_security_event, refusal_throttle
 from pyracast.accounts.authorization import (
     Platform,
     WorkspaceAccess,
     authorize_change,
     platform_accounts,
+    requires_admin_mfa,
 )
 from pyracast.accounts.language import user_language
 from pyracast.accounts.mail_intents import enqueue_mail
@@ -128,13 +130,15 @@ def preview_workspace_invitation(token: str, viewer: User | AnonymousUser) -> In
     ):
         raise DomainError(ErrorCode.INVITATION_UNAVAILABLE)
     inviter = invitation.created_by
-    named = Membership.objects.filter(
-        tenant_id=invitation.tenant_id, user=inviter, user__is_active=True
-    ).exists()
+    named = requires_admin_mfa(inviter) or (
+        Membership.objects.filter(
+            tenant_id=invitation.tenant_id, user=inviter, user__is_active=True
+        ).exists()
+    )
     return InvitationPreview(
         workspace=invitation.tenant.name,
         role=invitation.role,
-        inviter=(inviter.email or None) if named else None,
+        inviter=shown_actor(inviter) if named else None,
         email=invitation.email,
         expires_at=invitation.expires_at,
     )

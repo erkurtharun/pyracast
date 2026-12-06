@@ -1,11 +1,11 @@
 from collections.abc import Callable
-from typing import cast
 
 from django.http import HttpRequest, HttpResponse, HttpResponseBadRequest, HttpResponseNotAllowed
 from django.utils.cache import patch_cache_control
 
 from pyracast.accounts import support
 from pyracast.accounts.audit import SecurityEvent, record_security_event
+from pyracast.accounts.authorization import Support
 from pyracast.api.errors import (
     coded,
     error_json,
@@ -25,10 +25,11 @@ class PrivateAPIResponses:
         response = self.get_response(request)
         if not request.path.startswith("/api/"):
             return response
+        access = getattr(request, "workspace_access", None)
         if (
             request.method == "GET"
             and 200 <= response.status_code < 300
-            and hasattr(request, "support_read")
+            and isinstance(access, Support)
         ):
             try:
                 recorded = support.record_read(request)
@@ -38,8 +39,9 @@ class PrivateAPIResponses:
                     request, lambda: coded(ErrorCode.SERVER_ERROR, 500, request_id=request_id)
                 )
             if not recorded:
-                visit = cast(support.VisitRequest, request).support_read.visit
-                record_refused(request, ErrorCode.SUPPORT_ENDED, "support_read", visit.tenant_id)
+                record_refused(
+                    request, ErrorCode.SUPPORT_ENDED, "support_read", access.visit.tenant_id
+                )
                 return error_json(request, lambda: coded(ErrorCode.SUPPORT_ENDED, 403))
         if isinstance(response, HttpResponseNotAllowed):
             # Django method guards and allauth views refuse without a body.

@@ -673,6 +673,38 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("accounts", "0010_support_visits"),
     ),
     RowTrigger(
+        "supportediting_insert_only",
+        "accounts_supportediting",
+        "BEFORE DELETE OR UPDATE",
+        "guard_supportediting_change",
+        """
+            BEGIN
+                IF TG_OP = 'DELETE' AND OLD.at <= statement_timestamp() - INTERVAL '365 days' THEN
+                    RETURN OLD;
+                END IF;
+                RAISE EXCEPTION 'Support editing switches are immutable and retained for 365 days'
+                    USING ERRCODE = '23514';
+            END;
+            """,
+        ("accounts", "0014_support_editing_and_changes"),
+    ),
+    RowTrigger(
+        "supportchange_insert_only",
+        "accounts_supportchange",
+        "BEFORE DELETE OR UPDATE",
+        "guard_supportchange_change",
+        """
+            BEGIN
+                IF TG_OP = 'DELETE' AND OLD.at <= statement_timestamp() - INTERVAL '365 days' THEN
+                    RETURN OLD;
+                END IF;
+                RAISE EXCEPTION 'Support changes are immutable and retained for 365 days'
+                    USING ERRCODE = '23514';
+            END;
+            """,
+        ("accounts", "0014_support_editing_and_changes"),
+    ),
+    RowTrigger(
         "membership_platform_account_guard",
         "accounts_membership",
         "BEFORE INSERT OR UPDATE OF user_id",

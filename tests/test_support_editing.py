@@ -131,7 +131,7 @@ def test_editing_belongs_to_its_session_and_visit_and_starts_off_in_a_new_visit(
     assert not Membership.objects.exists()
 
 
-@pytest.mark.parametrize("body", [{}, {"editing": "yes"}, {"editing": True, "extra": 1}])
+@pytest.mark.parametrize("body", [{}, {"editing": "sometimes"}, {"editing": True, "extra": 1}])
 def test_the_switch_takes_one_yes_or_no(body: dict[str, Any]) -> None:
     tenant = Tenant.objects.create(name="Visited workspace")
     client, visit = operator_in_visit(tenant)

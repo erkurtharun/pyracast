@@ -98,7 +98,7 @@ sequenceDiagram
 - Security log: acceptance writes `invitation_accepted` (and `workspace_admin_reassigned` for an administrator invitation). A refusal of a known invitation writes `invitation_denied` with the reason, at most once a minute per actor, invitation and reason. A platform account refused a pending invitation records `platform_account`. An unknown token writes none.
 - The token lives in a URL fragment so it is not sent to the server; the query form is not read.
 - Cancel on the signed-in card clears the stored token, then replaces the document with `/admin/` for a platform account and `/app/w/` for a customer account.
-- The preview names the inviter only while that account is an active member, and shows an accepted invitation only to the account that accepted it, so it does not reveal whether an address has an account.
+- The preview names the inviter only while that account is an active member or a platform account (shown as Pyracast support), and shows an accepted invitation only to the account that accepted it, so it does not reveal whether an address has an account.
 
 ## Tests
 

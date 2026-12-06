@@ -12,6 +12,7 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("accounts", "0011_support_screens"),
     ("accounts", "0012_platform_accounts_hold_no_membership"),
     ("accounts", "0013_support_reads_by_resource"),
+    ("accounts", "0014_support_editing_and_changes"),
     ("change_requests", "0001_initial"),
     ("change_requests", "0002_change_vocabulary_checks"),
     ("change_requests", "0003_decision_reason_and_incident_interval_checks"),

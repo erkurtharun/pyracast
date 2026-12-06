@@ -56,7 +56,6 @@ class RejectionInput(InputSerializer):
 
 
 class UserOutput(serializers.Serializer[dict[str, Any]]):
-    id = serializers.IntegerField()
     name = serializers.CharField()
 
 

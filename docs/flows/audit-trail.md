@@ -1,11 +1,15 @@
 # Audit trail: region, plant, security and administration events
 
-The [support visit](support-visit.md) keeps entry and closure in `accounts_supportvisit` and
+The [support visit](support-visit.md) keeps entry and closure in `accounts_supportvisit`,
 deduplicated reads in `accounts_supportread`, one per resource (the route without its workspace
-prefix, IDs and final slash) and site. The security log carries `support_entered`, `support_read`
-(its `view` is the resource) and `support_closed` with IDs. An HTTP closure also carries the client
-address. The entry line alerts the operator. Routes under a site are recorded per site, the others
-per workspace.
+prefix, IDs and final slash) and site, editing switches in `accounts_supportediting` and one row per
+changing request in `accounts_supportchange` (method, resource, site), written by
+`authorize_change` in the change's own transaction. The security log carries `support_entered`,
+`support_read` (its `view` is the resource), `support_editing` (`reason` on or off),
+`support_changed` (resource, method, site) and `support_closed` with IDs. An HTTP closure also
+carries the client address. The entry line alerts the operator. Routes under a site are recorded
+per site, the others per workspace. The change's effect stays in the records below with the
+operator as actor; customers see that actor as Pyracast support.
 
 Most mutating operations append their own record in the same transaction as their effect. Region and provider-account actions go to `AuditEvent`, plant activity (including worker decisions) to `PlantEvent`, workspace role changes to two ledgers, console workspace changes and the recipient-limit setting to Django's `LogEntry`, and authentication and refusal events only to a log line. Platform administrators read region and provider-account events in the operations console. An automatic promotion rule reads `PlantEvent` as data.
 

@@ -10,8 +10,9 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from pyracast import trash
+from pyracast.accounts import support
 from pyracast.accounts.authorization import access_of
-from pyracast.accounts.models import Membership
+from pyracast.accounts.models import Membership, SupportVisit, Tenant, WorkspaceRole
 from pyracast.api.schema import LOCATION_REFUSAL
 from pyracast.api.serializers import (
     LocationChangeInput,
@@ -20,7 +21,7 @@ from pyracast.api.serializers import (
     ResubmitInput,
     TenantOutput,
 )
-from pyracast.change_requests.policy import workspace_counters
+from pyracast.change_requests.policy import pending_reviews, workspace_counters
 from pyracast.plants.approval import resubmit_region
 from pyracast.plants.serializers import EmptyInput
 from pyracast.regions.models import Region, RegionLocationChangeRequest
@@ -32,6 +33,17 @@ def tenant_region(tenant_id: int, region_id: int) -> Region:
     return get_object_or_404(Region.objects.active(), pk=region_id, tenant_id=tenant_id)
 
 
+def _visited_row(visit: SupportVisit) -> dict[str, Any]:
+    # A visit sees the workspace as its administrator does; unread outcomes belong to a person.
+    return {
+        "id": visit.tenant_id,
+        "name": Tenant.objects.get(pk=visit.tenant_id).name,
+        "role": WorkspaceRole.ADMIN,
+        "pending_review_count": pending_reviews(visit.tenant_id),
+        "unread_outcome_count": 0,
+    }
+
+
 class TenantsView(GenericAPIView[Membership]):
     def get_queryset(self) -> QuerySet[Membership]:
         return (
@@ -40,11 +52,10 @@ class TenantsView(GenericAPIView[Membership]):
             .order_by("tenant_id")
         )
 
-    @extend_schema(responses=TenantOutput(many=True))
-    def get(self, request: Request) -> Response:
+    def _member_rows(self, request: Request) -> list[dict[str, Any]]:
         page = list(self.paginate_queryset(self.get_queryset()) or [])
         counters = workspace_counters(cast(User, request.user), page)
-        rows = [
+        return [
             {
                 "id": membership.tenant_id,
                 "name": membership.tenant.name,
@@ -54,6 +65,17 @@ class TenantsView(GenericAPIView[Membership]):
             }
             for membership in page
         ]
+
+    @extend_schema(responses=TenantOutput(many=True))
+    def get(self, request: Request) -> Response:
+        visit = support.visiting(request._request)
+        rows = (
+            list(self.paginate_queryset(cast(Any, [_visited_row(visit)])) or [])
+            if visit is not None
+            else self._member_rows(request)
+        )
+        changed = support.changed_at([row["id"] for row in rows])
+        rows = [{**row, "support_changed_at": changed.get(row["id"])} for row in rows]
         return self.get_paginated_response(TenantOutput(cast(Any, rows), many=True).data)
 
 

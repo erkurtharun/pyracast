@@ -33,6 +33,8 @@ type SessionState = {
     // Final for the document: from Leave or the visit's end on, it shows no figure of the visit and
     // sends no workspace request; only an end turns "leaving" into "ended".
     supportEnd?: SupportEnd;
+    // The last save refused because editing was off; a new object for every refusal.
+    supportRefusal?: { message: string };
     ended: boolean;
     changed: boolean;
     retired?: Retirement;
@@ -127,6 +129,22 @@ function stopSupportVisit(end: SupportEnd) {
 
 function endSupportVisit() {
     stopSupportVisit("ended");
+    notify();
+}
+
+// After the session read, so the switch takes focus once the refused form has shown its error.
+function refuseSupportSave(message: string) {
+    void loadSession()
+        .catch(() => {})
+        .finally(() => {
+            state = { ...state, supportRefusal: { message } };
+            notify();
+        });
+}
+
+export function forgetSupportRefusal() {
+    if (state.supportRefusal === undefined) return;
+    state = { ...state, supportRefusal: undefined };
     notify();
 }
 
@@ -638,6 +656,7 @@ function bindSupportVisit(visit: SupportVisit) {
             return state.supportEnd !== undefined;
         },
         end: endSupportVisit,
+        readOnly: refuseSupportSave,
     };
 }
 

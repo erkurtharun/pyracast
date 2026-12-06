@@ -44,6 +44,7 @@ export const tenantRow = (
 ): TenantRow => ({
     pending_review_count: tenant.role === "admin" ? 0 : null,
     unread_outcome_count: 0,
+    support_changed_at: null,
     ...tenant,
     ...counts,
 });

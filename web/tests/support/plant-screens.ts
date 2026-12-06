@@ -904,7 +904,7 @@ const pendingRequest = {
     period_end: "2026-11-09T08:30:00+03:00",
     incident_action: null,
     incident_title: null,
-    proposed_by: { id: 2, name: "Member" },
+    proposed_by: { name: "Member" },
     created_at: "2026-11-09T12:00:00Z",
     reason: "Verified meter reading",
     reviewed_by: null,

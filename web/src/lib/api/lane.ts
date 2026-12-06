@@ -17,7 +17,12 @@ export type LaneRequest = {
 type Attachment = { blob: Blob; disposition: string | null };
 export type Exchange = { status: number; ok: boolean; data: unknown };
 // Only a document opened on a support visit has one, so only its requests can be held back once the visit is left or ended.
-type SupportVisit = { id: number; stopped: () => boolean; end: () => void };
+type SupportVisit = {
+    id: number;
+    stopped: () => boolean;
+    end: () => void;
+    readOnly: (message: string) => void;
+};
 
 // Above the 90 s Gunicorn worker timeout, so the server answers or fails first.
 const TIMEOUT_MS = 95_000;
@@ -127,6 +132,8 @@ export async function send<T>(request: LaneRequest): Promise<T> {
     if (answer.ok) return answer.data as T;
     const error = errorFromResponse(answer.status, answer.data);
     if (error.code === "support_ended") supportVisit?.end();
+    if (error.code === "support_read_only")
+        supportVisit?.readOnly(error.message);
     // A session that expired or ended is learnt by a session read; the request is not repeated.
     if (
         !changesSession(request.url) &&

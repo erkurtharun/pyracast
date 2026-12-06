@@ -66,6 +66,8 @@ const ERROR_CODES: Record<ErrorCode, true> = {
     session_ended: true,
     session_changed: true,
     support_ended: true,
+    support_read_only: true,
+    passkey_required: true,
     not_authenticated: true,
     csrf_failed: true,
     permission_denied: true,

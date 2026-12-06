@@ -6,7 +6,7 @@ Settings shows current coordinates and the pending request or latest outcome to 
 
 ## Entry points
 
-- `RegionSettings` and `LocationRequests` (`web/src/features/plant/region-settings.tsx`) render Settings > Location in `PlantWorkspace`; a support visit sees what a viewer sees. The administrator's form accepts a decimal comma and a pasted coordinate pair as in [site onboarding](site-onboarding.md). The server derives the time zone from the rounded location.
+- `RegionSettings` and `LocationRequests` (`web/src/features/plant/region-settings.tsx`) render Settings > Location in `PlantWorkspace`; a support visit sees the administrator's form and can submit or withdraw with editing on. The administrator's form accepts a decimal comma and a pasted coordinate pair as in [site onboarding](site-onboarding.md). The server derives the time zone from the rounded location.
 - `GET|POST /api/tenants/{t}/regions/{r}/location-change-requests/` -> `LocationChangeRequestsView` (`src/pyracast/api/views.py`) with `LocationChangeInput` and `LocationChangeOutput`. Actor: workspace administrator (POST, throttled under `submission`), any member or bound support visit (GET). The view calls `request_location_change` (`src/pyracast/regions/operations.py`).
 - `POST .../location-change-requests/{id}/withdraw/` -> `LocationChangeWithdrawView` -> `withdraw_location_change`. Actor: workspace administrator.
 - Review: the plant page's "Location change requests" panel shows the great-circle distance of the move (`read_models.distance_km`) and a consequence block with one paragraph per consequence. It explains that the plant needs approval again at its new location. Approve and Reject post `approve_location` or `reject_location` to `POST /admin/plants/{region}/decision/`, handled by `platform_admin.plant_review.decision`. The overview and plant list link to this panel. The `RegionLocationChangeRequest` changelist is read-only.
@@ -72,7 +72,7 @@ sequenceDiagram
 
 ## Authorization
 
-A [support visit](support-visit.md) shows the current location and the latest request or outcome directly, with no change form.
+A [support visit](support-visit.md) sees this screen as the administrator does; its requests pass only while editing is on.
 
 - View: `RoutePolicy` (`src/pyracast/api/permissions.py`) lists the request route as `GET` member and `POST` admin, the withdraw route as `POST` admin; session CSRF applies. `tenant_region` needs a live region of that tenant.
 - Operation: `authorize_change` (tenant row lock, active administrator membership) opens request and withdrawal; `require_platform_admin` (active staff superuser) opens approve, reject and `correct_location`. The console adds its gate (`admin-console-access`): MFA evidence, a proof by the authenticator within the last hour for every request and a recent confirmation for every unsafe one.
